@@ -88,7 +88,7 @@ func TestDocumentReadLoadsCurrentFileContents(t *testing.T) {
 
 		got, err := doc.Read()
 		require.NoError(t, err)
-		require.Equal(t, contents, got)
+		require.Equal(t, &contents, got)
 	}
 }
 
@@ -99,7 +99,7 @@ func TestDocumentReadMissingFile(t *testing.T) {
 
 	got, err := doc.Read()
 	require.ErrorIs(t, err, os.ErrNotExist)
-	require.Empty(t, got)
+	require.Nil(t, got)
 
 	_, err = os.Stat(filepath.Join(home, "airlink"))
 	require.ErrorIs(t, err, os.ErrNotExist)
@@ -115,20 +115,20 @@ func TestDocumentReadPersistsAndRecreatesDefault(t *testing.T) {
 
 	got, err := doc.Read()
 	require.NoError(t, err)
-	require.Equal(t, defaultValue, got)
+	require.Equal(t, &defaultValue, got)
 	onDisk, err := os.ReadFile(doc.path)
 	require.NoError(t, err)
 	require.Equal(t, defaultValue, string(onDisk))
 
-	require.NoError(t, doc.Write("user settings"))
+	require.NoError(t, doc.Write(testValuePtr("user settings")))
 	got, err = doc.Read()
 	require.NoError(t, err)
-	require.Equal(t, "user settings", got)
+	require.Equal(t, testValuePtr("user settings"), got)
 
 	require.NoError(t, os.Remove(doc.path))
 	got, err = doc.Read()
 	require.NoError(t, err)
-	require.Equal(t, defaultValue, got)
+	require.Equal(t, &defaultValue, got)
 	onDisk, err = os.ReadFile(doc.path)
 	require.NoError(t, err)
 	require.Equal(t, defaultValue, string(onDisk))
@@ -142,7 +142,7 @@ func TestDocumentReadPersistsZeroValueDefault(t *testing.T) {
 
 	got, err := doc.Read()
 	require.NoError(t, err)
-	require.False(t, got)
+	require.Equal(t, &defaultValue, got)
 	onDisk, err := os.ReadFile(doc.path)
 	require.NoError(t, err)
 	require.JSONEq(t, "false", string(onDisk))
@@ -154,7 +154,7 @@ func TestDocumentReadDoesNotInitializeOnDecodeError(t *testing.T) {
 	decodeErr := os.ErrNotExist
 	doc, err := OpenDocument("notes.txt", &failingDecodeCodec{err: decodeErr}, &defaultValue)
 	require.NoError(t, err)
-	require.NoError(t, doc.Write("original"))
+	require.NoError(t, doc.Write(testValuePtr("original")))
 
 	_, err = doc.Read()
 	require.ErrorIs(t, err, decodeErr)
@@ -172,7 +172,7 @@ func TestDocumentReadReportsDefaultWriteFailure(t *testing.T) {
 
 	got, err := doc.Read()
 	require.ErrorIs(t, err, encodeErr)
-	require.Empty(t, got)
+	require.Nil(t, got)
 	_, err = os.Stat(doc.path)
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
@@ -185,7 +185,7 @@ func TestDocumentReadKeepsFileCreatedByAnotherWriter(t *testing.T) {
 	other, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
 	doc.openWriter = func(path string) (file.Writer, error) {
-		if err := other.Write("created by another writer"); err != nil {
+		if err := other.Write(testValuePtr("created by another writer")); err != nil {
 			return nil, err
 		}
 		return file.OpenWriter(path)
@@ -193,7 +193,7 @@ func TestDocumentReadKeepsFileCreatedByAnotherWriter(t *testing.T) {
 
 	got, err := doc.Read()
 	require.NoError(t, err)
-	require.Equal(t, "created by another writer", got)
+	require.Equal(t, testValuePtr("created by another writer"), got)
 	entries, err := os.ReadDir(filepath.Dir(doc.path))
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
@@ -208,7 +208,7 @@ func TestDocumentReadRejectsDirectory(t *testing.T) {
 
 	got, err := doc.Read()
 	require.ErrorContains(t, err, "path is not a regular file")
-	require.Empty(t, got)
+	require.Nil(t, got)
 }
 
 func TestDocumentReadClosesReader(t *testing.T) {
@@ -243,11 +243,75 @@ func TestDocumentReadClosesReader(t *testing.T) {
 
 			got, err := doc.Read()
 			require.ErrorIs(t, err, tt.wantErr)
-			require.Equal(t, tt.want, got)
+			if tt.wantErr != nil {
+				require.Nil(t, got)
+			} else {
+				require.Equal(t, &tt.want, got)
+			}
 			require.NotNil(t, reader)
 			require.Equal(t, 1, reader.closeCalls)
 		})
 	}
+}
+
+func TestDocumentReadAndUpdateRejectNilDecodedValue(t *testing.T) {
+	setStorageTestHome(t)
+	doc, err := OpenDocument("notes.txt", &nilDecodeCodec{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, doc.Write(testValuePtr("original")))
+
+	got, err := doc.Read()
+	require.ErrorContains(t, err, "codec returned a nil value")
+	require.Nil(t, got)
+
+	callbackCalled := false
+	writerOpened := false
+	doc.openWriter = func(path string) (file.Writer, error) {
+		writerOpened = true
+		return file.OpenWriter(path)
+	}
+	err = doc.Update(func(*string) error {
+		callbackCalled = true
+		return nil
+	})
+	require.ErrorContains(t, err, "codec returned a nil value")
+	require.False(t, callbackCalled)
+	require.False(t, writerOpened)
+	onDisk, err := os.ReadFile(doc.path)
+	require.NoError(t, err)
+	require.Equal(t, "original", string(onDisk))
+}
+
+func TestDocumentWriteRejectsNilBeforeOpeningWriter(t *testing.T) {
+	setStorageTestHome(t)
+	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, doc.Write(testValuePtr("original")))
+
+	writerOpened := false
+	doc.openWriter = func(path string) (file.Writer, error) {
+		writerOpened = true
+		return file.OpenWriter(path)
+	}
+	require.ErrorContains(t, doc.Write(nil), "nil value")
+	require.False(t, writerOpened)
+
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, testValuePtr("original"), got)
+}
+
+func TestDocumentAcceptsPointerToNilSlice(t *testing.T) {
+	setStorageTestHome(t)
+	doc, err := OpenDocument("history.json", testJSONCodec[[]string]{}, nil)
+	require.NoError(t, err)
+
+	var data []string
+	require.NoError(t, doc.Write(&data))
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Nil(t, *got)
 }
 
 func TestDocumentWriteCreatesAndReplacesFile(t *testing.T) {
@@ -266,14 +330,14 @@ func TestDocumentWriteCreatesAndReplacesFile(t *testing.T) {
 		{name: "replace with empty contents", data: ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			require.NoError(t, doc.Write(tt.data))
+			require.NoError(t, doc.Write(&tt.data))
 
 			onDisk, err := os.ReadFile(path)
 			require.NoError(t, err)
 			require.Equal(t, tt.data, string(onDisk))
 			readBack, err := doc.Read()
 			require.NoError(t, err)
-			require.Equal(t, tt.data, readBack)
+			require.Equal(t, &tt.data, readBack)
 
 			entries, err := os.ReadDir(filepath.Dir(path))
 			require.NoError(t, err)
@@ -303,7 +367,7 @@ func TestDocumentWriteAbortsPartialEncoding(t *testing.T) {
 
 			doc, err := OpenDocument(name, &partialEncodeCodec{err: encodeErr}, nil)
 			require.NoError(t, err)
-			require.ErrorIs(t, doc.Write("partial"), encodeErr)
+			require.ErrorIs(t, doc.Write(testValuePtr("partial")), encodeErr)
 
 			if !tt.hasTarget {
 				_, err := os.Stat(filepath.Join(home, "airlink"))
@@ -377,7 +441,7 @@ func TestDocumentWriteLifecycle(t *testing.T) {
 				return &writer, nil
 			}
 
-			err = doc.Write("test data")
+			err = doc.Write(testValuePtr("test data"))
 			require.ErrorIs(t, err, tt.wantErr)
 			if writer.abortErr != nil {
 				require.ErrorIs(t, err, writer.abortErr)
@@ -401,7 +465,7 @@ func TestDocumentUpdatePersistsChanges(t *testing.T) {
 	}
 	doc, err := OpenDocument("settings.json", testJSONCodec[settings]{}, nil)
 	require.NoError(t, err)
-	require.NoError(t, doc.Write(settings{DisplayName: "before", AutoAccept: true}))
+	require.NoError(t, doc.Write(&settings{DisplayName: "before", AutoAccept: true}))
 
 	require.NoError(t, doc.Update(func(data *settings) error {
 		require.Equal(t, "before", data.DisplayName)
@@ -411,14 +475,14 @@ func TestDocumentUpdatePersistsChanges(t *testing.T) {
 
 	got, err := doc.Read()
 	require.NoError(t, err)
-	require.Equal(t, settings{DisplayName: "after", AutoAccept: true}, got)
+	require.Equal(t, &settings{DisplayName: "after", AutoAccept: true}, got)
 }
 
 func TestDocumentUpdateAppendsToSlice(t *testing.T) {
 	setStorageTestHome(t)
 	doc, err := OpenDocument("history.json", testJSONCodec[[]string]{}, nil)
 	require.NoError(t, err)
-	require.NoError(t, doc.Write([]string{"first"}))
+	require.NoError(t, doc.Write(&[]string{"first"}))
 
 	require.NoError(t, doc.Update(func(history *[]string) error {
 		*history = append(*history, "second")
@@ -427,7 +491,7 @@ func TestDocumentUpdateAppendsToSlice(t *testing.T) {
 
 	got, err := doc.Read()
 	require.NoError(t, err)
-	require.Equal(t, []string{"first", "second"}, got)
+	require.Equal(t, &[]string{"first", "second"}, got)
 }
 
 func TestDocumentUpdateSkipsCallbackWhenReadFails(t *testing.T) {
@@ -446,7 +510,7 @@ func TestDocumentUpdateSkipsCallbackWhenReadFails(t *testing.T) {
 			doc, err := OpenDocument(tt.name+".txt", tt.codec, nil)
 			require.NoError(t, err)
 			if tt.seedFile {
-				require.NoError(t, doc.Write("original"))
+				require.NoError(t, doc.Write(testValuePtr("original")))
 			}
 
 			called := false
@@ -489,7 +553,7 @@ func TestDocumentUpdateSkipsWriteWhenCallbackFails(t *testing.T) {
 	setStorageTestHome(t)
 	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
-	require.NoError(t, doc.Write("original"))
+	require.NoError(t, doc.Write(testValuePtr("original")))
 
 	openedWriter := false
 	doc.openWriter = func(path string) (file.Writer, error) {
@@ -506,14 +570,14 @@ func TestDocumentUpdateSkipsWriteWhenCallbackFails(t *testing.T) {
 
 	got, err := doc.Read()
 	require.NoError(t, err)
-	require.Equal(t, "original", got)
+	require.Equal(t, testValuePtr("original"), got)
 }
 
 func TestDocumentUpdateReturnsWriteError(t *testing.T) {
 	setStorageTestHome(t)
 	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
-	require.NoError(t, doc.Write("original"))
+	require.NoError(t, doc.Write(testValuePtr("original")))
 
 	writeErr := errors.New("could not open writer")
 	doc.openWriter = func(string) (file.Writer, error) {
@@ -526,14 +590,14 @@ func TestDocumentUpdateReturnsWriteError(t *testing.T) {
 	require.ErrorIs(t, err, writeErr)
 	got, err := doc.Read()
 	require.NoError(t, err)
-	require.Equal(t, "original", got)
+	require.Equal(t, testValuePtr("original"), got)
 }
 
 func TestDocumentUpdateSerializesConcurrentIncrements(t *testing.T) {
 	setStorageTestHome(t)
 	doc, err := OpenDocument("counter.json", testJSONCodec[int]{}, nil)
 	require.NoError(t, err)
-	require.NoError(t, doc.Write(0))
+	require.NoError(t, doc.Write(testValuePtr(0)))
 
 	const workers = 16
 	start := make(chan struct{})
@@ -554,7 +618,7 @@ func TestDocumentUpdateSerializesConcurrentIncrements(t *testing.T) {
 
 	got, err := doc.Read()
 	require.NoError(t, err)
-	require.Equal(t, workers, got)
+	require.Equal(t, testValuePtr(workers), got)
 }
 
 func setStorageTestHome(t *testing.T) string {
@@ -571,28 +635,37 @@ func setStorageTestHome(t *testing.T) string {
 	return home
 }
 
+func testValuePtr[T any](value T) *T {
+	return &value
+}
+
 type testJSONCodec[T any] struct{}
 
-func (testJSONCodec[T]) Encode(w io.Writer, data T) error {
+func (testJSONCodec[T]) Encode(w io.Writer, data *T) error {
 	return json.NewEncoder(w).Encode(data)
 }
 
-func (testJSONCodec[T]) Decode(r io.Reader) (T, error) {
+func (testJSONCodec[T]) Decode(r io.Reader) (*T, error) {
 	var data T
-	err := json.NewDecoder(r).Decode(&data)
-	return data, err
+	if err := json.NewDecoder(r).Decode(&data); err != nil {
+		return nil, err
+	}
+	return &data, nil
 }
 
 type testTextCodec struct{}
 
-func (*testTextCodec) Encode(w io.Writer, data string) error {
-	_, err := io.WriteString(w, data)
+func (*testTextCodec) Encode(w io.Writer, data *string) error {
+	_, err := io.WriteString(w, *data)
 	return err
 }
 
-func (*testTextCodec) Decode(r io.Reader) (string, error) {
+func (*testTextCodec) Decode(r io.Reader) (*string, error) {
 	data, err := io.ReadAll(r)
-	return string(data), err
+	if err != nil {
+		return nil, err
+	}
+	return testValuePtr(string(data)), nil
 }
 
 type failingDecodeCodec struct {
@@ -600,8 +673,14 @@ type failingDecodeCodec struct {
 	err error
 }
 
-func (c *failingDecodeCodec) Decode(io.Reader) (string, error) {
-	return "", c.err
+func (c *failingDecodeCodec) Decode(io.Reader) (*string, error) {
+	return nil, c.err
+}
+
+type nilDecodeCodec struct{ testTextCodec }
+
+func (*nilDecodeCodec) Decode(io.Reader) (*string, error) {
+	return nil, nil
 }
 
 type closeTrackingReader struct {
@@ -619,7 +698,7 @@ type partialEncodeCodec struct {
 	err error
 }
 
-func (c *partialEncodeCodec) Encode(w io.Writer, data string) error {
+func (c *partialEncodeCodec) Encode(w io.Writer, data *string) error {
 	if err := c.testTextCodec.Encode(w, data); err != nil {
 		return err
 	}
