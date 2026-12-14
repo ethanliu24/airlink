@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ type Document[T any] struct {
 	codec Codec[T]
 
 	openReader file.OpenReaderFunc
+	openWriter file.OpenWriterFunc
 	mu         sync.Mutex
 }
 
@@ -30,12 +32,43 @@ func (d *Document[T]) read() (T, error) {
 
 	reader, err := d.openReader(d.path)
 	if err != nil {
-		return zero, fmt.Errorf("open storage document %q: %w", d.path, err)
+		return zero, fmt.Errorf("open read for storage document %q: %w", d.path, err)
 	}
 
 	defer reader.Close()
 
 	return d.codec.Decode(reader)
+}
+
+func (d *Document[T]) Write(data T) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.write(data)
+}
+
+func (d *Document[T]) write(data T) error {
+	writer, err := d.openWriter(d.path)
+	if err != nil {
+		return fmt.Errorf("open write for storage document %q: %w", d.path, err)
+	}
+
+	err = d.codec.Encode(writer, data)
+	if err != nil {
+		return errors.Join(fmt.Errorf("encode storage document %q: %w", d.path, err), writer.Abort())
+	}
+
+	err = writer.Close()
+	if  err != nil {
+		return errors.Join(fmt.Errorf("close staged storage document %q: %w", d.path, err), writer.Abort())
+	}
+
+	err = writer.Commit(file.WriteCommitReplace)
+	if err != nil {
+		return errors.Join(fmt.Errorf("commit storage document %q: %w", d.path, err), writer.Abort())
+	}
+
+	return nil
 }
 
 func OpenDocument[T any](name string, codec Codec[T]) (*Document[T], error) {
@@ -57,5 +90,6 @@ func OpenDocument[T any](name string, codec Codec[T]) (*Document[T], error) {
 		path:       path,
 		codec:      codec,
 		openReader: file.OpenReader,
+		openWriter: file.OpenWriter,
 	}, nil
 }
