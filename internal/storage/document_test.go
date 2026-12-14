@@ -27,7 +27,7 @@ func TestOpenDocumentOnFirstRun(t *testing.T) {
 		"nodeId",
 	} {
 		t.Run(name, func(t *testing.T) {
-			doc, err := OpenDocument(name, &testTextCodec{})
+			doc, err := OpenDocument(name, &testTextCodec{}, nil)
 			require.NoError(t, err)
 			require.Equal(t, filepath.Join(home, "airlink", name), doc.path)
 		})
@@ -46,7 +46,7 @@ func TestOpenDocumentWithExistingFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, original, 0600))
 
 	codec := &testTextCodec{}
-	doc, err := OpenDocument(name, codec)
+	doc, err := OpenDocument(name, codec, nil)
 	require.NoError(t, err)
 	require.Equal(t, path, doc.path)
 	require.Same(t, codec, doc.codec)
@@ -68,7 +68,7 @@ func TestOpenDocumentRejectsInvalidNames(t *testing.T) {
 	}
 	for label, name := range tests {
 		t.Run(label, func(t *testing.T) {
-			doc, err := OpenDocument(name, &testTextCodec{})
+			doc, err := OpenDocument(name, &testTextCodec{}, nil)
 			require.ErrorContains(t, err, "invalid storage document name")
 			require.Nil(t, doc)
 		})
@@ -80,7 +80,7 @@ func TestDocumentReadLoadsCurrentFileContents(t *testing.T) {
 	name := filepath.Join("config", "notes.txt")
 	path := filepath.Join(home, "airlink", name)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
-	doc, err := OpenDocument(name, &testTextCodec{})
+	doc, err := OpenDocument(name, &testTextCodec{}, nil)
 	require.NoError(t, err)
 
 	for _, contents := range []string{"first read\n", "updated contents", ""} {
@@ -94,7 +94,7 @@ func TestDocumentReadLoadsCurrentFileContents(t *testing.T) {
 
 func TestDocumentReadMissingFile(t *testing.T) {
 	home := setStorageTestHome(t)
-	doc, err := OpenDocument("notes.txt", &testTextCodec{})
+	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
 
 	got, err := doc.Read()
@@ -105,10 +105,105 @@ func TestDocumentReadMissingFile(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestDocumentReadPersistsAndRecreatesDefault(t *testing.T) {
+	setStorageTestHome(t)
+	defaultValue := "default settings"
+	doc, err := OpenDocument("config/settings.txt", &testTextCodec{}, &defaultValue)
+	require.NoError(t, err)
+	_, err = os.Stat(doc.path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, defaultValue, got)
+	onDisk, err := os.ReadFile(doc.path)
+	require.NoError(t, err)
+	require.Equal(t, defaultValue, string(onDisk))
+
+	require.NoError(t, doc.Write("user settings"))
+	got, err = doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, "user settings", got)
+
+	require.NoError(t, os.Remove(doc.path))
+	got, err = doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, defaultValue, got)
+	onDisk, err = os.ReadFile(doc.path)
+	require.NoError(t, err)
+	require.Equal(t, defaultValue, string(onDisk))
+}
+
+func TestDocumentReadPersistsZeroValueDefault(t *testing.T) {
+	setStorageTestHome(t)
+	defaultValue := false
+	doc, err := OpenDocument("enabled.json", testJSONCodec[bool]{}, &defaultValue)
+	require.NoError(t, err)
+
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.False(t, got)
+	onDisk, err := os.ReadFile(doc.path)
+	require.NoError(t, err)
+	require.JSONEq(t, "false", string(onDisk))
+}
+
+func TestDocumentReadDoesNotInitializeOnDecodeError(t *testing.T) {
+	setStorageTestHome(t)
+	defaultValue := "default"
+	decodeErr := os.ErrNotExist
+	doc, err := OpenDocument("notes.txt", &failingDecodeCodec{err: decodeErr}, &defaultValue)
+	require.NoError(t, err)
+	require.NoError(t, doc.Write("original"))
+
+	_, err = doc.Read()
+	require.ErrorIs(t, err, decodeErr)
+	onDisk, err := os.ReadFile(doc.path)
+	require.NoError(t, err)
+	require.Equal(t, "original", string(onDisk))
+}
+
+func TestDocumentReadReportsDefaultWriteFailure(t *testing.T) {
+	setStorageTestHome(t)
+	defaultValue := "default"
+	encodeErr := errors.New("cannot encode default")
+	doc, err := OpenDocument("notes.txt", &partialEncodeCodec{err: encodeErr}, &defaultValue)
+	require.NoError(t, err)
+
+	got, err := doc.Read()
+	require.ErrorIs(t, err, encodeErr)
+	require.Empty(t, got)
+	_, err = os.Stat(doc.path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestDocumentReadKeepsFileCreatedByAnotherWriter(t *testing.T) {
+	setStorageTestHome(t)
+	defaultValue := "default"
+	doc, err := OpenDocument("notes.txt", &testTextCodec{}, &defaultValue)
+	require.NoError(t, err)
+	other, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
+	require.NoError(t, err)
+	doc.openWriter = func(path string) (file.Writer, error) {
+		if err := other.Write("created by another writer"); err != nil {
+			return nil, err
+		}
+		return file.OpenWriter(path)
+	}
+
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, "created by another writer", got)
+	entries, err := os.ReadDir(filepath.Dir(doc.path))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, filepath.Base(doc.path), entries[0].Name())
+}
+
 func TestDocumentReadRejectsDirectory(t *testing.T) {
 	home := setStorageTestHome(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "airlink", "notes.txt"), 0755))
-	doc, err := OpenDocument("notes.txt", &testTextCodec{})
+	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
 
 	got, err := doc.Read()
@@ -133,7 +228,7 @@ func TestDocumentReadClosesReader(t *testing.T) {
 		{name: "failed decode", codec: &failingDecodeCodec{err: decodeErr}, wantErr: decodeErr},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			doc, err := OpenDocument("notes.txt", tt.codec)
+			doc, err := OpenDocument("notes.txt", tt.codec, nil)
 			require.NoError(t, err)
 			var reader *closeTrackingReader
 			doc.openReader = func(path string) (file.Reader, error) {
@@ -159,7 +254,7 @@ func TestDocumentWriteCreatesAndReplacesFile(t *testing.T) {
 	home := setStorageTestHome(t)
 	name := filepath.Join("config", "notes.txt")
 	path := filepath.Join(home, "airlink", name)
-	doc, err := OpenDocument(name, &testTextCodec{})
+	doc, err := OpenDocument(name, &testTextCodec{}, nil)
 	require.NoError(t, err)
 
 	for _, tt := range []struct {
@@ -206,7 +301,7 @@ func TestDocumentWriteAbortsPartialEncoding(t *testing.T) {
 				require.NoError(t, os.WriteFile(path, []byte("original"), 0600))
 			}
 
-			doc, err := OpenDocument(name, &partialEncodeCodec{err: encodeErr})
+			doc, err := OpenDocument(name, &partialEncodeCodec{err: encodeErr}, nil)
 			require.NoError(t, err)
 			require.ErrorIs(t, doc.Write("partial"), encodeErr)
 
@@ -270,7 +365,7 @@ func TestDocumentWriteLifecycle(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			doc, err := OpenDocument("notes.txt", &testTextCodec{})
+			doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 			require.NoError(t, err)
 			writer := tt.writer
 			doc.openWriter = func(path string) (file.Writer, error) {
@@ -304,7 +399,7 @@ func TestDocumentUpdatePersistsChanges(t *testing.T) {
 		DisplayName string
 		AutoAccept  bool
 	}
-	doc, err := OpenDocument("settings.json", testJSONCodec[settings]{})
+	doc, err := OpenDocument("settings.json", testJSONCodec[settings]{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write(settings{DisplayName: "before", AutoAccept: true}))
 
@@ -321,7 +416,7 @@ func TestDocumentUpdatePersistsChanges(t *testing.T) {
 
 func TestDocumentUpdateAppendsToSlice(t *testing.T) {
 	setStorageTestHome(t)
-	doc, err := OpenDocument("history.json", testJSONCodec[[]string]{})
+	doc, err := OpenDocument("history.json", testJSONCodec[[]string]{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write([]string{"first"}))
 
@@ -348,7 +443,7 @@ func TestDocumentUpdateSkipsCallbackWhenReadFails(t *testing.T) {
 		{name: "decode error", codec: &failingDecodeCodec{err: decodeErr}, seedFile: true, wantErr: decodeErr},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			doc, err := OpenDocument(tt.name+".txt", tt.codec)
+			doc, err := OpenDocument(tt.name+".txt", tt.codec, nil)
 			require.NoError(t, err)
 			if tt.seedFile {
 				require.NoError(t, doc.Write("original"))
@@ -373,9 +468,26 @@ func TestDocumentUpdateSkipsCallbackWhenReadFails(t *testing.T) {
 	}
 }
 
+func TestDocumentUpdateDoesNotInitializeMissingFile(t *testing.T) {
+	setStorageTestHome(t)
+	defaultValue := "default"
+	doc, err := OpenDocument("notes.txt", &testTextCodec{}, &defaultValue)
+	require.NoError(t, err)
+
+	called := false
+	err = doc.Update(func(*string) error {
+		called = true
+		return nil
+	})
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.False(t, called)
+	_, err = os.Stat(doc.path)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func TestDocumentUpdateSkipsWriteWhenCallbackFails(t *testing.T) {
 	setStorageTestHome(t)
-	doc, err := OpenDocument("notes.txt", &testTextCodec{})
+	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write("original"))
 
@@ -399,7 +511,7 @@ func TestDocumentUpdateSkipsWriteWhenCallbackFails(t *testing.T) {
 
 func TestDocumentUpdateReturnsWriteError(t *testing.T) {
 	setStorageTestHome(t)
-	doc, err := OpenDocument("notes.txt", &testTextCodec{})
+	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write("original"))
 
@@ -419,7 +531,7 @@ func TestDocumentUpdateReturnsWriteError(t *testing.T) {
 
 func TestDocumentUpdateSerializesConcurrentIncrements(t *testing.T) {
 	setStorageTestHome(t)
-	doc, err := OpenDocument("counter.json", testJSONCodec[int]{})
+	doc, err := OpenDocument("counter.json", testJSONCodec[int]{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write(0))
 
