@@ -23,43 +23,49 @@ type Document[T any] struct {
 
 type DocumentUpdateFunc[T any] func(data *T) error
 
-func (d *Document[T]) Read() (T, error) {
+func (d *Document[T]) Read() (*T, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	return d.read(true)
 }
 
-func (d *Document[T]) read(initialize bool) (T, error) {
-	var zero T
-
+func (d *Document[T]) read(initialize bool) (*T, error) {
 	reader, err := d.openReader(d.path)
 	if err != nil {
 		// if file doesn't exist, create it with default value
 		if initialize && d.defaultValue != nil && errors.Is(err, os.ErrNotExist) {
-			if err := d.write(*d.defaultValue, file.WriteCommitRaise); err != nil {
-				return zero, err
+			if err := d.write(d.defaultValue, file.WriteCommitRaise); err != nil {
+				return nil, err
 			}
 
 			return d.read(false)
 		}
-		
-		return zero, fmt.Errorf("open read for storage document %q: %w", d.path, err)
+
+		return nil, fmt.Errorf("open read for storage document %q: %w", d.path, err)
 	}
 
 	defer reader.Close()
 
-	return d.codec.Decode(reader)
+	data, err := d.codec.Decode(reader)
+	if err == nil && data == nil {
+		return nil, fmt.Errorf("decode storage document %q: codec returned a nil value", d.path)
+	}
+	return data, err
 }
 
-func (d *Document[T]) Write(data T) error {
+func (d *Document[T]) Write(data *T) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	return d.write(data, file.WriteCommitReplace)
 }
 
-func (d *Document[T]) write(data T, mode file.WriterCommitMode) error {
+func (d *Document[T]) write(data *T, mode file.WriterCommitMode) error {
+	if data == nil {
+		return fmt.Errorf("write storage document %q: nil value", d.path)
+	}
+
 	writer, err := d.openWriter(d.path)
 	if err != nil {
 		return fmt.Errorf("open write for storage document %q: %w", d.path, err)
@@ -95,7 +101,7 @@ func (d *Document[T]) Update(updateCb DocumentUpdateFunc[T]) error {
 		return err
 	}
 
-	err = updateCb(&data)
+	err = updateCb(data)
 	if err != nil {
 		return err
 	}
