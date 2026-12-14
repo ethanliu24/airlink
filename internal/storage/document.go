@@ -6,13 +6,36 @@ import (
 	"path/filepath"
 	"sync"
 
+	"airlink/internal/file"
 	"airlink/internal/metadata"
 )
 
 type Document[T any] struct {
 	path  string
 	codec Codec[T]
-	mu    sync.Mutex
+
+	openReader file.OpenReaderFunc
+	mu         sync.Mutex
+}
+
+func (d *Document[T]) Read() (T, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.read()
+}
+
+func (d *Document[T]) read() (T, error) {
+	var zero T
+
+	reader, err := d.openReader(d.path)
+	if err != nil {
+		return zero, fmt.Errorf("open storage document %q: %w", d.path, err)
+	}
+
+	defer reader.Close()
+
+	return d.codec.Decode(reader)
 }
 
 func OpenDocument[T any](name string, codec Codec[T]) (*Document[T], error) {
@@ -31,7 +54,8 @@ func OpenDocument[T any](name string, codec Codec[T]) (*Document[T], error) {
 	}
 
 	return &Document[T]{
-		path:  path,
-		codec: codec,
+		path:       path,
+		codec:      codec,
+		openReader: file.OpenReader,
 	}, nil
 }
