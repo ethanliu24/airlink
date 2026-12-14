@@ -20,6 +20,8 @@ type Document[T any] struct {
 	mu         sync.Mutex
 }
 
+type DocumentUpdateFunc[T any] func(data *T) error
+
 func (d *Document[T]) Read() (T, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -66,6 +68,28 @@ func (d *Document[T]) write(data T) error {
 	err = writer.Commit(file.WriteCommitReplace)
 	if err != nil {
 		return errors.Join(fmt.Errorf("commit storage document %q: %w", d.path, err), writer.Abort())
+	}
+
+	return nil
+}
+
+func (d *Document[T]) Update(updateCb DocumentUpdateFunc[T]) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	data, err := d.read()
+	if err != nil {
+		return err
+	}
+
+	err = updateCb(&data)
+	if err != nil {
+		return err
+	}
+
+	err = d.write(data)
+	if err != nil {
+		return err
 	}
 
 	return nil

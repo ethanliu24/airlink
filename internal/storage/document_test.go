@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -297,6 +298,153 @@ func TestDocumentWriteLifecycle(t *testing.T) {
 	}
 }
 
+func TestDocumentUpdatePersistsChanges(t *testing.T) {
+	setStorageTestHome(t)
+	type settings struct {
+		DisplayName string
+		AutoAccept  bool
+	}
+	doc, err := OpenDocument("settings.json", testJSONCodec[settings]{})
+	require.NoError(t, err)
+	require.NoError(t, doc.Write(settings{DisplayName: "before", AutoAccept: true}))
+
+	require.NoError(t, doc.Update(func(data *settings) error {
+		require.Equal(t, "before", data.DisplayName)
+		data.DisplayName = "after"
+		return nil
+	}))
+
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, settings{DisplayName: "after", AutoAccept: true}, got)
+}
+
+func TestDocumentUpdateAppendsToSlice(t *testing.T) {
+	setStorageTestHome(t)
+	doc, err := OpenDocument("history.json", testJSONCodec[[]string]{})
+	require.NoError(t, err)
+	require.NoError(t, doc.Write([]string{"first"}))
+
+	require.NoError(t, doc.Update(func(history *[]string) error {
+		*history = append(*history, "second")
+		return nil
+	}))
+
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, []string{"first", "second"}, got)
+}
+
+func TestDocumentUpdateSkipsCallbackWhenReadFails(t *testing.T) {
+	setStorageTestHome(t)
+	decodeErr := errors.New("decode failed")
+	for _, tt := range []struct {
+		name     string
+		codec    Codec[string]
+		seedFile bool
+		wantErr  error
+	}{
+		{name: "missing document", codec: &testTextCodec{}, wantErr: os.ErrNotExist},
+		{name: "decode error", codec: &failingDecodeCodec{err: decodeErr}, seedFile: true, wantErr: decodeErr},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, err := OpenDocument(tt.name+".txt", tt.codec)
+			require.NoError(t, err)
+			if tt.seedFile {
+				require.NoError(t, doc.Write("original"))
+			}
+
+			called := false
+			err = doc.Update(func(*string) error {
+				called = true
+				return nil
+			})
+			require.ErrorIs(t, err, tt.wantErr)
+			require.False(t, called)
+			if tt.seedFile {
+				data, err := os.ReadFile(doc.path)
+				require.NoError(t, err)
+				require.Equal(t, "original", string(data))
+			} else {
+				_, err := os.Stat(doc.path)
+				require.ErrorIs(t, err, os.ErrNotExist)
+			}
+		})
+	}
+}
+
+func TestDocumentUpdateSkipsWriteWhenCallbackFails(t *testing.T) {
+	setStorageTestHome(t)
+	doc, err := OpenDocument("notes.txt", &testTextCodec{})
+	require.NoError(t, err)
+	require.NoError(t, doc.Write("original"))
+
+	openedWriter := false
+	doc.openWriter = func(path string) (file.Writer, error) {
+		openedWriter = true
+		return file.OpenWriter(path)
+	}
+	callbackErr := errors.New("edit rejected")
+	err = doc.Update(func(data *string) error {
+		*data = "discarded change"
+		return callbackErr
+	})
+	require.ErrorIs(t, err, callbackErr)
+	require.False(t, openedWriter)
+
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, "original", got)
+}
+
+func TestDocumentUpdateReturnsWriteError(t *testing.T) {
+	setStorageTestHome(t)
+	doc, err := OpenDocument("notes.txt", &testTextCodec{})
+	require.NoError(t, err)
+	require.NoError(t, doc.Write("original"))
+
+	writeErr := errors.New("could not open writer")
+	doc.openWriter = func(string) (file.Writer, error) {
+		return nil, writeErr
+	}
+	err = doc.Update(func(data *string) error {
+		*data = "unsaved"
+		return nil
+	})
+	require.ErrorIs(t, err, writeErr)
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, "original", got)
+}
+
+func TestDocumentUpdateSerializesConcurrentIncrements(t *testing.T) {
+	setStorageTestHome(t)
+	doc, err := OpenDocument("counter.json", testJSONCodec[int]{})
+	require.NoError(t, err)
+	require.NoError(t, doc.Write(0))
+
+	const workers = 16
+	start := make(chan struct{})
+	results := make(chan error, workers)
+	for range workers {
+		go func() {
+			<-start
+			results <- doc.Update(func(count *int) error {
+				*count += 1
+				return nil
+			})
+		}()
+	}
+	close(start)
+	for range workers {
+		require.NoError(t, <-results)
+	}
+
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, workers, got)
+}
+
 func setStorageTestHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -309,6 +457,18 @@ func setStorageTestHome(t *testing.T) string {
 		t.Setenv("HOME", home)
 	}
 	return home
+}
+
+type testJSONCodec[T any] struct{}
+
+func (testJSONCodec[T]) Encode(w io.Writer, data T) error {
+	return json.NewEncoder(w).Encode(data)
+}
+
+func (testJSONCodec[T]) Decode(r io.Reader) (T, error) {
+	var data T
+	err := json.NewDecoder(r).Decode(&data)
+	return data, err
 }
 
 type testTextCodec struct{}
