@@ -8,6 +8,13 @@ Share files across machines locally
     - Linux: `sudo apt-get install -y protobuf-compiler`
     - Windows: [Precompiled binary](https://github.com/protocolbuffers/protobuf/releases)
 
+## Private key storage
+
+- `AIRLINK_KEY_STORE=keyring` (default on macOS, Windows and Linux). Linux requires Secret Service.
+- `AIRLINK_KEY_STORE=file` (default on other platforms). For headless setups, set this on every launch.
+
+Stores the key unencrypted in `private_key.pem`.
+
 ## Compile proto files
 
 Stay at project root and run: `protoc --go_out=. --go_opt=paths=source_relative <path-to-.proto>`

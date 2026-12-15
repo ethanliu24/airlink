@@ -17,6 +17,7 @@ func TestOpenDocuments(t *testing.T) {
 	t.Setenv("AppData", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("home", dir)
+	t.Setenv("AIRLINK_KEY_STORE", "file")
 	configDir, err := os.UserConfigDir()
 	require.NoError(t, err)
 	path := filepath.Join(configDir, metadata.StorageDirectoryName, metadata.IdentityDocumentName)
@@ -24,6 +25,7 @@ func TestOpenDocuments(t *testing.T) {
 	docs, err := openDocuments()
 	require.NoError(t, err)
 	require.NotNil(t, docs.identity)
+	require.IsType(t, &pemStore{}, docs.privateKey)
 	_, err = docs.identity.Read()
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NoFileExists(t, path)
@@ -50,6 +52,13 @@ func TestOpenDocuments(t *testing.T) {
 	got, err := reopened.identity.Read()
 	require.NoError(t, err)
 	require.Equal(t, &profile, got)
+}
+
+func TestOpenDocumentsRejectsUnknownKeyStore(t *testing.T) {
+	t.Setenv("AIRLINK_KEY_STORE", "unknown")
+	docs, err := openDocuments()
+	require.ErrorContains(t, err, "AIRLINK_KEY_STORE")
+	require.Nil(t, docs)
 }
 
 func TestOpenDocumentsWithoutConfigDir(t *testing.T) {

@@ -339,6 +339,25 @@ func TestDocumentAcceptsPointerToNilSlice(t *testing.T) {
 	require.Nil(t, *got)
 }
 
+func TestDocumentCreateKeepsConcurrentWrite(t *testing.T) {
+	dir := t.TempDir()
+	first, err := OpenDocumentIn(dir, "id", &testTextCodec{}, nil)
+	require.NoError(t, err)
+	second, err := OpenDocumentIn(dir, "id", &testTextCodec{}, nil)
+	require.NoError(t, err)
+	second.openWriter = func(path string) (file.Writer, error) {
+		require.NoError(t, first.Create(testValuePtr("first")))
+		return file.OpenStorageWriter(path)
+	}
+	require.ErrorIs(t, second.Create(testValuePtr("second")), os.ErrExist)
+	got, err := second.Read()
+	require.NoError(t, err)
+	require.Equal(t, testValuePtr("first"), got)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+}
+
 func TestDocumentWriteCreatesAndReplacesFile(t *testing.T) {
 	home := setStorageTestConfigDir(t)
 	name := filepath.Join("config", "notes.txt")

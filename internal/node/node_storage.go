@@ -1,9 +1,13 @@
 package node
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
 	"airlink/internal/metadata"
 	"airlink/internal/storage"
-	"time"
 )
 
 type IdentityDocument struct {
@@ -13,20 +17,32 @@ type IdentityDocument struct {
 }
 
 type documents struct {
-	identity *storage.Document[IdentityDocument]
+	identity   *storage.Document[IdentityDocument]
+	privateKey privateKeyStore
 }
 
 func openDocuments() (*documents, error) {
-	identity, err := storage.OpenDocument(
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve user config directory: %w", err)
+	}
+
+	dir := filepath.Join(configDir, metadata.StorageDirectoryName)
+	identity, err := storage.OpenDocumentIn(
+		dir,
 		metadata.IdentityDocumentName,
 		&storage.JSONCodec[IdentityDocument]{Version: metadata.IdentityDocumentVersion},
 		nil,
 	)
+
 	if err != nil {
 		return nil, err
 	}
 
-	return &documents{
-		identity: identity,
-	}, nil
+	privateKey, err := openPrivateKeyStore(dir, os.Getenv("AIRLINK_KEY_STORE"))
+	if err != nil {
+		return nil, fmt.Errorf("configure AIRLINK_KEY_STORE: %w", err)
+	}
+
+	return &documents{identity: identity, privateKey: privateKey}, nil
 }

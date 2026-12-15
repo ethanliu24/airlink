@@ -1,6 +1,7 @@
 package security
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -8,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"fmt"
 	"math/big"
 	"time"
@@ -36,15 +38,44 @@ func (i *Identity) Fingerprint() [32]byte {
 	return i.fingerprint
 }
 
-// TODO: When persisting identities, use the platform key store for private keys.
-// File modes alone cannot protect keys from other processes running as this user.
+// MarshalPrivateKey returns the unencrypted PKCS#8 DER for identity storage.
+func (i *Identity) MarshalPrivateKey() ([]byte, error) {
+	if i == nil {
+		return nil, errors.New("missing identity")
+	}
+	return x509.MarshalPKCS8PrivateKey(i.certificate.PrivateKey)
+}
+
+// IdentityFromPKCS8 issues a fresh certificate for a stored Airlink key.
+func IdentityFromPKCS8(der []byte) (*Identity, error) {
+	parsed, err := x509.ParsePKCS8PrivateKey(der)
+	if err != nil {
+		return nil, fmt.Errorf("parse PKCS#8 identity key: %w", err)
+	}
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok || key.Curve != elliptic.P256() {
+		return nil, errors.New("expected an ECDSA P-256 identity key")
+	}
+
+	// The parser ignores trailing data and recalculates the embedded public
+	// key. Reject either kind of corruption in Airlink's own encoding.
+	encoded, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil || !bytes.Equal(encoded, der) {
+		return nil, errors.New("invalid Airlink private key encoding")
+	}
+	return newIdentity(key)
+}
+
 func GenerateIdentity() (*Identity, error) {
-	// key gen
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
 
+	return newIdentity(privateKey)
+}
+
+func newIdentity(privateKey *ecdsa.PrivateKey) (*Identity, error) {
 	// gen cert serial num
 	serialLimit := new(big.Int).Lsh(big.NewInt(1), serialLimitBits)
 	serialLimit.Sub(serialLimit, big.NewInt(1))
