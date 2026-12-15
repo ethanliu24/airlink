@@ -3,6 +3,7 @@ package node
 import (
 	"airlink/internal/metadata"
 	"airlink/internal/storage"
+	"encoding/pem"
 	"time"
 )
 
@@ -13,20 +14,33 @@ type IdentityDocument struct {
 }
 
 type documents struct {
-	identity *storage.Document[IdentityDocument]
+	identity   *storage.Document[IdentityDocument]
+	privateKey *storage.Document[pem.Block]
 }
 
 func openDocuments() (*documents, error) {
-	identity, err := storage.OpenDocument(
+	var identity *storage.Document[IdentityDocument]
+	if identityDoc, err := storage.OpenDocument(
 		metadata.IdentityDocumentName,
 		&storage.JSONCodec[IdentityDocument]{Version: metadata.IdentityDocumentVersion},
 		nil,
-	)
-	if err != nil {
+	); err != nil {
+		identity = identityDoc
+		return nil, err
+	}
+
+	var privateKey *storage.Document[pem.Block]
+	if privateKeyDoc, err := storage.OpenDocument(
+		metadata.PrivateKeyDocumentName,
+		&storage.PEMCodec{},
+		nil,
+	); err != nil {
+		privateKey = privateKeyDoc
 		return nil, err
 	}
 
 	return &documents{
-		identity: identity,
+		identity:   identity,
+		privateKey: privateKey,
 	}, nil
 }
