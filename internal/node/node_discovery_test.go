@@ -40,6 +40,7 @@ func (d *mockMDNSDiscovery) Discover() ([]discovery.Peer, error) {
 func newNoopMDNSDiscovery(
 	_ *net.UDPAddr,
 	_ metadata.PeerId,
+	_ string,
 ) (discovery.Discovery, error) {
 	return &mockMDNSDiscovery{
 		start: func() error { return nil },
@@ -54,9 +55,10 @@ func TestNewP2PNodeReturnsMDNSDiscoveryError(t *testing.T) {
 	wantErr := errors.New("mDNS discovery creation failed")
 	node, err := newP2PNode(
 		addr,
+		testDocuments(t),
 		mockListen,
 		mockOpenReader,
-		func(addr *net.UDPAddr, nodeID metadata.PeerId) (discovery.Discovery, error) {
+		func(addr *net.UDPAddr, nodeID metadata.PeerId, _ string) (discovery.Discovery, error) {
 			return nil, wantErr
 		},
 	)
@@ -81,9 +83,10 @@ func TestP2PNodeStartBeginsDiscoveryAfterListening(t *testing.T) {
 
 	node, err := newP2PNode(
 		addr,
+		testDocuments(t),
 		mockListen,
 		mockOpenReader,
-		func(addr *net.UDPAddr, nodeID metadata.PeerId) (discovery.Discovery, error) {
+		func(addr *net.UDPAddr, nodeID metadata.PeerId, _ string) (discovery.Discovery, error) {
 			return mdns, nil
 		},
 	)
@@ -110,9 +113,10 @@ func TestP2PNodeStartDoesNotAdvertiseWhenListeningFails(t *testing.T) {
 	started := false
 	node, err := newP2PNode(
 		addr,
+		testDocuments(t),
 		mockListen,
 		mockOpenReader,
-		func(addr *net.UDPAddr, nodeID metadata.PeerId) (discovery.Discovery, error) {
+		func(addr *net.UDPAddr, nodeID metadata.PeerId, _ string) (discovery.Discovery, error) {
 			return &mockMDNSDiscovery{
 				start: func() error {
 					started = true
@@ -148,9 +152,10 @@ func TestP2PNodePeerDiscovery(t *testing.T) {
 			IP:   net.ParseIP(nodeTestIP),
 			Port: 1234,
 		},
+		testDocuments(t),
 		mockListen,
 		mockOpenReader,
-		func(addr *net.UDPAddr, nodeID metadata.PeerId) (discovery.Discovery, error) {
+		func(addr *net.UDPAddr, nodeID metadata.PeerId, _ string) (discovery.Discovery, error) {
 			return &mockMDNSDiscovery{
 				start: func() error { return nil },
 				stop:  func() error { return nil },

@@ -6,6 +6,7 @@ import (
 	"airlink/internal/file"
 	"airlink/internal/metadata"
 	"airlink/internal/security"
+	"airlink/internal/storage"
 	"airlink/internal/transfer"
 	"airlink/internal/transport"
 	"context"
@@ -13,8 +14,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -41,6 +40,8 @@ type P2PNode struct {
 	transferManager *transfer.Manager
 	peerManager     *discovery.PeerManager
 
+	identityDocument *storage.Document[IdentityDocument]
+
 	cancelPeerDiscovery context.CancelFunc
 	discoveryMu         sync.Mutex
 }
@@ -64,18 +65,15 @@ func getQuicConfig() *quic.Config {
 }
 
 func NewP2PNode(addr *net.UDPAddr) (*P2PNode, error) {
-	return newP2PNode(addr, net.ListenUDP, file.OpenReader, newMDNSDiscovery)
-}
-
-func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId) (discovery.Discovery, error) {
-	hostName, err := os.Hostname()
+	docs, err := openDocuments()
 	if err != nil {
 		return nil, err
 	}
 
-	displayName := strings.TrimSuffix(hostName, ".")
-	displayName = strings.TrimSuffix(displayName, ".local")
+	return newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newMDNSDiscovery)
+}
 
+func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId, displayName string) (discovery.Discovery, error) {
 	uniqueInstanceName := "Airlink-" + string(id)
 
 	info := []string{
@@ -97,21 +95,28 @@ func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId) (discovery.Discover
 
 func newP2PNode(
 	addr *net.UDPAddr,
+	documents *documents,
 	listen udpListenFunc,
 	openReader file.OpenReaderFunc,
 	discoverMDNS discovery.DiscoverMDNSFunc,
 ) (*P2PNode, error) {
 	identity, err := security.GenerateIdentity()
 	if err != nil {
+		slog.Error("could not create identity", "err", err)
 		return nil, err
 	}
 
-	// TODO store the id after, use the already generated id, and fallback to generation only if no id
-	id, err := generateNodeId()
+	profile, err := newIdentityDocument()
 	if err != nil {
-		slog.Error("could not create node id", "err", err)
 		return nil, err
 	}
+
+	err = documents.identity.Write(profile)
+	if err != nil {
+		return nil, fmt.Errorf("write node identity: %w", err)
+	}
+
+	id := profile.NodeId
 
 	udpConn, err := listen(addr.Network(), addr)
 	if err != nil {
@@ -124,7 +129,7 @@ func newP2PNode(
 		boundAddr = localAddr
 	}
 
-	mdnsDiscovery, err := discoverMDNS(boundAddr, id)
+	mdnsDiscovery, err := discoverMDNS(boundAddr, id, profile.DisplayName)
 	if err != nil {
 		return nil, err
 	}
@@ -165,5 +170,7 @@ func newP2PNode(
 		eventManager:    eventManager,
 		transferManager: transferManager,
 		peerManager:     peerManager,
+
+		identityDocument: documents.identity,
 	}, nil
 }

@@ -28,7 +28,7 @@ const (
 	mdnsEntriesBufferSize = 64 // TODO make this configurable and changable during runtime
 )
 
-type DiscoverMDNSFunc func(*net.UDPAddr, metadata.PeerId) (Discovery, error)
+type DiscoverMDNSFunc func(*net.UDPAddr, metadata.PeerId, string) (Discovery, error)
 
 type mdnsServer interface {
 	Shutdown() error

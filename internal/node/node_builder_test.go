@@ -100,7 +100,7 @@ func newStartedTestNode(t *testing.T) *P2PNode {
 	addr, err := CreateUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
 
-	node, err := newP2PNode(addr, mockListen, mockOpenReader, newNoopMDNSDiscovery)
+	node, err := newP2PNode(addr, testDocuments(t), mockListen, mockOpenReader, newNoopMDNSDiscovery)
 	require.NoError(t, err)
 
 	node.receiver = &mockReceiver{
@@ -127,7 +127,7 @@ func TestNewP2PNodeInternal(t *testing.T) {
 		addr, err := CreateUDPAddress(nodeTestIP, 1234)
 		require.NoError(t, err)
 
-		node, err := newP2PNode(addr, mockListen, mockOpenReader, newNoopMDNSDiscovery)
+		node, err := newP2PNode(addr, testDocuments(t), mockListen, mockOpenReader, newNoopMDNSDiscovery)
 		require.NoError(t, err)
 
 		assert.Equal(t, fmt.Sprintf("%s:1234", nodeTestIP), node.addr.String())
