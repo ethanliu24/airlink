@@ -29,6 +29,8 @@ type privateKeyStore interface {
 
 // openPrivateKeyStore selects "keyring", "file", or the platform default ("")
 // for an absolute profile directory without accessing any stored key.
+// Linux needs a session bus and Secret Service. For headless use, set
+// AIRLINK_KEY_STORE=file on every launch. Keyring errors never select PEM.
 func openPrivateKeyStore(dir, backend string) (privateKeyStore, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, errors.New("private key directory must be absolute")
@@ -47,6 +49,7 @@ func openPrivateKeyStore(dir, backend string) (privateKeyStore, error) {
 		if !native {
 			return nil, fmt.Errorf("unsupported keyring platform %s", runtime.GOOS)
 		}
+		// The UUID changes on startup. Moving the profile changes the account.
 		return &keyringStore{
 			dir:     dir,
 			account: fmt.Sprintf("identity-%x", sha256.Sum256([]byte(dir))),
@@ -64,6 +67,7 @@ func openPrivateKeyStore(dir, backend string) (privateKeyStore, error) {
 	}
 }
 
+// pemStore writes an unencrypted key. Windows access depends on inherited ACLs.
 type pemStore struct {
 	doc *storage.Document[pem.Block]
 }
@@ -124,6 +128,7 @@ func (s *keyringStore) Save(identity *security.Identity) (err error) {
 
 	// Set is an upsert. Serialize the check and write across Airlink processes
 	// sharing this profile. The lock directory never contains key material.
+	// Only remove a stale lock after stopping all writers.
 	if err := os.MkdirAll(s.dir, 0700); err != nil {
 		return err
 	}
