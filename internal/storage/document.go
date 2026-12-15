@@ -114,6 +114,11 @@ func (d *Document[T]) Update(updateCb DocumentUpdateFunc[T]) error {
 	return nil
 }
 
+func (d *Document[T]) Exists() bool {
+	info, err := os.Stat(d.path)
+	return err == nil && info.Mode().IsRegular()
+}
+
 func OpenDocument[T any](name string, codec Codec[T], defaultValue *T) (*Document[T], error) {
 	configDir, err := os.UserConfigDir()
 	if err != nil {

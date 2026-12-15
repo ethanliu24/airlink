@@ -75,6 +75,31 @@ func TestOpenDocumentRejectsInvalidNames(t *testing.T) {
 	}
 }
 
+func TestDocumentExists(t *testing.T) {
+	dir := t.TempDir()
+	doc, err := OpenDocumentIn(dir, "nested/id", &testTextCodec{}, testValuePtr("default"))
+	require.NoError(t, err)
+
+	require.False(t, doc.Exists())
+	require.NoDirExists(t, filepath.Join(dir, "nested"))
+
+	require.NoError(t, doc.Write(testValuePtr("saved")))
+	require.True(t, doc.Exists())
+
+	require.NoError(t, os.Remove(doc.path))
+	require.False(t, doc.Exists())
+
+	require.NoError(t, os.Mkdir(doc.path, 0700))
+	require.False(t, doc.Exists())
+}
+
+func TestDocumentExistsWithMalformedContents(t *testing.T) {
+	doc, err := OpenDocumentIn(t.TempDir(), "id.json", &JSONCodec[string]{Version: 1}, nil)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(doc.path, []byte("{"), 0600))
+	require.True(t, doc.Exists())
+}
+
 func TestDocumentReadLoadsCurrentFileContents(t *testing.T) {
 	home := setStorageTestConfigDir(t)
 	name := filepath.Join("config", "notes.txt")
