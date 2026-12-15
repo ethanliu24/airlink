@@ -35,7 +35,8 @@ func (d *Document[T]) read(initialize bool) (*T, error) {
 	if err != nil {
 		// if file doesn't exist, create it with default value
 		if initialize && d.defaultValue != nil && errors.Is(err, os.ErrNotExist) {
-			if err := d.write(d.defaultValue, file.WriteCommitRaise); err != nil {
+			// Only a cleanly discarded duplicate means another writer won.
+			if err := d.write(d.defaultValue, file.WriteCommitRaise); err != nil && err != os.ErrExist {
 				return nil, err
 			}
 
@@ -61,6 +62,15 @@ func (d *Document[T]) Write(data *T) error {
 	return d.write(data, file.WriteCommitReplace)
 }
 
+// Create publishes data only if the document is absent, returning os.ErrExist
+// if another writer has already created it.
+func (d *Document[T]) Create(data *T) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.write(data, file.WriteCommitRaise)
+}
+
 func (d *Document[T]) write(data *T, mode file.WriterCommitMode) error {
 	if data == nil {
 		return fmt.Errorf("write storage document %q: nil value", d.path)
@@ -84,7 +94,10 @@ func (d *Document[T]) write(data *T, mode file.WriterCommitMode) error {
 	err = writer.Commit(mode)
 	if err != nil {
 		if mode == file.WriteCommitRaise && errors.Is(err, file.DuplicateFileFound) {
-			return writer.Abort() // another writer created the document, so discard our staged copy
+			if abortErr := writer.Abort(); abortErr != nil {
+				return errors.Join(os.ErrExist, abortErr)
+			}
+			return os.ErrExist
 		}
 		return errors.Join(fmt.Errorf("commit storage document %q: %w", d.path, err), writer.Abort())
 	}

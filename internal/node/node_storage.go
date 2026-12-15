@@ -1,10 +1,13 @@
 package node
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
 	"airlink/internal/metadata"
 	"airlink/internal/storage"
-	"encoding/pem"
-	"time"
 )
 
 type IdentityDocument struct {
@@ -15,32 +18,24 @@ type IdentityDocument struct {
 
 type documents struct {
 	identity   *storage.Document[IdentityDocument]
-	privateKey *storage.Document[pem.Block]
+	privateKey privateKeyStore
 }
 
 func openDocuments() (*documents, error) {
-	var identity *storage.Document[IdentityDocument]
-	if identityDoc, err := storage.OpenDocument(
-		metadata.IdentityDocumentName,
-		&storage.JSONCodec[IdentityDocument]{Version: metadata.IdentityDocumentVersion},
-		nil,
-	); err != nil {
-		identity = identityDoc
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve user config directory: %w", err)
+	}
+	dir := filepath.Join(configDir, metadata.StorageDirectoryName)
+	identity, err := storage.OpenDocumentIn(dir, metadata.IdentityDocumentName,
+		&storage.JSONCodec[IdentityDocument]{Version: metadata.IdentityDocumentVersion}, nil)
+	if err != nil {
 		return nil, err
 	}
 
-	var privateKey *storage.Document[pem.Block]
-	if privateKeyDoc, err := storage.OpenDocument(
-		metadata.PrivateKeyDocumentName,
-		&storage.PEMCodec{},
-		nil,
-	); err != nil {
-		privateKey = privateKeyDoc
+	privateKey, err := openPrivateKeyStore(dir, os.Getenv("AIRLINK_KEY_STORE"))
+	if err != nil {
 		return nil, err
 	}
-
-	return &documents{
-		identity:   identity,
-		privateKey: privateKey,
-	}, nil
+	return &documents{identity: identity, privateKey: privateKey}, nil
 }

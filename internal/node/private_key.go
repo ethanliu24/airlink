@@ -1,0 +1,154 @@
+package node
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+
+	"airlink/internal/metadata"
+	"airlink/internal/security"
+	"airlink/internal/storage"
+
+	"github.com/zalando/go-keyring"
+)
+
+// A missing key alone does not mean the profile is new.
+var ErrPrivateKeyNotFound = errors.New("Airlink private key not found")
+
+type privateKeyStore interface {
+	Load() (*security.Identity, error)
+	Save(*security.Identity) error
+}
+
+func openPrivateKeyStore(dir, backend string) (privateKeyStore, error) {
+	native := runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "linux"
+	if backend == "" {
+		backend = "file"
+		if native {
+			backend = "keyring"
+		}
+	}
+
+	switch backend {
+	case "keyring":
+		if !native {
+			return nil, fmt.Errorf("unsupported keyring platform %s", runtime.GOOS)
+		}
+		return &keyringStore{
+			dir:     dir,
+			account: fmt.Sprintf("identity-%x", sha256.Sum256([]byte(filepath.Clean(dir)))),
+			get:     keyring.Get,
+			set:     keyring.Set,
+		}, nil
+	case "file":
+		doc, err := storage.OpenDocumentIn(dir, metadata.PrivateKeyDocumentName, storage.PEMCodec{}, nil)
+		if err != nil {
+			return nil, err
+		}
+		return &pemStore{doc}, nil
+	default:
+		return nil, errors.New("AIRLINK_KEY_STORE must be keyring or file")
+	}
+}
+
+type pemStore struct {
+	doc *storage.Document[pem.Block]
+}
+
+const privateKeyBlock = "PRIVATE KEY"
+
+func (s *pemStore) Load() (*security.Identity, error) {
+	block, err := s.doc.Read()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrPrivateKeyNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if block.Type != privateKeyBlock || len(block.Headers) != 0 {
+		return nil, errors.New("expected a PRIVATE KEY block without headers")
+	}
+	return security.IdentityFromPKCS8(block.Bytes)
+}
+
+func (s *pemStore) Save(identity *security.Identity) error {
+	der, err := identity.MarshalPrivateKey()
+	if err != nil {
+		return err
+	}
+	return s.doc.Create(&pem.Block{Type: privateKeyBlock, Bytes: der})
+}
+
+const keyringService = "Airlink"
+
+type keyringStore struct {
+	dir, account string
+	get          func(service, account string) (string, error)
+	set          func(service, account, value string) error
+}
+
+func (s *keyringStore) Load() (*security.Identity, error) {
+	value, err := s.get(keyringService, s.account)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return nil, ErrPrivateKeyNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read identity key from keyring: %w", err)
+	}
+
+	der, err := base64.StdEncoding.Strict().DecodeString(value)
+	if err != nil {
+		return nil, fmt.Errorf("decode keyring identity: %w", err)
+	}
+	return security.IdentityFromPKCS8(der)
+}
+
+func (s *keyringStore) Save(identity *security.Identity) (err error) {
+	der, err := identity.MarshalPrivateKey()
+	if err != nil {
+		return err
+	}
+
+	// Set is an upsert. Serialize the check and write across Airlink processes
+	// sharing this profile. The lock directory never contains key material.
+	if err := os.MkdirAll(s.dir, 0700); err != nil {
+		return err
+	}
+	lock := filepath.Join(s.dir, "private_key.lock")
+	if err := os.Mkdir(lock, 0700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("identity key creation locked at %q", lock)
+		}
+		return fmt.Errorf("lock identity key for creation: %w", err)
+	}
+	defer func() {
+		err = errors.Join(err, os.Remove(lock))
+	}()
+
+	_, err = s.get(keyringService, s.account)
+	if err == nil {
+		return os.ErrExist
+	}
+	if !errors.Is(err, keyring.ErrNotFound) {
+		return fmt.Errorf("check keyring before saving identity: %w", err)
+	}
+
+	value := base64.StdEncoding.EncodeToString(der)
+	if err := s.set(keyringService, s.account, value); err != nil {
+		return fmt.Errorf("save identity key to keyring: %w", err)
+	}
+	// A dismissed native prompt may leave the entry unwritten.
+	saved, err := s.get(keyringService, s.account)
+	if err != nil {
+		return fmt.Errorf("verify saved keyring identity: %w", err)
+	}
+	if saved != value {
+		return errors.New("keyring did not save the expected identity")
+	}
+	return nil
+}

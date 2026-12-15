@@ -3,6 +3,9 @@ package security
 import (
 	"bytes"
 	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"testing"
@@ -154,5 +157,36 @@ func TestGenerateIdentityUnique(t *testing.T) {
 
 	if identity1.Fingerprint() == identity2.Fingerprint() {
 		t.Error("expected different fingerprints for different identities")
+	}
+}
+
+func TestIdentityFromPKCS8RejectsInvalidKeys(t *testing.T) {
+	_, ed, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []any{ed, p384} {
+		der, err := x509.MarshalPKCS8PrivateKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := IdentityFromPKCS8(der); err == nil {
+			t.Fatalf("accepted unsupported key %T", key)
+		}
+	}
+	identity, err := GenerateIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := identity.MarshalPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := IdentityFromPKCS8(append(der, 0)); err == nil {
+		t.Fatal("accepted trailing data")
 	}
 }
