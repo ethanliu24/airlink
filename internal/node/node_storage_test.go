@@ -25,7 +25,7 @@ func TestOpenDocuments(t *testing.T) {
 	docs, err := openDocuments()
 	require.NoError(t, err)
 	require.NotNil(t, docs.identity)
-	require.NotNil(t, docs.privateKey)
+	require.IsType(t, &pemStore{}, docs.privateKey)
 	_, err = docs.identity.Read()
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NoFileExists(t, path)

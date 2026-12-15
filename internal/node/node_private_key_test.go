@@ -1,4 +1,4 @@
-package security
+package node
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"airlink/internal/metadata"
+	"airlink/internal/security"
 
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
@@ -18,23 +19,23 @@ import (
 
 func TestPrivateKeySelection(t *testing.T) {
 	dir := t.TempDir()
-	store, err := OpenPrivateKeyStore(dir, "")
+	store, err := openPrivateKeyStore(dir, "")
 	require.NoError(t, err)
 	switch runtime.GOOS {
 	case "darwin", "windows", "linux":
 		require.IsType(t, &keyringStore{}, store)
 	default:
 		require.IsType(t, &pemStore{}, store)
-		_, err = OpenPrivateKeyStore(dir, "keyring")
+		_, err = openPrivateKeyStore(dir, "keyring")
 		require.Error(t, err)
 	}
 
-	store, err = OpenPrivateKeyStore(dir, "file")
+	store, err = openPrivateKeyStore(dir, "file")
 	require.NoError(t, err)
 	require.IsType(t, &pemStore{}, store)
-	_, err = OpenPrivateKeyStore(dir, "unknown")
+	_, err = openPrivateKeyStore(dir, "unknown")
 	require.Error(t, err)
-	_, err = OpenPrivateKeyStore("relative", "")
+	_, err = openPrivateKeyStore("relative", "")
 	require.Error(t, err)
 }
 
@@ -48,9 +49,9 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 			path := filepath.Join(dir, metadata.PrivateKeyDocumentName)
 			keyring.MockInit()
 			t.Cleanup(keyring.MockRestore)
-			open := func() PrivateKeyStore {
+			open := func() privateKeyStore {
 				t.Helper()
-				store, err := OpenPrivateKeyStore(dir, backend)
+				store, err := openPrivateKeyStore(dir, backend)
 				require.NoError(t, err)
 				return store
 			}
@@ -59,19 +60,19 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 			_, err := store.Load()
 			require.ErrorIs(t, err, ErrPrivateKeyNotFound)
 			require.NoFileExists(t, path)
-			first, err := GenerateIdentity()
+			first, err := security.GenerateIdentity()
 			require.NoError(t, err)
 			require.NoError(t, store.Save(first))
 
-			other, err := GenerateIdentity()
+			other, err := security.GenerateIdentity()
 			require.NoError(t, err)
 			require.ErrorIs(t, open().Save(other), os.ErrExist)
 			loaded, err := open().Load()
 			require.NoError(t, err)
 			require.Equal(t, first.Fingerprint(), loaded.Fingerprint())
-			require.NoError(t, ValidateCertificate(loaded.TLSCertificate().Leaf))
+			require.NoError(t, security.ValidateCertificate(loaded.TLSCertificate().Leaf))
 
-			der, err := first.marshalPrivateKey()
+			der, err := first.MarshalPrivateKey()
 			require.NoError(t, err)
 			if backend == "file" {
 				data, err := os.ReadFile(path)
@@ -90,7 +91,7 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 				value, err := keyring.Get("Airlink", store.(*keyringStore).account)
 				require.NoError(t, err)
 				require.True(t, value == base64.StdEncoding.EncodeToString(der))
-				separate, err := OpenPrivateKeyStore(t.TempDir(), "keyring")
+				separate, err := openPrivateKeyStore(t.TempDir(), "keyring")
 				require.NoError(t, err)
 				_, err = separate.Load()
 				require.ErrorIs(t, err, ErrPrivateKeyNotFound)
@@ -105,11 +106,11 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 func TestPEMStorePreservesInvalidKeys(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, metadata.PrivateKeyDocumentName)
-	store, err := OpenPrivateKeyStore(dir, "file")
+	store, err := openPrivateKeyStore(dir, "file")
 	require.NoError(t, err)
-	identity, err := GenerateIdentity()
+	identity, err := security.GenerateIdentity()
 	require.NoError(t, err)
-	der, err := identity.marshalPrivateKey()
+	der, err := identity.MarshalPrivateKey()
 	require.NoError(t, err)
 
 	for _, data := range [][]byte{
@@ -130,7 +131,7 @@ func TestPEMStorePreservesInvalidKeys(t *testing.T) {
 
 func TestKeyringFailures(t *testing.T) {
 	dir := t.TempDir()
-	identity, err := GenerateIdentity()
+	identity, err := security.GenerateIdentity()
 	require.NoError(t, err)
 	denied := errors.New("denied")
 	locked := errors.New("locked")
@@ -173,7 +174,7 @@ func TestKeyringFailures(t *testing.T) {
 }
 
 func TestKeyringSaveExcludesOtherWritersAndChecksResult(t *testing.T) {
-	identity, err := GenerateIdentity()
+	identity, err := security.GenerateIdentity()
 	require.NoError(t, err)
 	dir := t.TempDir()
 	store := &keyringStore{

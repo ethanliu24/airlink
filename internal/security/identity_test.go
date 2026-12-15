@@ -174,7 +174,7 @@ func TestIdentityFromPKCS8RejectsInvalidKeys(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := identityFromPKCS8(der); err == nil {
+		if _, err := IdentityFromPKCS8(der); err == nil {
 			t.Fatalf("accepted unsupported key %T", key)
 		}
 	}
@@ -182,11 +182,11 @@ func TestIdentityFromPKCS8RejectsInvalidKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	der, err := identity.marshalPrivateKey()
+	der, err := identity.MarshalPrivateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := identityFromPKCS8(append(der, 0)); err == nil {
+	if _, err := IdentityFromPKCS8(append(der, 0)); err == nil {
 		t.Fatal("accepted trailing data")
 	}
 }

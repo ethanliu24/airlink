@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"airlink/internal/metadata"
-	"airlink/internal/security"
 	"airlink/internal/storage"
 )
 
@@ -19,7 +18,7 @@ type IdentityDocument struct {
 
 type documents struct {
 	identity   *storage.Document[IdentityDocument]
-	privateKey security.PrivateKeyStore
+	privateKey privateKeyStore
 }
 
 func openDocuments() (*documents, error) {
@@ -34,7 +33,7 @@ func openDocuments() (*documents, error) {
 		return nil, err
 	}
 
-	privateKey, err := security.OpenPrivateKeyStore(dir, os.Getenv("AIRLINK_KEY_STORE"))
+	privateKey, err := openPrivateKeyStore(dir, os.Getenv("AIRLINK_KEY_STORE"))
 	if err != nil {
 		return nil, fmt.Errorf("configure AIRLINK_KEY_STORE: %w", err)
 	}

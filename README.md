@@ -27,10 +27,9 @@ $ go test -race ./...
 
 ## Node identity storage
 
-Startup still generates a fresh ID and key. The node opens a
-`security.PrivateKeyStore` with `security.OpenPrivateKeyStore(dir, backend)`.
-Opening the documents doesn't read or save a key. The public profile stays
-in `identity.json`.
+Startup still generates a fresh ID and key. The key store lives in
+`internal/node/node_private_key.go`. Opening the documents doesn't read
+or save a key. The public profile stays in `identity.json`.
 
 - macOS, Windows and Linux default to `AIRLINK_KEY_STORE=keyring` using
   [go-keyring](https://github.com/zalando/go-keyring/tree/v0.2.9).
@@ -65,7 +64,7 @@ For a returning profile, use `identity, err := documents.privateKey.Load()`
 in place of generation. Check the error before using `identity.TLSConfig()`
 or `identity.Fingerprint()`. Loading issues a fresh in-memory certificate
 with the same public key. Profiles created before key persistence may have
-no key. Treat `security.ErrPrivateKeyNotFound` as a recovery decision, never as proof
+no key. Treat `ErrPrivateKeyNotFound` as a recovery decision, never as proof
 of first run. A key without a profile also needs recovery.
 
 Save refuses existing entries. Native writes use a temporary, empty
