@@ -38,16 +38,16 @@ func (i *Identity) Fingerprint() [32]byte {
 	return i.fingerprint
 }
 
-// MarshalPrivateKey returns the unencrypted PKCS#8 DER for identity storage.
-func (i *Identity) MarshalPrivateKey() ([]byte, error) {
+// marshalPrivateKey returns the unencrypted PKCS#8 DER for identity storage.
+func (i *Identity) marshalPrivateKey() ([]byte, error) {
 	if i == nil {
 		return nil, errors.New("missing identity")
 	}
 	return x509.MarshalPKCS8PrivateKey(i.certificate.PrivateKey)
 }
 
-// IdentityFromPKCS8 issues a fresh certificate for a stored Airlink key.
-func IdentityFromPKCS8(der []byte) (*Identity, error) {
+// identityFromPKCS8 issues a fresh certificate for a stored Airlink key.
+func identityFromPKCS8(der []byte) (*Identity, error) {
 	parsed, err := x509.ParsePKCS8PrivateKey(der)
 	if err != nil {
 		return nil, fmt.Errorf("parse PKCS#8 identity key: %w", err)

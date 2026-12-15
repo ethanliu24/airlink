@@ -1,4 +1,4 @@
-package node
+package security
 
 import (
 	"crypto/sha256"
@@ -11,21 +11,28 @@ import (
 	"runtime"
 
 	"airlink/internal/metadata"
-	"airlink/internal/security"
 	"airlink/internal/storage"
 
 	"github.com/zalando/go-keyring"
 )
 
-// A missing key alone does not mean the profile is new.
+// ErrPrivateKeyNotFound indicates a missing key. The profile may still exist.
 var ErrPrivateKeyNotFound = errors.New("Airlink private key not found")
 
-type privateKeyStore interface {
-	Load() (*security.Identity, error)
-	Save(*security.Identity) error
+// PrivateKeyStore saves a new identity's key without replacing existing entries.
+// Load reconstructs the identity with a fresh certificate.
+type PrivateKeyStore interface {
+	Load() (*Identity, error)
+	Save(*Identity) error
 }
 
-func openPrivateKeyStore(dir, backend string) (privateKeyStore, error) {
+// OpenPrivateKeyStore selects "keyring", "file", or the platform default ("")
+// for an absolute profile directory without accessing any stored key.
+func OpenPrivateKeyStore(dir, backend string) (PrivateKeyStore, error) {
+	if !filepath.IsAbs(dir) {
+		return nil, errors.New("private key directory must be absolute")
+	}
+	dir = filepath.Clean(dir)
 	native := runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "linux"
 	if backend == "" {
 		backend = "file"
@@ -41,7 +48,7 @@ func openPrivateKeyStore(dir, backend string) (privateKeyStore, error) {
 		}
 		return &keyringStore{
 			dir:     dir,
-			account: fmt.Sprintf("identity-%x", sha256.Sum256([]byte(filepath.Clean(dir)))),
+			account: fmt.Sprintf("identity-%x", sha256.Sum256([]byte(dir))),
 			get:     keyring.Get,
 			set:     keyring.Set,
 		}, nil
@@ -52,7 +59,7 @@ func openPrivateKeyStore(dir, backend string) (privateKeyStore, error) {
 		}
 		return &pemStore{doc}, nil
 	default:
-		return nil, errors.New("AIRLINK_KEY_STORE must be keyring or file")
+		return nil, errors.New("private key backend must be keyring or file")
 	}
 }
 
@@ -62,7 +69,7 @@ type pemStore struct {
 
 const privateKeyBlock = "PRIVATE KEY"
 
-func (s *pemStore) Load() (*security.Identity, error) {
+func (s *pemStore) Load() (*Identity, error) {
 	block, err := s.doc.Read()
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrPrivateKeyNotFound
@@ -73,11 +80,11 @@ func (s *pemStore) Load() (*security.Identity, error) {
 	if block.Type != privateKeyBlock || len(block.Headers) != 0 {
 		return nil, errors.New("expected a PRIVATE KEY block without headers")
 	}
-	return security.IdentityFromPKCS8(block.Bytes)
+	return identityFromPKCS8(block.Bytes)
 }
 
-func (s *pemStore) Save(identity *security.Identity) error {
-	der, err := identity.MarshalPrivateKey()
+func (s *pemStore) Save(identity *Identity) error {
+	der, err := identity.marshalPrivateKey()
 	if err != nil {
 		return err
 	}
@@ -92,7 +99,7 @@ type keyringStore struct {
 	set          func(service, account, value string) error
 }
 
-func (s *keyringStore) Load() (*security.Identity, error) {
+func (s *keyringStore) Load() (*Identity, error) {
 	value, err := s.get(keyringService, s.account)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil, ErrPrivateKeyNotFound
@@ -105,11 +112,11 @@ func (s *keyringStore) Load() (*security.Identity, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode keyring identity: %w", err)
 	}
-	return security.IdentityFromPKCS8(der)
+	return identityFromPKCS8(der)
 }
 
-func (s *keyringStore) Save(identity *security.Identity) (err error) {
-	der, err := identity.MarshalPrivateKey()
+func (s *keyringStore) Save(identity *Identity) (err error) {
+	der, err := identity.marshalPrivateKey()
 	if err != nil {
 		return err
 	}
