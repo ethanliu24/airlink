@@ -26,9 +26,15 @@ func openDocuments() (*documents, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve user config directory: %w", err)
 	}
+
 	dir := filepath.Join(configDir, metadata.StorageDirectoryName)
-	identity, err := storage.OpenDocumentIn(dir, metadata.IdentityDocumentName,
-		&storage.JSONCodec[IdentityDocument]{Version: metadata.IdentityDocumentVersion}, nil)
+	identity, err := storage.OpenDocumentIn(
+		dir,
+		metadata.IdentityDocumentName,
+		&storage.JSONCodec[IdentityDocument]{Version: metadata.IdentityDocumentVersion},
+		nil,
+	)
+
 	if err != nil {
 		return nil, err
 	}
@@ -37,5 +43,6 @@ func openDocuments() (*documents, error) {
 	if err != nil {
 		return nil, fmt.Errorf("configure AIRLINK_KEY_STORE: %w", err)
 	}
+
 	return &documents{identity: identity, privateKey: privateKey}, nil
 }
