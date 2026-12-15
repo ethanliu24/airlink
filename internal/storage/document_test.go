@@ -15,7 +15,7 @@ import (
 )
 
 func TestOpenDocumentOnFirstRun(t *testing.T) {
-	home := setStorageTestHome(t)
+	home := setStorageTestConfigDir(t)
 
 	for _, name := range []string{
 		"settings.json",
@@ -38,7 +38,7 @@ func TestOpenDocumentOnFirstRun(t *testing.T) {
 }
 
 func TestOpenDocumentWithExistingFile(t *testing.T) {
-	home := setStorageTestHome(t)
+	home := setStorageTestConfigDir(t)
 	name := filepath.Join("config", "notes.txt")
 	path := filepath.Join(home, "airlink", name)
 	original := []byte("existing data")
@@ -57,7 +57,7 @@ func TestOpenDocumentWithExistingFile(t *testing.T) {
 }
 
 func TestOpenDocumentRejectsInvalidNames(t *testing.T) {
-	home := setStorageTestHome(t)
+	home := setStorageTestConfigDir(t)
 	tests := map[string]string{
 		"empty":              "",
 		"storage directory":  ".",
@@ -76,7 +76,7 @@ func TestOpenDocumentRejectsInvalidNames(t *testing.T) {
 }
 
 func TestDocumentReadLoadsCurrentFileContents(t *testing.T) {
-	home := setStorageTestHome(t)
+	home := setStorageTestConfigDir(t)
 	name := filepath.Join("config", "notes.txt")
 	path := filepath.Join(home, "airlink", name)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
@@ -93,7 +93,7 @@ func TestDocumentReadLoadsCurrentFileContents(t *testing.T) {
 }
 
 func TestDocumentReadMissingFile(t *testing.T) {
-	home := setStorageTestHome(t)
+	home := setStorageTestConfigDir(t)
 	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
 
@@ -106,7 +106,7 @@ func TestDocumentReadMissingFile(t *testing.T) {
 }
 
 func TestDocumentReadPersistsAndRecreatesDefault(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	defaultValue := "default settings"
 	doc, err := OpenDocument("config/settings.txt", &testTextCodec{}, &defaultValue)
 	require.NoError(t, err)
@@ -135,7 +135,7 @@ func TestDocumentReadPersistsAndRecreatesDefault(t *testing.T) {
 }
 
 func TestDocumentReadPersistsZeroValueDefault(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	defaultValue := false
 	doc, err := OpenDocument("enabled.json", testJSONCodec[bool]{}, &defaultValue)
 	require.NoError(t, err)
@@ -149,7 +149,7 @@ func TestDocumentReadPersistsZeroValueDefault(t *testing.T) {
 }
 
 func TestDocumentReadDoesNotInitializeOnDecodeError(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	defaultValue := "default"
 	decodeErr := os.ErrNotExist
 	doc, err := OpenDocument("notes.txt", &failingDecodeCodec{err: decodeErr}, &defaultValue)
@@ -164,7 +164,7 @@ func TestDocumentReadDoesNotInitializeOnDecodeError(t *testing.T) {
 }
 
 func TestDocumentReadReportsDefaultWriteFailure(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	defaultValue := "default"
 	encodeErr := errors.New("cannot encode default")
 	doc, err := OpenDocument("notes.txt", &partialEncodeCodec{err: encodeErr}, &defaultValue)
@@ -178,7 +178,7 @@ func TestDocumentReadReportsDefaultWriteFailure(t *testing.T) {
 }
 
 func TestDocumentReadKeepsFileCreatedByAnotherWriter(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	defaultValue := "default"
 	doc, err := OpenDocument("notes.txt", &testTextCodec{}, &defaultValue)
 	require.NoError(t, err)
@@ -201,7 +201,7 @@ func TestDocumentReadKeepsFileCreatedByAnotherWriter(t *testing.T) {
 }
 
 func TestDocumentReadRejectsDirectory(t *testing.T) {
-	home := setStorageTestHome(t)
+	home := setStorageTestConfigDir(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(home, "airlink", "notes.txt"), 0755))
 	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
@@ -212,9 +212,9 @@ func TestDocumentReadRejectsDirectory(t *testing.T) {
 }
 
 func TestDocumentReadClosesReader(t *testing.T) {
-	home := setStorageTestHome(t)
+	home := setStorageTestConfigDir(t)
 	root := filepath.Join(home, "airlink")
-	require.NoError(t, os.Mkdir(root, 0755))
+	require.NoError(t, os.MkdirAll(root, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "notes.txt"), []byte("test data"), 0600))
 
 	decodeErr := errors.New("invalid document")
@@ -255,7 +255,7 @@ func TestDocumentReadClosesReader(t *testing.T) {
 }
 
 func TestDocumentReadAndUpdateRejectNilDecodedValue(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	doc, err := OpenDocument("notes.txt", &nilDecodeCodec{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write(testValuePtr("original")))
@@ -283,7 +283,7 @@ func TestDocumentReadAndUpdateRejectNilDecodedValue(t *testing.T) {
 }
 
 func TestDocumentWriteRejectsNilBeforeOpeningWriter(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write(testValuePtr("original")))
@@ -302,7 +302,7 @@ func TestDocumentWriteRejectsNilBeforeOpeningWriter(t *testing.T) {
 }
 
 func TestDocumentAcceptsPointerToNilSlice(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	doc, err := OpenDocument("history.json", testJSONCodec[[]string]{}, nil)
 	require.NoError(t, err)
 
@@ -315,7 +315,7 @@ func TestDocumentAcceptsPointerToNilSlice(t *testing.T) {
 }
 
 func TestDocumentWriteCreatesAndReplacesFile(t *testing.T) {
-	home := setStorageTestHome(t)
+	home := setStorageTestConfigDir(t)
 	name := filepath.Join("config", "notes.txt")
 	path := filepath.Join(home, "airlink", name)
 	doc, err := OpenDocument(name, &testTextCodec{}, nil)
@@ -357,7 +357,7 @@ func TestDocumentWriteAbortsPartialEncoding(t *testing.T) {
 		{name: "existing document", hasTarget: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			home := setStorageTestHome(t)
+			home := setStorageTestConfigDir(t)
 			name := filepath.Join("config", "notes.txt")
 			path := filepath.Join(home, "airlink", name)
 			if tt.hasTarget {
@@ -386,7 +386,7 @@ func TestDocumentWriteAbortsPartialEncoding(t *testing.T) {
 }
 
 func TestDocumentWriteLifecycle(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	openErr := errors.New("open failed")
 	encodeErr := errors.New("write failed")
 	closeErr := errors.New("close failed")
@@ -458,7 +458,7 @@ func TestDocumentWriteLifecycle(t *testing.T) {
 }
 
 func TestDocumentUpdatePersistsChanges(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	type settings struct {
 		DisplayName string
 		AutoAccept  bool
@@ -479,7 +479,7 @@ func TestDocumentUpdatePersistsChanges(t *testing.T) {
 }
 
 func TestDocumentUpdateAppendsToSlice(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	doc, err := OpenDocument("history.json", testJSONCodec[[]string]{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write(&[]string{"first"}))
@@ -495,7 +495,7 @@ func TestDocumentUpdateAppendsToSlice(t *testing.T) {
 }
 
 func TestDocumentUpdateSkipsCallbackWhenReadFails(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	decodeErr := errors.New("decode failed")
 	for _, tt := range []struct {
 		name     string
@@ -533,7 +533,7 @@ func TestDocumentUpdateSkipsCallbackWhenReadFails(t *testing.T) {
 }
 
 func TestDocumentUpdateDoesNotInitializeMissingFile(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	defaultValue := "default"
 	doc, err := OpenDocument("notes.txt", &testTextCodec{}, &defaultValue)
 	require.NoError(t, err)
@@ -550,7 +550,7 @@ func TestDocumentUpdateDoesNotInitializeMissingFile(t *testing.T) {
 }
 
 func TestDocumentUpdateSkipsWriteWhenCallbackFails(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write(testValuePtr("original")))
@@ -574,7 +574,7 @@ func TestDocumentUpdateSkipsWriteWhenCallbackFails(t *testing.T) {
 }
 
 func TestDocumentUpdateReturnsWriteError(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write(testValuePtr("original")))
@@ -594,7 +594,7 @@ func TestDocumentUpdateReturnsWriteError(t *testing.T) {
 }
 
 func TestDocumentUpdateSerializesConcurrentIncrements(t *testing.T) {
-	setStorageTestHome(t)
+	setStorageTestConfigDir(t)
 	doc, err := OpenDocument("counter.json", testJSONCodec[int]{}, nil)
 	require.NoError(t, err)
 	require.NoError(t, doc.Write(testValuePtr(0)))
@@ -621,18 +621,16 @@ func TestDocumentUpdateSerializesConcurrentIncrements(t *testing.T) {
 	require.Equal(t, testValuePtr(workers), got)
 }
 
-func setStorageTestHome(t *testing.T) string {
+func setStorageTestConfigDir(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
-	switch runtime.GOOS {
-	case "windows":
-		t.Setenv("USERPROFILE", home)
-	case "plan9":
-		t.Setenv("home", home)
-	default:
-		t.Setenv("HOME", home)
-	}
-	return home
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("AppData", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("home", dir)
+	configDir, err := os.UserConfigDir()
+	require.NoError(t, err)
+	return configDir
 }
 
 func testValuePtr[T any](value T) *T {
@@ -738,4 +736,24 @@ func (w *trackingWriter) Commit(mode file.WriterCommitMode) error {
 func (w *trackingWriter) Abort() error {
 	w.calls = append(w.calls, "abort")
 	return w.abortErr
+}
+
+func TestOpenDocumentIn(t *testing.T) {
+	dir := t.TempDir()
+	doc, err := OpenDocumentIn(dir, "nested/settings", &testTextCodec{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, doc.Write(testValuePtr("first")))
+	require.NoError(t, doc.Write(testValuePtr("replacement")))
+	path := filepath.Join(dir, "nested", "settings")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "replacement", string(data))
+
+	if runtime.GOOS != "windows" {
+		for _, name := range []string{path, filepath.Dir(path)} {
+			info, err := os.Stat(name)
+			require.NoError(t, err)
+			require.Zero(t, info.Mode().Perm()&0077)
+		}
+	}
 }

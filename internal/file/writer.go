@@ -136,6 +136,20 @@ func generateStagingCanonicalPath(destination string) (string, error) {
 type OpenWriterFunc func(path string) (Writer, error)
 
 func OpenWriter(path string) (Writer, error) {
+	return openWriter(path, 0644, 0755)
+}
+
+// OpenStorageWriter requests 0600 for staging files and 0700 for new directories.
+// Existing directories keep their permissions. On Windows, access depends on
+// inherited ACLs, which Airlink does not verify.
+//
+// TODO: Before persisting identity keys on Windows, evaluate user-scoped DPAPI
+// in the identity layer. These mode bits cannot enforce owner-only access there.
+func OpenStorageWriter(path string) (Writer, error) {
+	return openWriter(path, 0600, 0700)
+}
+
+func openWriter(path string, fileMode, dirMode os.FileMode) (Writer, error) {
 	canonicalPath, err := resolveCanonicalPathForCreation(path)
 	if err != nil {
 		return nil, err
@@ -150,7 +164,7 @@ func OpenWriter(path string) (Writer, error) {
 		return nil, err
 	}
 
-	createdDirs, err := mkdirAllTracked(filepath.Dir(canonicalPath), 0755)
+	createdDirs, err := mkdirAllTracked(filepath.Dir(canonicalPath), dirMode)
 	if err != nil {
 		removeCreatedDirs(createdDirs)
 		return nil, err
@@ -175,7 +189,7 @@ func OpenWriter(path string) (Writer, error) {
 	stagingFile, err := os.OpenFile(
 		stagingCanonicalPath,
 		os.O_WRONLY|os.O_CREATE|os.O_EXCL,
-		0644,
+		fileMode,
 	)
 
 	if err != nil {

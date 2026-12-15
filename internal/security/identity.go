@@ -36,6 +36,8 @@ func (i *Identity) Fingerprint() [32]byte {
 	return i.fingerprint
 }
 
+// TODO: When persisting identities, use the platform key store for private keys.
+// File modes alone cannot protect keys from other processes running as this user.
 func GenerateIdentity() (*Identity, error) {
 	// key gen
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
