@@ -115,25 +115,31 @@ func (d *Document[T]) Update(updateCb DocumentUpdateFunc[T]) error {
 }
 
 func OpenDocument[T any](name string, codec Codec[T], defaultValue *T) (*Document[T], error) {
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve user config directory: %w", err)
+	}
+
+	return OpenDocumentIn(filepath.Join(configDir, metadata.StorageDirectoryName), name, codec, defaultValue)
+}
+
+// OpenDocumentIn stores a document relative to an application-provided directory.
+// TODO: Pass the app's sandbox directory here from Android and iOS clients.
+func OpenDocumentIn[T any](dir, name string, codec Codec[T], defaultValue *T) (*Document[T], error) {
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("storage directory must be absolute: %q", dir)
+	}
+
 	if !filepath.IsLocal(name) || filepath.Clean(name) == "." {
 		return nil, fmt.Errorf("invalid storage document name %q", name)
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, fmt.Errorf("resolve storage home directory: %w", err)
-	}
-
-	path, err := filepath.Abs(filepath.Join(home, metadata.StorageDirectoryName, name))
-	if err != nil {
-		return nil, fmt.Errorf("resolve storage document path: %w", err)
-	}
-
+	path := filepath.Join(dir, name)
 	return &Document[T]{
 		path:         path,
 		codec:        codec,
 		defaultValue: defaultValue,
 		openReader:   file.OpenReader,
-		openWriter:   file.OpenWriter,
+		openWriter:   file.OpenStorageWriter,
 	}, nil
 }
