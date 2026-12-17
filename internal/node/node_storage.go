@@ -1,13 +1,17 @@
 package node
 
 import (
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
 	"airlink/internal/metadata"
+	"airlink/internal/security"
 	"airlink/internal/storage"
+
+	"github.com/google/uuid"
 )
 
 type ProfileDocument struct {
@@ -29,6 +33,30 @@ type documents struct {
 	profile      *storage.Document[ProfileDocument]
 	privateKey   privateKeyStore
 	trustedPeers *storage.Document[TrustedPeersDocument]
+}
+
+func (d *documents) checkPeerTrust(peer *security.PeerIdentity) error {
+	trusted, err := d.trustedPeers.Read()
+	if err != nil {
+		return fmt.Errorf("read trusted peers: %w", err)
+	}
+
+	id := peer.PeerID()
+	fingerprint := peer.Fingerprint()
+	encodedFingerprint := hex.EncodeToString(fingerprint[:])
+	for savedID, saved := range trusted.Peers {
+		if savedID != id {
+			// Earlier versions could save a UUID using its original spelling.
+			savedUUID, err := uuid.Parse(savedID)
+			if err != nil || savedUUID.String() != id {
+				continue
+			}
+		}
+		if saved.Fingerprint != encodedFingerprint {
+			return fmt.Errorf("fingerprint changed for trusted peer %q", id)
+		}
+	}
+	return nil
 }
 
 func openDocuments(keyStore string) (*documents, error) {

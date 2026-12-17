@@ -31,13 +31,14 @@ type Receiver interface {
 type receiveFunc func(stream transfer.TransferStream, peer *security.PeerIdentity) (transfer.TransferId, error)
 
 type receiver struct {
-	id          metadata.PeerId
-	listen      listenFunc
-	listener    Listener
-	isListening bool
-	receive     receiveFunc
-	conns       map[Conn]struct{}
-	mu          sync.Mutex
+	id             metadata.PeerId
+	listen         listenFunc
+	listener       Listener
+	isListening    bool
+	receive        receiveFunc
+	conns          map[Conn]struct{}
+	mu             sync.Mutex
+	checkPeerTrust PeerTrustCheckFunc
 }
 
 func (r *receiver) handleStream(stream transfer.TransferStream, peer *security.PeerIdentity) {
@@ -109,6 +110,12 @@ func (r *receiver) recieve(listener Listener) {
 			continue
 		}
 
+		if err := r.checkPeerTrust(peer); err != nil {
+			slog.Warn("rejected incoming connection", "peer_id", peer.PeerID(), "err", err)
+			_ = conn.CloseWithError(0, "peer trust check failed")
+			continue
+		}
+
 		r.mu.Lock()
 		r.conns[conn] = struct{}{}
 		r.mu.Unlock()
@@ -160,7 +167,12 @@ func (r *receiver) CleanUp() {
 	r.isListening = false
 }
 
-func NewReceiver(id metadata.PeerId, transport *quic.Transport, receive receiveFunc) Receiver {
+func NewReceiver(
+	id metadata.PeerId,
+	transport *quic.Transport,
+	receive receiveFunc,
+	checkPeerTrust PeerTrustCheckFunc,
+) Receiver {
 	return &receiver{
 		id: id,
 		listen: func(tlsConfig *tls.Config, quicConfig *quic.Config) (Listener, error) {
@@ -173,9 +185,10 @@ func NewReceiver(id metadata.PeerId, transport *quic.Transport, receive receiveF
 				listener: listener,
 			}, nil
 		},
-		listener:    nil,
-		isListening: false,
-		receive:     receive,
-		conns:       make(map[Conn]struct{}),
+		listener:       nil,
+		isListening:    false,
+		receive:        receive,
+		conns:          make(map[Conn]struct{}),
+		checkPeerTrust: checkPeerTrust,
 	}
 }

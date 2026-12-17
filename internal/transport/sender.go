@@ -6,15 +6,17 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"sync"
 
+	"github.com/google/uuid"
 	"github.com/quic-go/quic-go"
 )
 
 type Sender interface {
-	Send(*net.UDPAddr, string, *tls.Config, *quic.Config) error
+	Send(expectedPeerID metadata.PeerId, addr *net.UDPAddr, filename string, tlsConfig *tls.Config, quicConfig *quic.Config) error
 	CleanUp()
 }
 
@@ -23,11 +25,12 @@ type dialFunc func(context.Context, net.Addr, *tls.Config, *quic.Config) (Conn, 
 type sendFunc func(stream transfer.TransferStream, filename string) (transfer.TransferId, error)
 
 type sender struct {
-	id    metadata.PeerId
-	dial  dialFunc
-	mu    sync.Mutex
-	conns map[string]Conn
-	send  sendFunc
+	id             metadata.PeerId
+	dial           dialFunc
+	mu             sync.Mutex
+	conns          map[string]Conn
+	send           sendFunc
+	checkPeerTrust PeerTrustCheckFunc
 }
 
 func (s *sender) sendOverStream(stream transfer.TransferStream, filename string) error {
@@ -59,11 +62,17 @@ func (s *sender) sendFile(conn Conn, filename string) {
 }
 
 func (s *sender) Send(
+	expectedPeerID metadata.PeerId,
 	receiverAddr *net.UDPAddr,
 	filename string,
 	tlsConfig *tls.Config,
 	quicConfig *quic.Config,
 ) error {
+	expectedID, err := uuid.Parse(expectedPeerID)
+	if err != nil {
+		return fmt.Errorf("invalid expected peer ID %q: %w", expectedPeerID, err)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), maxHandshakeTimeoutSeconds)
 	defer cancel()
 
@@ -89,10 +98,20 @@ func (s *sender) Send(
 		}
 	}
 
-	_, err = exchangePeerIdentity(authStream, s.id, conn.ConnectionState())
+	peer, err := exchangePeerIdentity(authStream, s.id, conn.ConnectionState())
 	if err != nil {
 		conn.CloseWithError(0, "peer identity exchange failed")
 		return err
+	}
+
+	if peer.PeerID() != expectedID.String() {
+		_ = conn.CloseWithError(0, "unexpected peer ID")
+		return fmt.Errorf("unexpected peer ID: expected %q, received %q", expectedID, peer.PeerID())
+	}
+
+	if err := s.checkPeerTrust(peer); err != nil {
+		_ = conn.CloseWithError(0, "peer trust check failed")
+		return fmt.Errorf("send to peer %q: %w", peer.PeerID(), err)
 	}
 
 	s.mu.Lock()
@@ -114,7 +133,12 @@ func (s *sender) CleanUp() {
 	}
 }
 
-func NewSender(id metadata.PeerId, transport *quic.Transport, send sendFunc) Sender {
+func NewSender(
+	id metadata.PeerId,
+	transport *quic.Transport,
+	send sendFunc,
+	checkPeerTrust PeerTrustCheckFunc,
+) Sender {
 	return &sender{
 		id: id,
 		dial: func(ctx context.Context, addr net.Addr, tlsConf *tls.Config, conf *quic.Config) (Conn, error) {
@@ -127,7 +151,8 @@ func NewSender(id metadata.PeerId, transport *quic.Transport, send sendFunc) Sen
 				conn: conn,
 			}, nil
 		},
-		conns: make(map[string]Conn),
-		send:  send,
+		conns:          make(map[string]Conn),
+		send:           send,
+		checkPeerTrust: checkPeerTrust,
 	}
 }

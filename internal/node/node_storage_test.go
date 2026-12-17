@@ -1,8 +1,10 @@
 package node
 
 import (
+	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -151,6 +153,62 @@ func TestTrustedPeersDocumentPreservesUnreadableData(t *testing.T) {
 			raw, err := os.ReadFile(path)
 			require.NoError(t, err)
 			require.Equal(t, tc.raw, string(raw))
+		})
+	}
+}
+
+func TestCheckPeerTrust(t *testing.T) {
+	t.Parallel()
+
+	const id = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab"
+	peer := newTestPeerIdentity(t, id)
+	fingerprint := peer.Fingerprint()
+	pin := TrustedPeer{Fingerprint: hex.EncodeToString(fingerprint[:])}
+	otherKey := newTestPeerIdentity(t, id).Fingerprint()
+	changedPin := TrustedPeer{Fingerprint: hex.EncodeToString(otherKey[:])}
+	for _, tc := range []struct {
+		name    string
+		peers   map[metadata.PeerId]TrustedPeer
+		corrupt bool
+		wantErr string
+	}{
+		{name: "unknown with no document"},
+		{name: "unknown with unrelated pin", peers: map[metadata.PeerId]TrustedPeer{"another-peer": changedPin}},
+		{name: "matching pin", peers: map[metadata.PeerId]TrustedPeer{id: pin}},
+		{name: "changed fingerprint", peers: map[metadata.PeerId]TrustedPeer{id: changedPin}, wantErr: "fingerprint changed"},
+		{name: "legacy UUID spelling", peers: map[metadata.PeerId]TrustedPeer{strings.ToUpper(id): pin}},
+		{name: "changed key with legacy UUID spelling", peers: map[metadata.PeerId]TrustedPeer{strings.ToUpper(id): changedPin}, wantErr: "fingerprint changed"},
+		{name: "corrupt document", corrupt: true, wantErr: "read trusted peers"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			docs, err := openDocumentsIn(dir, "file")
+			require.NoError(t, err)
+			path := filepath.Join(dir, metadata.TrustedPeersDocumentName)
+			if tc.corrupt {
+				require.NoError(t, os.WriteFile(path, []byte("invalid JSON"), 0600))
+			} else if tc.peers != nil {
+				require.NoError(t, docs.trustedPeers.Write(&TrustedPeersDocument{Peers: tc.peers}))
+			}
+
+			var before []byte
+			if tc.corrupt || tc.peers != nil {
+				before, err = os.ReadFile(path)
+				require.NoError(t, err)
+			}
+
+			err = docs.checkPeerTrust(peer)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+			if before != nil {
+				after, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Equal(t, before, after)
+			}
 		})
 	}
 }

@@ -112,6 +112,8 @@ func startSimulatedServer(
     return done
 }
 
+func allowTestPeer(*security.PeerIdentity) error { return nil }
+
 func TestExchangePeerIdentity(t *testing.T) {
 	localPeerID := metadata.PeerId(testLocalPeerID)
 	remotePeerID := metadata.PeerId(testRemotePeerID)

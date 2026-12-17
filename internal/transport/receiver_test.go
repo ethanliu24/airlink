@@ -85,7 +85,7 @@ func TestNewReceiver(t *testing.T) {
 		return "transfer-123", nil
 	}
 
-	transportReceiver := NewReceiver("test", transport, receive)
+	transportReceiver := NewReceiver("test", transport, receive, allowTestPeer)
 	receiver, ok := transportReceiver.(*receiver)
 
 	require.True(t, ok)
@@ -707,8 +707,9 @@ func TestReceiverReceive(t *testing.T) {
 		}
 
 		receiver := &receiver{
-			id:    localID,
-			conns: make(map[Conn]struct{}),
+			id:             localID,
+			conns:          make(map[Conn]struct{}),
+			checkPeerTrust: allowTestPeer,
 			receive: func(stream transfer.TransferStream, peer *security.PeerIdentity) (transfer.TransferId, error) {
 				received <- receivedTransfer{stream: stream, peer: peer}
 				return "transfer-123", nil
@@ -840,6 +841,100 @@ func TestReceiverReceive(t *testing.T) {
 		assert.True(t, authState.closed)
 		assert.True(t, authState.deadlineSet)
 	})
+}
+
+func TestReceiverChecksPeerBeforeAcceptingFileStream(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		trustErr error
+	}{
+		{name: "unknown peer allowed"},
+		{name: "matching key allowed"},
+		{name: "changed key rejected", trustErr: errors.New("fingerprint changed")},
+		{name: "unreadable trust store rejected", trustErr: errors.New("read trusted peers failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			identity, state := newReceiverTLSState(t)
+			authStream, _, authState := newReceiverAuthStream(t, testRemotePeerID, protocolVersion)
+			fileStream := &mockStream{}
+			fileAccepted := false
+			sent := make(chan transfer.TransferStream, 1)
+			closed := make(chan string, 1)
+			calls := 0
+
+			conn := &mockConn{
+				acceptStreamFunc: func(context.Context) (transfer.TransferStream, error) {
+					calls++
+					switch calls {
+					case 1:
+						return authStream, nil
+					case 2:
+						fileAccepted = true
+						return fileStream, nil
+					default:
+						return nil, errors.New("no more streams")
+					}
+				},
+				connectionStateFunc: func() tls.ConnectionState { return state },
+				closeWithErrFunc: func(_ quic.ApplicationErrorCode, reason string) error {
+					closed <- reason
+					return nil
+				},
+			}
+			listenerAccepted := false
+			listener := &mockListener{acceptFunc: func(context.Context) (Conn, error) {
+				if listenerAccepted {
+					return nil, errors.New("no more connections")
+				}
+				listenerAccepted = true
+				return conn, nil
+			}}
+			checks := 0
+			r := &receiver{
+				id:    testLocalPeerID,
+				conns: make(map[Conn]struct{}),
+				checkPeerTrust: func(peer *security.PeerIdentity) error {
+					checks++
+					assert.Equal(t, testRemotePeerID, peer.PeerID())
+					assert.Equal(t, identity.Fingerprint(), peer.Fingerprint())
+					assert.False(t, fileAccepted)
+					return tc.trustErr
+				},
+				receive: func(stream transfer.TransferStream, _ *security.PeerIdentity) (transfer.TransferId, error) {
+					sent <- stream
+					return "transfer-123", nil
+				},
+			}
+
+			r.recieve(listener)
+			require.Equal(t, 1, checks)
+			assert.True(t, authState.closed)
+
+			select {
+			case reason := <-closed:
+				if tc.trustErr != nil {
+					assert.Equal(t, "peer trust check failed", reason)
+					assert.False(t, fileAccepted)
+					assert.Empty(t, sent)
+					assert.Empty(t, r.conns)
+					return
+				}
+				assert.True(t, fileAccepted)
+			case <-time.After(receiverTestTimeout):
+				t.Fatal("connection was never closed")
+			}
+			select {
+			case stream := <-sent:
+				assert.Same(t, fileStream, stream)
+			case <-time.After(receiverTestTimeout):
+				t.Fatal("file stream was never handed to the transfer manager")
+			}
+		})
+	}
 }
 
 func TestReceiverCleanup(t *testing.T) {
