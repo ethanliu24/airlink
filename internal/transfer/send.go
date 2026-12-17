@@ -54,13 +54,13 @@ type send struct {
 	consumed             bool
 }
 
-type sendResult struct {
+type SendResult struct {
 	Accepted     bool
 	RejectReason *string
 	Err          error
 }
 
-func (s *sendResult) isTransferResult() {}
+func (s *SendResult) isTransferResult() {}
 
 func (s *send) getId() TransferId {
 	return s.id
@@ -169,7 +169,7 @@ outer:
 		}
 	}
 
-	return &sendResult{
+	return &SendResult{
 		Accepted:     accepted,
 		RejectReason: rejectReason,
 		Err:          sendErr,

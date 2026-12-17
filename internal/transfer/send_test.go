@@ -402,7 +402,7 @@ func awaitSendTestSignalOrResult(
 	case <-signal:
 		return
 	case got := <-result:
-		sendRes, ok := got.(*sendResult)
+		sendRes, ok := got.(*SendResult)
 		if ok && sendRes.Err != nil {
 			t.Fatalf("send exited before reaching expected operation: %v", sendRes.Err)
 		}
@@ -413,10 +413,10 @@ func awaitSendTestSignalOrResult(
 	}
 }
 
-func requireSendResult(t *testing.T, result TransferResult) *sendResult {
+func requireSendResult(t *testing.T, result TransferResult) *SendResult {
 	t.Helper()
 
-	sendRes, ok := result.(*sendResult)
+	sendRes, ok := result.(*SendResult)
 	require.True(t, ok)
 	require.NotNil(t, sendRes)
 

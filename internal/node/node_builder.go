@@ -145,7 +145,7 @@ func newP2PNode(
 	nodeEventManager := event.NewManager()
 	appEventManager := event.NewManager()
 	quicTransport := &quic.Transport{Conn: udpConn}
-	transferManager := transfer.NewManager(boundAddr, openReader, appEventManager.EmitEvent, ctx, cancel)
+	transferManager := transfer.NewManager(boundAddr, openReader, appEventManager.EmitEvent, nodeEventManager.EmitEvent, ctx, cancel)
 	receiver := transport.NewReceiver(profile.NodeId, quicTransport, transferManager.Receive)
 	sender := transport.NewSender(profile.NodeId, quicTransport, transferManager.Send)
 

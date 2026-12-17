@@ -1716,7 +1716,7 @@ func TestReceiveRun(t *testing.T) {
 		waitForReceiveChannel(t, closed, "stream")
 		assertReceiveStreamClosedOnce(t, closeCount)
 
-		receiveResult, ok := result.(*receiveResult)
+		receiveResult, ok := result.(*ReceiveResult)
 		require.True(t, ok)
 
 		require.NoError(t, receiveResult.Err)
@@ -1776,7 +1776,7 @@ func TestReceiveRun(t *testing.T) {
 		waitForReceiveChannel(t, closed, "stream")
 		assertReceiveStreamClosedOnce(t, closeCount)
 
-		receiveResult, ok := result.(*receiveResult)
+		receiveResult, ok := result.(*ReceiveResult)
 		require.True(t, ok)
 
 		require.NoError(t, receiveResult.Err)
@@ -1830,7 +1830,7 @@ func TestReceiveRun(t *testing.T) {
 		waitForReceiveChannel(t, closed, "stream close")
 		assertReceiveStreamClosedOnce(t, closeCount)
 
-		receiveResult, ok := result.(*receiveResult)
+		receiveResult, ok := result.(*ReceiveResult)
 		require.True(t, ok)
 		require.ErrorIs(t, receiveResult.Err, context.DeadlineExceeded)
 		assert.Equal(t, receiveError, transfer.state)
@@ -1902,7 +1902,7 @@ func TestReceiveRun(t *testing.T) {
 		waitForReceiveChannel(t, closed, "stream")
 		assertReceiveStreamClosedOnce(t, closeCount)
 
-		receiveResult, ok := result.(*receiveResult)
+		receiveResult, ok := result.(*ReceiveResult)
 		require.True(t, ok)
 		require.NoError(t, receiveResult.Err)
 		assert.True(t, receiveResult.Response.GetAccepted())
@@ -1930,7 +1930,7 @@ func TestReceiveRun(t *testing.T) {
 		waitForReceiveChannel(t, closed, "stream")
 		assertReceiveStreamClosedOnce(t, closeCount)
 
-		receiveResult, ok := result.(*receiveResult)
+		receiveResult, ok := result.(*ReceiveResult)
 		require.True(t, ok)
 
 		require.Error(t, receiveResult.Err)
@@ -1961,7 +1961,7 @@ func TestReceiveRun(t *testing.T) {
 		waitForReceiveChannel(t, closed, "stream")
 		assertReceiveStreamClosedOnce(t, closeCount)
 
-		receiveResult, ok := result.(*receiveResult)
+		receiveResult, ok := result.(*ReceiveResult)
 		require.True(t, ok)
 
 		require.ErrorIs(t, receiveResult.Err, expectedErr)
@@ -1988,7 +1988,7 @@ func TestReceiveRun(t *testing.T) {
 		waitForReceiveChannel(t, closed, "stream")
 		assertReceiveStreamClosedOnce(t, closeCount)
 
-		receiveResult, ok := result.(*receiveResult)
+		receiveResult, ok := result.(*ReceiveResult)
 		require.True(t, ok)
 
 		require.ErrorIs(t, receiveResult.Err, expectedErr)
@@ -2015,7 +2015,7 @@ func TestReceiveRun(t *testing.T) {
 		waitForReceiveChannel(t, closed, "stream")
 		assertReceiveStreamClosedOnce(t, closeCount)
 
-		receiveResult, ok := result.(*receiveResult)
+		receiveResult, ok := result.(*ReceiveResult)
 		require.True(t, ok)
 
 		require.Error(t, receiveResult.Err)
@@ -2067,7 +2067,7 @@ func TestReceiveRun(t *testing.T) {
 		waitForReceiveChannel(t, closed, "stream")
 		assertReceiveStreamClosedOnce(t, closeCount)
 
-		receiveResult, ok := result.(*receiveResult)
+		receiveResult, ok := result.(*ReceiveResult)
 		require.True(t, ok)
 
 		require.ErrorIs(t, receiveResult.Err, expectedErr)
@@ -2141,7 +2141,7 @@ func TestReceiveRun(t *testing.T) {
 		waitForReceiveChannel(t, closed, "stream close")
 		assertReceiveStreamClosedOnce(t, closeCount)
 
-		receiveResult, ok := result.(*receiveResult)
+		receiveResult, ok := result.(*ReceiveResult)
 		require.True(t, ok)
 
 		require.ErrorIs(t, receiveResult.Err, context.Canceled)

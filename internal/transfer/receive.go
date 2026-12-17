@@ -56,14 +56,14 @@ type receive struct {
 	handleDupDestinationOnce sync.Once
 }
 
-type receiveResult struct {
+type ReceiveResult struct {
 	Request         *models.TransferRequest
 	Response        *models.TransferResponse
 	DestinationPath string // abs path
 	Err             error
 }
 
-func (s *receiveResult) isTransferResult() {}
+func (s *ReceiveResult) isTransferResult() {}
 
 func (r *receive) getId() TransferId {
 	return r.id
@@ -169,7 +169,7 @@ outer:
 		}
 	}
 
-	return &receiveResult{
+	return &ReceiveResult{
 		Request:         r.request,
 		Response:        r.response,
 		DestinationPath: r.destinationPath,
