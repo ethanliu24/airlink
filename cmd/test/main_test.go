@@ -4,6 +4,7 @@ import (
 	"airlink/internal/metadata"
 	"airlink/internal/node"
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net"
@@ -13,6 +14,52 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestHarnessLoggerFormatsAndFilters(t *testing.T) {
+	var output bytes.Buffer
+	logger, err := newHarnessLogger(&output, "debug", "json")
+	require.NoError(t, err)
+	logger.Debug("debug detail", "component", "node", "op", "test")
+
+	var record map[string]any
+	require.NoError(t, json.Unmarshal(output.Bytes(), &record))
+	require.Equal(t, "DEBUG", record["level"])
+	require.Equal(t, "node", record["component"])
+	require.Equal(t, "test", record["op"])
+
+	output.Reset()
+	logger, err = newHarnessLogger(&output, "info", "text")
+	require.NoError(t, err)
+	logger.Debug("debug detail")
+	logger.Info("started")
+	require.NotContains(t, output.String(), "debug detail")
+	require.Contains(t, output.String(), "level=INFO")
+	require.Contains(t, output.String(), "msg=started")
+
+	output.Reset()
+	logger, err = newHarnessLogger(&output, "off", "json")
+	require.NoError(t, err)
+	logger.Error("discarded")
+	require.Empty(t, output.String())
+
+	_, err = newHarnessLogger(&output, "verbose", "text")
+	require.ErrorContains(t, err, "--log-level")
+	_, err = newHarnessLogger(&output, "info", "xml")
+	require.ErrorContains(t, err, "--log-format")
+}
+
+func TestNodeSetupErrorUsesSafeBindGuidance(t *testing.T) {
+	var output bytes.Buffer
+	err := fmt.Errorf("bind UDP socket: %w", &net.OpError{
+		Op:  "listen",
+		Net: "udp",
+		Err: fmt.Errorf("private path and address"),
+	})
+	writeNodeSetupError(&output, err)
+
+	require.Contains(t, output.String(), "Could not bind the local UDP port")
+	require.NotContains(t, output.String(), "private path and address")
+}
 
 func TestWriteIdentityRecovery(t *testing.T) {
 	for _, tc := range []struct {

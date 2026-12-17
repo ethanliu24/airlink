@@ -75,6 +75,7 @@ func (s *send) abortStream() {
 }
 
 func (s *send) run() TransferResult {
+	result := &SendResult{}
 	var accepted bool
 	var rejectReason *string
 	var sendErr error
@@ -102,7 +103,14 @@ func (s *send) run() TransferResult {
 			}
 
 			_ = s.reader.Close()
-			_ = s.stream.Close()
+			if err := s.stream.Close(); err != nil && result.Accepted && result.Err == nil {
+				if cause := s.ctx.Err(); cause != nil {
+					err = errors.Join(err, cause)
+				}
+
+				result.Err = fmt.Errorf("finish send stream: %w", err)
+				s.state = sendError
+			}
 		}()
 	}
 
@@ -166,11 +174,11 @@ outer:
 		sendErr = errors.Join(sendErr, cause)
 	}
 
-	return &SendResult{
-		Accepted:     accepted,
-		RejectReason: rejectReason,
-		Err:          sendErr,
-	}
+	result.Accepted = accepted
+	result.RejectReason = rejectReason
+	result.Err = sendErr
+
+	return result
 }
 
 func (s *send) initRequest() (*models.TransferRequest, error) {

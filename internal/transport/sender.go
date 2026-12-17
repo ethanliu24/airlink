@@ -7,6 +7,7 @@ import (
 	"airlink/internal/transfer"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -15,6 +16,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/quic-go/quic-go"
 )
+
+var ErrUnexpectedPeerID = errors.New("unexpected peer ID")
 
 type Sender interface {
 	Send(expectedPeerID metadata.PeerId, addr *net.UDPAddr, filename string, tlsConfig *tls.Config, quicConfig *quic.Config) (transfer.TransferId, error)
@@ -125,7 +128,7 @@ func (s *sender) Send(
 
 	if peer.PeerID() != expectedID.String() {
 		closeReason = "unexpected peer ID"
-		return "", fmt.Errorf("unexpected peer ID: expected %q, received %q", expectedID, peer.PeerID())
+		return "", fmt.Errorf("%w: expected %q, received %q", ErrUnexpectedPeerID, expectedID, peer.PeerID())
 	}
 
 	if err := s.checkPeerTrust(peer); err != nil {

@@ -23,6 +23,12 @@ Stay at project root and run: `protoc --go_out=. --go_opt=paths=source_relative 
 
 Keep Go file linting clean and consistent: `go fmt ./...`
 
+## Other Guides
+
+See the [local transfer harness guide](docs/local-transfer-harness.md) for setup, diagnostics, and identity recovery.
+
+See the [logging and reporting guide](docs/logging.md) for errors, events, user feedback, and diagnostics.
+
 ## Testing
 
 ```
