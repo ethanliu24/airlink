@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"airlink/internal/logging"
 	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"airlink/internal/transfer"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sync"
 
 	"github.com/quic-go/quic-go"
@@ -29,6 +31,7 @@ type Receiver interface {
 }
 
 type receiver struct {
+	logger         *slog.Logger
 	id             metadata.PeerId
 	listen         listenFunc
 	listener       Listener
@@ -39,11 +42,17 @@ type receiver struct {
 	checkPeerTrust PeerTrustCheckFunc
 }
 
-// TODO remove all slogs in here, maybe replace with node level events for logging
-
 func (r *receiver) handleStream(stream transfer.TransferStream, peer *security.PeerIdentity) {
 	if _, err := r.receive(stream, peer); err != nil {
-		slog.Warn("could not start receive transfer", "err", err)
+		logging.Failure(
+			r.logger,
+			slog.LevelWarn,
+			"Could not register receive transfer",
+			"receive",
+			"transfer_registration_failed",
+			err,
+			slog.String("direction", "receive"),
+		)
 	}
 }
 
@@ -60,7 +69,7 @@ func (r *receiver) handleConnection(conn Conn, peer *security.PeerIdentity) {
 	for {
 		stream, err := conn.AcceptStream(context.Background())
 		if err != nil {
-			slog.Error("receiver connection closed", "err", err, "errType", fmt.Sprintf("%T", err))
+			logging.Failure(r.logger, slog.LevelDebug, "Connection closed", "accept_stream", "connection_closed", err)
 			break
 		}
 
@@ -101,19 +110,47 @@ func (r *receiver) recieve(listener Listener) {
 	for {
 		conn, err := listener.Accept(context.Background())
 		if err != nil {
-			slog.Error("receiver listener could not accept", "err", err)
+			if errors.Is(err, quic.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
+				r.logger.Debug("Listener closed", "op", "accept_connection")
+			} else {
+				logging.Failure(
+					r.logger,
+					slog.LevelError,
+					"Could not accept connection",
+					"accept_connection",
+					"listener_accept_failed",
+					err,
+				)
+			}
+
 			break
 		}
 
 		peer, err := r.authenticatePeer(conn)
 		if err != nil {
-			slog.Error("peer authentication failed", "err", err)
+			logging.Failure(
+				r.logger,
+				slog.LevelDebug,
+				"Peer authentication failed",
+				"authenticate_peer",
+				"authentication_failed",
+				err,
+			)
+
 			_ = conn.CloseWithError(0, "peer identity exchange failed")
 			continue
 		}
 
 		if err := r.checkPeerTrust(peer); err != nil {
-			slog.Warn("rejected incoming connection", "peer_id", peer.PeerID(), "err", err)
+			logging.Failure(
+				r.logger,
+				slog.LevelWarn,
+				"Peer trust check failed",
+				"check_peer_trust",
+				"trust_check_failed",
+				err,
+			)
+
 			_ = conn.CloseWithError(0, "peer trust check failed")
 			continue
 		}
@@ -174,9 +211,11 @@ func NewReceiver(
 	transport *quic.Transport,
 	receive transfer.ReceiveFunc,
 	checkPeerTrust PeerTrustCheckFunc,
+	logger *slog.Logger,
 ) Receiver {
 	return &receiver{
-		id: id,
+		logger: logging.Component(logger, "receiver"),
+		id:     id,
 		listen: func(tlsConfig *tls.Config, quicConfig *quic.Config) (Listener, error) {
 			listener, err := transport.Listen(tlsConfig, quicConfig)
 			if err != nil {

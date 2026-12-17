@@ -49,7 +49,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	require.NoError(t, err)
 	addr, err := CreateUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
-	node, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery)
+	node, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
 	require.NoError(t, err)
 	t.Cleanup(node.Cleanup)
 	node.nodeEventManager.StartListening()

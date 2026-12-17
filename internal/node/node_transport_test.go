@@ -58,7 +58,7 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 		require.NoError(t, err)
 		addr, err := CreateUDPAddress(nodeTestIP, 0)
 		require.NoError(t, err)
-		node, err := newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newNoopMDNSDiscovery)
+		node, err := newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newNoopMDNSDiscovery, nil)
 		if errors.Is(err, os.ErrPermission) {
 			t.Skipf("loopback UDP unavailable: %v", err)
 		}

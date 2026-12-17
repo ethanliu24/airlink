@@ -4,6 +4,7 @@ import (
 	"airlink/internal/discovery"
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/logging"
 	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"airlink/internal/storage"
@@ -25,6 +26,7 @@ type NodeId = metadata.PeerId
 type udpListenFunc func(network string, address *net.UDPAddr) (*net.UDPConn, error)
 
 type P2PNode struct {
+	logger     *slog.Logger
 	nodeId     NodeId
 	addr       net.Addr
 	identity   *security.Identity
@@ -67,13 +69,7 @@ func getQuicConfig() *quic.Config {
 }
 
 func NewP2PNode(addr *net.UDPAddr) (*P2PNode, error) {
-	keyStore := os.Getenv(metadata.KeyStoreEnvVar)
-	docs, err := openDocuments(keyStore)
-	if err != nil {
-		return nil, err
-	}
-
-	return newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newMDNSDiscovery)
+	return NewP2PNodeWithOptions(addr, NodeOptions{})
 }
 
 // NewP2PNodeIn starts construction with an explicit profile directory.
@@ -82,7 +78,40 @@ func NewP2PNodeIn(addr *net.UDPAddr, dir, keyStore string) (*P2PNode, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newMDNSDiscovery)
+	return newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newMDNSDiscovery, nil)
+}
+
+type NodeOptions struct {
+	// ProfileDir is an absolute path. Empty uses the user configuration directory.
+	ProfileDir string
+
+	// KeyStore selects "file" or "keyring". With the default profile directory,
+	// an empty value consults AIRLINK_KEY_STORE before using the platform default.
+	KeyStore string
+
+	Logger *slog.Logger
+}
+
+func NewP2PNodeWithOptions(addr *net.UDPAddr, options NodeOptions) (*P2PNode, error) {
+	var docs *documents
+	var err error
+
+	if options.ProfileDir == "" {
+		keyStore := options.KeyStore
+		if keyStore == "" {
+			keyStore = os.Getenv(metadata.KeyStoreEnvVar)
+		}
+
+		docs, err = openDocuments(keyStore)
+	} else {
+		docs, err = openDocumentsIn(options.ProfileDir, options.KeyStore)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	return newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newMDNSDiscovery, options.Logger)
 }
 
 func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId, displayName string) (discovery.Discovery, error) {
@@ -111,7 +140,10 @@ func newP2PNode(
 	listen udpListenFunc,
 	openReader file.OpenReaderFunc,
 	discoverMDNS discovery.DiscoverMDNSFunc,
+	logger *slog.Logger,
 ) (*P2PNode, error) {
+	logger = logging.Node(logger)
+
 	profile, identity, err := documents.loadOrCreateIdentity()
 	if err != nil {
 		return nil, err
@@ -119,9 +151,15 @@ func newP2PNode(
 
 	udpConn, err := listen(addr.Network(), addr)
 	if err != nil {
-		slog.Error("could not listen on UDP address", "address", addr, "err", err)
-		return nil, err
+		return nil, fmt.Errorf("bind UDP socket: %w", err)
 	}
+
+	built := false
+	defer func() {
+		if !built {
+			_ = udpConn.Close()
+		}
+	}()
 
 	boundAddr := addr
 	if localAddr, ok := udpConn.LocalAddr().(*net.UDPAddr); ok {
@@ -130,7 +168,12 @@ func newP2PNode(
 
 	mdnsDiscovery, err := discoverMDNS(boundAddr, profile.NodeId, profile.DisplayName)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("set up mDNS discovery: %w", err)
+	}
+
+	peerManager, err := discovery.NewPeerManager(profile.NodeId, mdnsDiscovery)
+	if err != nil {
+		return nil, fmt.Errorf("set up peer manager: %w", err)
 	}
 
 	clientTLS := identity.TLSConfig()
@@ -142,8 +185,9 @@ func newP2PNode(
 	quicConfig := getQuicConfig()
 	ctx, cancel := context.WithCancel(context.Background())
 
-	nodeEventManager := event.NewManager()
-	appEventManager := event.NewManager()
+	nodeEventManager := event.NewManager(logger.With("manager_role", "node"))
+	appEventManager := event.NewManager(logger.With("manager_role", "app"))
+
 	quicTransport := &quic.Transport{Conn: udpConn}
 	transferManager := transfer.NewManager(
 		boundAddr,
@@ -154,6 +198,7 @@ func newP2PNode(
 		documents.checkPeerTrust,
 		ctx,
 		cancel,
+		logger,
 	)
 
 	verifyPeerTrust := func(peer *security.PeerIdentity) error {
@@ -161,17 +206,11 @@ func newP2PNode(
 		return err
 	}
 
-	receiver := transport.NewReceiver(profile.NodeId, quicTransport, transferManager.Receive, verifyPeerTrust)
-	sender := transport.NewSender(profile.NodeId, quicTransport, transferManager.Send, verifyPeerTrust)
-
-	peerManager, err := discovery.NewPeerManager(profile.NodeId, mdnsDiscovery)
-	if err != nil {
-		cancel()
-		udpConn.Close()
-		return nil, err
-	}
+	receiver := transport.NewReceiver(profile.NodeId, quicTransport, transferManager.Receive, verifyPeerTrust, logger)
+	sender := transport.NewSender(profile.NodeId, quicTransport, transferManager.Send, verifyPeerTrust, logger)
 
 	node := &P2PNode{
+		logger:     logging.Component(logger, "node"),
 		nodeId:     profile.NodeId,
 		addr:       boundAddr,
 		identity:   identity,
@@ -194,9 +233,10 @@ func newP2PNode(
 
 	if err := nodeEventManager.RegisterEventHandler(node.nodeEventHandler()); err != nil {
 		cancel()
-		_ = udpConn.Close()
-		return nil, err
+		return nil, fmt.Errorf("register node event handler: %w", err)
 	}
+
+	built = true
 
 	return node, nil
 }

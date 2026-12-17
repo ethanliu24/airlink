@@ -586,11 +586,20 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 			nodeEvents := make(chan event.Event, 2)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			manager := NewManager(testAddr(), testSenderName, newMockReader, func(event.Event) error { return nil },
+			manager := NewManager(
+				testAddr(),
+				testSenderName,
+				newMockReader,
+				func(event.Event) error { return nil },
 				func(e event.Event) error {
 					nodeEvents <- e
 					return nil
-				}, nil, ctx, cancel)
+				},
+				nil,
+				ctx,
+				cancel,
+				nil,
+			)
 
 			id, err := manager.Send(stream, "test.txt")
 			require.NoError(t, err)
@@ -656,7 +665,11 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			nodeEvents := make(chan event.Event, 2)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			manager := NewManager(testAddr(), testSenderName, newMockReader,
+
+			manager := NewManager(
+				testAddr(),
+				testSenderName,
+				newMockReader,
 				func(e event.Event) error {
 					appEvents <- e
 					return nil
@@ -673,7 +686,12 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				func(got *security.PeerIdentity) (bool, error) {
 					assert.Same(t, peer, got)
 					return tc.trusted, nil
-				}, ctx, cancel)
+				},
+				ctx,
+				cancel,
+				nil,
+			)
+
 			id, err := manager.Receive(stream, peer)
 			require.NoError(t, err)
 			started, ok := manager.getTransfer(id)
@@ -762,6 +780,7 @@ func TestNewManager(t *testing.T) {
 		nil,
 		ctx,
 		cancel,
+		nil,
 	)
 
 	require.NotNil(t, mgr)
@@ -790,6 +809,7 @@ func TestManagerCleanUp(t *testing.T) {
 		nil,
 		ctx,
 		cancel,
+		nil,
 	)
 
 	manager.CleanUp()

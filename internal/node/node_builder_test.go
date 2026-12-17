@@ -4,13 +4,18 @@ import (
 	"airlink/internal/discovery"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
+	"bytes"
 	"crypto/tls"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -106,7 +111,7 @@ func newStartedTestNode(t *testing.T) *P2PNode {
 	addr, err := CreateUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
 
-	node, err := newP2PNode(addr, testDocuments(t), mockListen, mockOpenReader, newNoopMDNSDiscovery)
+	node, err := newP2PNode(addr, testDocuments(t), mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
 	require.NoError(t, err)
 
 	node.receiver = &mockReceiver{
@@ -123,10 +128,6 @@ func newStartedTestNode(t *testing.T) *P2PNode {
 }
 
 func TestNewP2PNodeInternal(t *testing.T) {
-	discardHandler := slog.NewTextHandler(io.Discard, nil)
-	logger := slog.New(discardHandler)
-	slog.SetDefault(logger)
-
 	t.Parallel()
 
 	t.Run("success", func(t *testing.T) {
@@ -135,7 +136,7 @@ func TestNewP2PNodeInternal(t *testing.T) {
 
 		docs, err := openDocumentsIn(t.TempDir(), "file")
 		require.NoError(t, err)
-		node, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery)
+		node, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
 		require.NoError(t, err)
 		t.Cleanup(node.Cleanup)
 
@@ -144,6 +145,166 @@ func TestNewP2PNodeInternal(t *testing.T) {
 		require.Same(t, docs.trustedPeers, node.trustedPeersDocument)
 		require.False(t, node.trustedPeersDocument.Exists())
 	})
+}
+
+type diagnosticCapture struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *diagnosticCapture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Write(p)
+}
+
+func (c *diagnosticCapture) snapshot() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
+}
+
+func TestNodeDiagnosticIsolation(t *testing.T) {
+	addr, err := CreateUDPAddress(nodeTestIP, 0)
+	require.NoError(t, err)
+
+	const privatePath = "/profiles/private-filename"
+	const privateCause = "peer-message-with-fingerprint"
+	newNode := func(capture *diagnosticCapture, cause error) *P2PNode {
+		t.Helper()
+		listen := func(network string, addr *net.UDPAddr) (*net.UDPConn, error) {
+			conn, err := net.ListenUDP(network, addr)
+			if err == nil {
+				t.Cleanup(func() { _ = conn.Close() })
+			}
+			return conn, err
+		}
+		openReader := func(path string) (file.Reader, error) {
+			return nil, fmt.Errorf("open source: %w", &os.PathError{Op: "open", Path: path, Err: cause})
+		}
+
+		logger := slog.New(slog.NewJSONHandler(capture, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		docs, err := openDocumentsIn(t.TempDir(), "file")
+		require.NoError(t, err)
+		n, err := newP2PNode(addr, docs, listen, openReader, newNoopMDNSDiscovery, logger)
+		if errors.Is(err, os.ErrPermission) {
+			t.Skipf("loopback UDP unavailable: %v", err)
+		}
+		require.NoError(t, err)
+		t.Cleanup(n.Cleanup)
+		require.NoError(t, n.Start())
+		return n
+	}
+
+	var first, second diagnosticCapture
+	a := newNode(&first, fmt.Errorf("%s: %w", privateCause, os.ErrNotExist))
+	b := newNode(&second, errors.New(privateCause))
+	require.NoError(t, a.SendFile(b.NodeID(), b.addr.(*net.UDPAddr), privatePath))
+	require.NoError(t, b.SendFile(a.NodeID(), a.addr.(*net.UDPAddr), privatePath))
+
+	readRecords := func(capture *diagnosticCapture, causeType string) float64 {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			return strings.Contains(capture.snapshot(), "transfer_registration_failed")
+		}, nodeTestTimeout, 5*time.Millisecond)
+
+		output := capture.snapshot()
+		for _, sensitive := range []string{privatePath, privateCause, a.NodeID(), b.NodeID(), a.addr.String(), b.addr.String()} {
+			assert.NotContains(t, output, sensitive)
+		}
+		decoder := json.NewDecoder(strings.NewReader(output))
+		var nodeLabel float64
+		var sendWarnings int
+		for {
+			var record map[string]any
+			err := decoder.Decode(&record)
+			if err == io.EOF {
+				break
+			}
+			require.NoError(t, err)
+			label, ok := record["node"].(float64)
+			require.True(t, ok)
+			if nodeLabel == 0 {
+				nodeLabel = label
+				assert.Equal(t, "INFO", record["level"])
+				assert.Equal(t, "node", record["component"])
+				assert.Equal(t, "start", record["op"])
+			}
+			assert.Equal(t, nodeLabel, label)
+			if record["component"] == "sender" {
+				sendWarnings++
+				assert.Equal(t, "WARN", record["level"])
+				assert.Equal(t, "send", record["op"])
+				assert.Equal(t, "send", record["direction"])
+				assert.Equal(t, "transfer_registration_failed", record["code"])
+				assert.Equal(t, causeType, record["cause_type"])
+				assert.NotContains(t, record, "transfer_id")
+			}
+		}
+		assert.Equal(t, 1, sendWarnings)
+		return nodeLabel
+	}
+
+	assert.NotEqual(t, readRecords(&first, "not_found"), readRecords(&second, "filesystem"))
+}
+
+type failingDiagnosticWriter struct{ writes int }
+
+func (w *failingDiagnosticWriter) Write([]byte) (int, error) {
+	w.writes++
+	return 0, errors.New("write failed")
+}
+
+func TestNodeStartsWithFailingDiagnosticWriter(t *testing.T) {
+	writer := &failingDiagnosticWriter{}
+	logger := slog.New(slog.NewJSONHandler(writer, nil))
+	n, err := newP2PNode(&net.UDPAddr{}, testDocuments(t), mockListen, mockOpenReader, newNoopMDNSDiscovery, logger)
+	require.NoError(t, err)
+	t.Cleanup(n.Cleanup)
+	n.receiver = &mockReceiver{
+		listenFunc:  func(*tls.Config, *quic.Config) error { return nil },
+		cleanUpFunc: func() {},
+	}
+	require.NoError(t, n.Start())
+	assert.Equal(t, 1, writer.writes)
+}
+
+func TestNewP2PNodeReturnsUDPBindErrorWithoutLogging(t *testing.T) {
+	var capture diagnosticCapture
+	logger := slog.New(slog.NewJSONHandler(&capture, nil))
+	cause := errors.New("bind failure with private data")
+	listen := func(string, *net.UDPAddr) (*net.UDPConn, error) {
+		return nil, &net.OpError{Op: "listen", Net: "udp", Err: cause}
+	}
+	n, err := newP2PNode(&net.UDPAddr{}, testDocuments(t), listen, mockOpenReader, newNoopMDNSDiscovery, logger)
+	require.Nil(t, n)
+	require.ErrorContains(t, err, "bind UDP socket")
+	require.ErrorIs(t, err, cause)
+	assert.Empty(t, capture.snapshot())
+}
+
+func TestNewP2PNodeReleasesUDPPortOnDiscoveryFailure(t *testing.T) {
+	addr, err := CreateUDPAddress(nodeTestIP, 0)
+	require.NoError(t, err)
+
+	var bound *net.UDPAddr
+	cause := errors.New("mDNS setup failed")
+	discover := func(actualAddr *net.UDPAddr, _ metadata.PeerId, _ string) (discovery.Discovery, error) {
+		bound = actualAddr
+		return nil, cause
+	}
+	n, err := newP2PNode(addr, testDocuments(t), net.ListenUDP, mockOpenReader, discover, nil)
+	if errors.Is(err, os.ErrPermission) {
+		t.Skipf("loopback UDP unavailable: %v", err)
+	}
+	require.Nil(t, n)
+	require.ErrorIs(t, err, cause)
+	require.NotNil(t, bound)
+	require.NotZero(t, bound.Port)
+
+	conn, err := net.ListenUDP("udp", bound)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
 }
 
 func TestNewP2PNodeStoresAndAdvertisesIdentity(t *testing.T) {
@@ -167,6 +328,7 @@ func TestNewP2PNodeStoresAndAdvertisesIdentity(t *testing.T) {
 				stop:  func() error { return nil },
 			}, nil
 		},
+		nil,
 	)
 
 	require.NoError(t, err)
@@ -197,12 +359,12 @@ func TestNewP2PNodeRestoresIdentity(t *testing.T) {
 
 	dir := t.TempDir()
 	docs := testDocumentsIn(t, dir)
-	node1, err := newP2PNode(addr1, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery)
+	node1, err := newP2PNode(addr1, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
 	require.NoError(t, err)
 	node1.Cleanup()
 	docs = testDocumentsIn(t, dir)
 
-	node2, err := newP2PNode(addr2, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery)
+	node2, err := newP2PNode(addr2, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
 	require.NoError(t, err)
 	t.Cleanup(node2.Cleanup)
 
@@ -229,7 +391,7 @@ func TestIdentityRejectsCorruptStorageBeforeListening(t *testing.T) {
 				t.Fatal("started listening with invalid storage")
 				return nil, nil
 			}
-			n, err := newP2PNode(&net.UDPAddr{}, testDocumentsIn(t, dir), listen, mockOpenReader, newNoopMDNSDiscovery)
+			n, err := newP2PNode(&net.UDPAddr{}, testDocumentsIn(t, dir), listen, mockOpenReader, newNoopMDNSDiscovery, nil)
 			require.ErrorContains(t, err, tc.want)
 			require.Nil(t, n)
 			got, err := os.ReadFile(path)
