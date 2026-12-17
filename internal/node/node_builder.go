@@ -36,7 +36,7 @@ type P2PNode struct {
 	receiver  transport.Receiver
 	sender    transport.Sender
 
-	eventManager    *event.Manager
+	appEventManager *event.Manager
 	transferManager *transfer.Manager
 	peerManager     *discovery.PeerManager
 
@@ -143,9 +143,9 @@ func newP2PNode(
 	quicConfig := getQuicConfig()
 	ctx, cancel := context.WithCancel(context.Background())
 
-	eventManager := event.NewManager()
+	appEventManager := event.NewManager()
 	quicTransport := &quic.Transport{Conn: udpConn}
-	transferManager := transfer.NewManager(boundAddr, openReader, eventManager.EmitEvent, ctx, cancel)
+	transferManager := transfer.NewManager(boundAddr, openReader, appEventManager.EmitEvent, ctx, cancel)
 	receiver := transport.NewReceiver(id, quicTransport, transferManager.Receive)
 	sender := transport.NewSender(id, quicTransport, transferManager.Send)
 
@@ -167,7 +167,7 @@ func newP2PNode(
 		receiver:  receiver,
 		sender:    sender,
 
-		eventManager:    eventManager,
+		appEventManager: appEventManager,
 		transferManager: transferManager,
 		peerManager:     peerManager,
 

@@ -38,7 +38,7 @@ func TestRegisterEventHandler(t *testing.T) {
 		)
 		require.NoError(t, err)
 
-		err = node.eventManager.EmitEvent(expectedEvent)
+		err = node.appEventManager.EmitEvent(expectedEvent)
 		require.NoError(t, err)
 
 		select {

@@ -6,8 +6,9 @@ import (
 	"airlink/internal/transfer"
 )
 
+// For app level events
 func (n *P2PNode) RegisterEventHandler(handler event.EventHandlerFunc) error {
-	return n.eventManager.RegisterEventHandler(handler)
+	return n.appEventManager.RegisterEventHandler(handler)
 }
 
 func (n *P2PNode) SubmitTransferAcceptDecision(id transfer.TransferId, accepted bool) error {

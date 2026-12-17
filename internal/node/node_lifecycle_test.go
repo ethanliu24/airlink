@@ -27,6 +27,6 @@ func TestP2PNodeStart(t *testing.T) {
 
 		node := newStartedTestNode(t)
 
-		require.NotNil(t, node.eventManager)
+		require.NotNil(t, node.appEventManager)
 	})
 }
