@@ -17,25 +17,24 @@ func TestOpenDocuments(t *testing.T) {
 	t.Setenv("AppData", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("home", dir)
-	t.Setenv("AIRLINK_KEY_STORE", "file")
 	configDir, err := os.UserConfigDir()
 	require.NoError(t, err)
 	path := filepath.Join(configDir, metadata.StorageDirectoryName, metadata.IdentityDocumentName)
 
-	docs, err := openDocuments()
+	docs, err := openDocuments("file")
 	require.NoError(t, err)
-	require.NotNil(t, docs.identity)
+	require.NotNil(t, docs.profile)
 	require.IsType(t, &pemStore{}, docs.privateKey)
-	_, err = docs.identity.Read()
+	_, err = docs.profile.Read()
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NoFileExists(t, path)
 
-	profile := IdentityDocument{
+	profile := ProfileDocument{
 		NodeId:      "0190a1b2-c3d4-7e5f-8a9b-0123456789ab",
 		DisplayName: "Laptop",
 		CreatedAt:   time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC),
 	}
-	require.NoError(t, docs.identity.Write(&profile))
+	require.NoError(t, docs.profile.Write(&profile))
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.JSONEq(t, `{
@@ -47,16 +46,15 @@ func TestOpenDocuments(t *testing.T) {
 		}
 	}`, string(data))
 
-	reopened, err := openDocuments()
+	reopened, err := openDocuments("file")
 	require.NoError(t, err)
-	got, err := reopened.identity.Read()
+	got, err := reopened.profile.Read()
 	require.NoError(t, err)
 	require.Equal(t, &profile, got)
 }
 
 func TestOpenDocumentsRejectsUnknownKeyStore(t *testing.T) {
-	t.Setenv("AIRLINK_KEY_STORE", "unknown")
-	docs, err := openDocuments()
+	docs, err := openDocuments("unknown")
 	require.ErrorContains(t, err, "AIRLINK_KEY_STORE")
 	require.Nil(t, docs)
 }
@@ -67,7 +65,7 @@ func TestOpenDocumentsWithoutConfigDir(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("home", "")
 
-	docs, err := openDocuments()
+	docs, err := openDocuments("file")
 	require.Error(t, err)
 	require.Nil(t, docs)
 }

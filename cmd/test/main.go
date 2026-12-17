@@ -178,34 +178,88 @@ func startReceiver() {
 	select {}
 }
 
+func checkIdentity(dir, backend string) error {
+	fmt.Printf("Backend: %s\nProfile directory: %s\n", backend, dir)
+
+	profile, identity, err := node.LoadOrCreateIdentityIn(dir, backend)
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("Node ID: %s\nFingerprint: %x\n", profile.NodeId, identity.Fingerprint())
+
+	reopened, restored, err := node.LoadOrCreateIdentityIn(dir, backend)
+	if err != nil {
+		return err
+	}
+
+	if *profile != *reopened || identity.Fingerprint() != restored.Fingerprint() {
+		return fmt.Errorf("profile or fingerprint changed after reopening")
+	}
+
+	fmt.Println("PASS: profile and fingerprint survived reload")
+	return nil
+}
+
 // Run the commands in two terminals:
-// go run cmd/test/main.go --sender=false > tmp/listener.txt
-// go run cmd/test/main.go --sender=true > tmp/sender.txt 2> >(grep -v "mdns:")
+// go run cmd/test/main.go --sender=false > tmp/listener.txt --identity=file
+// go run cmd/test/main.go --sender=true > tmp/sender.txt 2> >(grep -v "mdns:") --identity=file
 // source: cmd/test/file.txt
 // destination: tmp/file.txt
+//
+// Check node identity: go run cmd/test --identity=[keyring,file]
 func main() {
-	isSender := flag.Bool("sender", false, "whether the node focuses on listening or sending")
-
+	isSender := flag.Bool("sender", false, "run sender (true) or receiver (false)")
+	identity := flag.String("identity", "", "file or keyring. Without --sender, only check persistence")
 	flag.Parse()
 
-	addr1, err := node.CreateUDPAddress(LOCAL_IP, PORT_1)
+	roleSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "sender" {
+			roleSet = true
+		}
+	})
+
+	config, err := os.UserConfigDir()
 	if err != nil {
-		log.Fatalf("port 1 udp addr creation failed: %v\n", err)
+		log.Fatal(err)
 	}
 
-	addr2, err := node.CreateUDPAddress(LOCAL_IP, PORT_2)
-	if err != nil {
-		log.Fatalf("port 2 udp addr creation failed: %v\n", err)
+	backend := *identity
+	if backend == "" {
+		backend = os.Getenv("AIRLINK_KEY_STORE")
 	}
 
-	listeningAddr := addr1
-	if !*isSender {
-		listeningAddr = addr2
+	if backend == "" {
+		backend = node.DefaultKeyStore()
 	}
 
-	node, err := node.NewP2PNode(listeningAddr)
+	if backend != "file" && backend != "keyring" {
+		log.Fatal("use file or keyring for identity storage")
+	}
+
+	root := filepath.Join(config, "airlink-test")
+	if *identity != "" && !roleSet {
+		if err := checkIdentity(filepath.Join(root, backend), backend); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+
+	role, port := "receiver", PORT_2
+	if *isSender {
+		role, port = "sender", PORT_1
+	}
+
+	listeningAddr, err := node.CreateUDPAddress(LOCAL_IP, port)
 	if err != nil {
-		log.Fatalf("node creation failed: %v\n", err)
+		log.Fatal(err)
+	}
+
+	dir := filepath.Join(root, role, backend)
+	node, err := node.NewP2PNodeIn(listeningAddr, dir, backend)
+	if err != nil {
+		log.Fatalf("node creation failed: %v", err)
 	}
 
 	err = node.RegisterEventHandler(eventHandler(node))
@@ -220,6 +274,7 @@ func main() {
 		log.Fatalf("node listen failed: %v\n", err)
 	}
 
+	fmt.Printf("%s listening on %s\nProfile directory: %s\nNode ID: %s\n", role, listeningAddr, dir, node.NodeID())
 	if *isSender {
 		startSender(node)
 	} else {
