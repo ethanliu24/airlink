@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"airlink/internal/metadata"
+	"context"
 	"errors"
 	"io"
 	"log"
@@ -27,7 +28,7 @@ type MDNSServiceEntry = mdns.ServiceEntry
 
 type newMDNSServerFunc func(*mdns.Config) (mdnsServer, error)
 
-type mdnsLookupFunc func(string, chan *MDNSServiceEntry) error
+type mdnsLookupFunc func(context.Context, string, chan *MDNSServiceEntry) error
 
 type MDNSDiscovery struct {
 	service   *mdns.MDNSService
@@ -75,12 +76,12 @@ func (d *MDNSDiscovery) Stop() error {
 	return nil
 }
 
-func (d *MDNSDiscovery) Discover() ([]Peer, error) {
+func (d *MDNSDiscovery) Discover(ctx context.Context) ([]Peer, error) {
 	entries := make(chan *MDNSServiceEntry, metadata.MDNSEntriesDefaultBufferSize)
 	lookupDone := make(chan error, 1)
 
 	go func() {
-		err := d.lookup(metadata.MDNSServiceName, entries)
+		err := d.lookup(ctx, metadata.MDNSServiceName, entries)
 		close(entries)
 		lookupDone <- err
 	}()
@@ -205,11 +206,11 @@ func NewMDNSDiscovery(
 			config.Logger = discardLogger
 			return mdns.NewServer(config)
 		},
-		func(service string, entries chan *MDNSServiceEntry) error {
+		func(ctx context.Context, service string, entries chan *MDNSServiceEntry) error {
 			params := mdns.DefaultParams(service)
 			params.Entries = entries
 			params.Logger = discardLogger
-			return mdns.Query(params)
+			return mdns.QueryContext(ctx, params)
 		},
 	), nil
 }

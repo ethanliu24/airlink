@@ -63,8 +63,8 @@ func writeIdentityRecovery(w io.Writer, err error) bool {
 }
 
 // Run the commands in two terminals:
-// go run cmd/test/main.go --sender=false > tmp/listener.txt --identity=file
-// go run cmd/test/main.go --sender=true > tmp/sender.txt 2> >(grep -v "mdns:") --identity=file
+// go run ./cmd/test --sender=false > tmp/listener.txt --identity=file
+// go run ./cmd/test --sender=true > tmp/sender.txt 2> >(grep -v "mdns:") --identity=file
 // source: cmd/test/file.txt
 // destination: tmp/file.txt
 //
@@ -135,9 +135,16 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	out := openPromptOutput()
-	if out != os.Stderr {
-		defer out.Close()
+	inputDevice, outputDevice := consoleDevices()
+	var fallbackInput io.ReadCloser
+	if terminal, err := os.Open(inputDevice); err == nil {
+		fallbackInput = terminal
+	}
+
+	out := os.Stderr
+	if terminal, err := os.OpenFile(outputDevice, os.O_WRONLY, 0); err == nil {
+		defer terminal.Close()
+		out = terminal
 	}
 
 	console := newPromptConsole(out, os.Stdout)
@@ -152,7 +159,7 @@ func run() error {
 	}
 
 	fmt.Printf("%s listening on %s\nProfile directory: %s\nNode ID: %s\n", role, listeningAddr, dir, node.NodeID())
-	console.run(ctx, os.Stdin, node, *isSender)
+	console.run(ctx, os.Stdin, fallbackInput, node, *isSender)
 
 	return nil
 }

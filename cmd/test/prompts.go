@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -54,18 +53,12 @@ func newPromptConsole(out, commandOut io.Writer) *promptConsole {
 	}
 }
 
-func openPromptOutput() *os.File {
-	device := "/dev/tty"
+func consoleDevices() (input, output string) {
 	if runtime.GOOS == "windows" {
-		device = "CON"
+		return "CONIN$", "CONOUT$"
 	}
 
-	out, err := os.OpenFile(device, os.O_WRONLY, 0)
-	if err != nil {
-		return os.Stderr
-	}
-
-	return out
+	return "/dev/tty", "/dev/tty"
 }
 
 func (c *promptConsole) notify(notice terminalNotice) error {
@@ -78,13 +71,12 @@ func (c *promptConsole) notify(notice terminalNotice) error {
 }
 
 func (c *promptConsole) printNotice(notice terminalNotice, question string) {
-	out := c.out
 	if notice.command {
-		out = c.commandOut
+		fmt.Fprintf(c.commandOut, "\n%s\n", notice.message)
+		return
 	}
 
-	fmt.Fprintf(out, "\n%s\n", notice.message)
-	fmt.Fprint(c.out, question)
+	fmt.Fprintf(c.out, "\n%s\n%s", notice.message, question)
 }
 
 func (c *promptConsole) enqueue(request promptRequest) error {
@@ -189,6 +181,10 @@ func (c *promptConsole) eventHandler(n *node.P2PNode) event.EventHandlerFunc {
 			return c.showTransferOutcome(payload)
 		case transfer.TransferTimedOutEvtName:
 			return nil
+		case node.ReceivingUnavailableEvtName:
+			return c.notify(terminalNotice{message: "Receiving is unavailable."})
+		case node.PeerTrustWarningEvtName:
+			return c.notify(terminalNotice{message: "A trusted peer's identity changed. The connection was rejected."})
 		default:
 			return errors.New("unrecognized app event")
 		}
@@ -229,10 +225,15 @@ func promptExpired(done <-chan struct{}) bool {
 	}
 }
 
-func readInputLines(ctx context.Context, in io.Reader) <-chan string {
+func readInputLines(ctx context.Context, in io.Reader, fallback io.ReadCloser) <-chan string {
 	lines := make(chan string)
 	go func() {
 		defer close(lines)
+
+		if fallback != nil {
+			defer fallback.Close()
+			in = io.MultiReader(in, fallback)
+		}
 
 		scanner := bufio.NewScanner(in)
 		for scanner.Scan() {
@@ -241,6 +242,10 @@ func readInputLines(ctx context.Context, in io.Reader) <-chan string {
 			case <-ctx.Done():
 				return
 			}
+		}
+
+		if err := scanner.Err(); err != nil {
+			return
 		}
 	}()
 
@@ -345,15 +350,15 @@ func (c *promptConsole) listPeers(ctx context.Context, n *node.P2PNode) {
 	}
 }
 
-func (c *promptConsole) run(ctx context.Context, in io.Reader, n *node.P2PNode, sender bool) {
+func (c *promptConsole) run(ctx context.Context, in io.Reader, fallback io.ReadCloser, n *node.P2PNode, sender bool) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	lines := readInputLines(ctx, in)
+	lines := readInputLines(ctx, in, fallback)
 	idle := "Waiting for transfers. Enter q to quit: "
 
 	if sender {
-		idle = "Enter file path or q to quit: "
+		idle = "Enter file path: "
 		n.StartPeerDiscovery(time.Second)
 		defer n.StopPeerDiscovery()
 		go c.listPeers(ctx, n)

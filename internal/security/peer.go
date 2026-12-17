@@ -4,9 +4,20 @@ import (
 	"airlink/internal/metadata"
 	"crypto/sha256"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"strings"
 )
+
+var ErrPeerTrustLookup = errors.New("read trusted peers")
+
+type PeerFingerprintChangedError struct {
+	PeerId metadata.PeerId
+}
+
+func (e *PeerFingerprintChangedError) Error() string {
+	return "fingerprint changed for trusted peer"
+}
 
 type PeerIdentity struct {
 	peerID      metadata.PeerId

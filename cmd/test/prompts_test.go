@@ -3,6 +3,7 @@ package main
 import (
 	"airlink/internal/event"
 	"airlink/internal/transfer"
+	"bytes"
 	"context"
 	"io"
 	"strings"
@@ -13,6 +14,16 @@ import (
 )
 
 const promptTestTimeout = 2 * time.Second
+
+func TestCommandNoticeKeepsPromptInPlace(t *testing.T) {
+	var terminal, output bytes.Buffer
+	console := newPromptConsole(&terminal, &output)
+
+	console.printNotice(terminalNotice{message: "Peers:", command: true}, "Enter file path: ")
+
+	require.Empty(t, terminal.String())
+	require.Contains(t, output.String(), "Peers:")
+}
 
 func TestConsoleShowsOnlyFinalTransferOutcome(t *testing.T) {
 	console := newPromptConsole(io.Discard, io.Discard)
@@ -131,11 +142,11 @@ func TestEventCleanupWithIdlePrompt(t *testing.T) {
 
 	consoleDone := make(chan struct{})
 	go func() {
-		console.run(ctx, reader, nil, false)
+		console.run(ctx, reader, nil, nil, false)
 		close(consoleDone)
 	}()
 
-	manager := event.NewManager(nil, "decision")
+	manager := event.NewManager(context.Background(), nil, "decision")
 	require.NoError(t, manager.RegisterEventHandler(func(event.Event) error {
 		return console.enqueue(promptRequest{question: "Approve transfer?"})
 	}))

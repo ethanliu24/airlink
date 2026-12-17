@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
@@ -88,7 +89,7 @@ func TestNewReceiver(t *testing.T) {
 		return "transfer-123", nil
 	}
 
-	transportReceiver := NewReceiver("test", transport, receive, allowTestPeer, nil)
+	transportReceiver := NewReceiver(context.Background(), "test", transport, receive, allowTestPeer, nil, nil, nil)
 	receiver, ok := transportReceiver.(*receiver)
 
 	require.True(t, ok)
@@ -178,7 +179,7 @@ func TestHandleConnection(t *testing.T) {
 			},
 		}
 
-		receiver.handleConnection(conn, nil)
+		receiver.handleConnection(context.Background(), conn, nil)
 
 		receiver.mu.Lock()
 		_, exists := receiver.conns[conn]
@@ -190,11 +191,12 @@ func TestHandleConnection(t *testing.T) {
 	t.Run("closes connection normally", func(t *testing.T) {
 		t.Parallel()
 
+		var output bytes.Buffer
 		closeCalled := make(chan struct{})
 
 		conn := &mockConn{
 			acceptStreamFunc: func(context.Context) (transfer.TransferStream, error) {
-				return nil, errors.New("connection closed")
+				return nil, &quic.ApplicationError{Remote: true, ErrorCode: 0}
 			},
 			closeWithErrFunc: func(
 				code quic.ApplicationErrorCode,
@@ -209,13 +211,13 @@ func TestHandleConnection(t *testing.T) {
 		}
 
 		receiver := &receiver{
-			logger: discardTransportTestLogger,
+			logger: slog.New(slog.NewJSONHandler(&output, nil)),
 			conns: map[Conn]struct{}{
 				conn: {},
 			},
 		}
 
-		receiver.handleConnection(conn, nil)
+		receiver.handleConnection(context.Background(), conn, nil)
 
 		select {
 		case <-closeCalled:
@@ -228,6 +230,7 @@ func TestHandleConnection(t *testing.T) {
 		receiver.mu.Unlock()
 
 		assert.False(t, exists)
+		assert.Empty(t, output.String())
 	})
 
 	t.Run("delegates accepted streams", func(t *testing.T) {
@@ -267,7 +270,7 @@ func TestHandleConnection(t *testing.T) {
 
 		receiver.conns[conn] = struct{}{}
 
-		receiver.handleConnection(conn, nil)
+		receiver.handleConnection(context.Background(), conn, nil)
 
 		select {
 		case got := <-received:
@@ -319,7 +322,7 @@ func TestReceiverAuthenticatePeer(t *testing.T) {
 			id: localID,
 		}
 
-		remote, err := receiver.authenticatePeer(conn)
+		remote, err := receiver.authenticatePeer(context.Background(), conn)
 
 		require.NoError(t, err)
 		require.NotNil(t, remote)
@@ -357,7 +360,7 @@ func TestReceiverAuthenticatePeer(t *testing.T) {
 			id: metadata.PeerId("local-peer"),
 		}
 
-		remote, err := receiver.authenticatePeer(conn)
+		remote, err := receiver.authenticatePeer(context.Background(), conn)
 
 		require.ErrorIs(t, err, expectedErr)
 		assert.Nil(t, remote)
@@ -387,7 +390,7 @@ func TestReceiverAuthenticatePeer(t *testing.T) {
 			id: metadata.PeerId("local-peer"),
 		}
 
-		remote, err := receiver.authenticatePeer(conn)
+		remote, err := receiver.authenticatePeer(context.Background(), conn)
 
 		require.ErrorIs(t, err, expectedErr)
 		assert.Nil(t, remote)
@@ -417,7 +420,7 @@ func TestReceiverAuthenticatePeer(t *testing.T) {
 			id: metadata.PeerId(testLocalPeerID),
 		}
 
-		remote, err := receiver.authenticatePeer(conn)
+		remote, err := receiver.authenticatePeer(context.Background(), conn)
 
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "unsupported peer protocol version")
@@ -447,7 +450,7 @@ func TestReceiverAuthenticatePeer(t *testing.T) {
 			id: metadata.PeerId(testLocalPeerID),
 		}
 
-		remote, err := receiver.authenticatePeer(conn)
+		remote, err := receiver.authenticatePeer(context.Background(), conn)
 
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "no peer certificates presented")
@@ -465,12 +468,14 @@ func TestReceiverListen(t *testing.T) {
 		expectedErr := errors.New("listen failed")
 
 		receiver := &receiver{
-			logger: discardTransportTestLogger,
+			logger:   discardTransportTestLogger,
+			lifetime: context.Background(),
 			listen: func(*tls.Config, *quic.Config) (Listener, error) {
 				return nil, expectedErr
 			},
 		}
 
+		t.Cleanup(receiver.CleanUp)
 		err := receiver.Listen(&tls.Config{}, &quic.Config{})
 
 		require.ErrorIs(t, err, expectedErr)
@@ -483,9 +488,10 @@ func TestReceiverListen(t *testing.T) {
 		acceptCalled := make(chan struct{}, 1)
 
 		listener := &mockListener{
-			acceptFunc: func(context.Context) (Conn, error) {
+			acceptFunc: func(ctx context.Context) (Conn, error) {
 				acceptCalled <- struct{}{}
-				return nil, errors.New("listener closed")
+				<-ctx.Done()
+				return nil, ctx.Err()
 			},
 			closeFunc: func() error {
 				return nil
@@ -493,12 +499,14 @@ func TestReceiverListen(t *testing.T) {
 		}
 
 		receiver := &receiver{
-			logger: discardTransportTestLogger,
+			logger:   discardTransportTestLogger,
+			lifetime: context.Background(),
 			listen: func(*tls.Config, *quic.Config) (Listener, error) {
 				return listener, nil
 			},
 		}
 
+		t.Cleanup(receiver.CleanUp)
 		err := receiver.Listen(&tls.Config{}, &quic.Config{})
 
 		require.NoError(t, err)
@@ -525,9 +533,10 @@ func TestReceiverListen(t *testing.T) {
 		listenCalls := 0
 
 		listener := &mockListener{
-			acceptFunc: func(context.Context) (Conn, error) {
+			acceptFunc: func(ctx context.Context) (Conn, error) {
 				acceptCalled <- struct{}{}
-				return nil, errors.New("listener closed")
+				<-ctx.Done()
+				return nil, ctx.Err()
 			},
 			closeFunc: func() error {
 				return nil
@@ -535,13 +544,15 @@ func TestReceiverListen(t *testing.T) {
 		}
 
 		receiver := &receiver{
-			logger: discardTransportTestLogger,
+			logger:   discardTransportTestLogger,
+			lifetime: context.Background(),
 			listen: func(*tls.Config, *quic.Config) (Listener, error) {
 				listenCalls++
 				return listener, nil
 			},
 		}
 
+		t.Cleanup(receiver.CleanUp)
 		err := receiver.Listen(&tls.Config{}, &quic.Config{})
 		require.NoError(t, err)
 
@@ -564,9 +575,10 @@ func TestReceiverListen(t *testing.T) {
 		secondAcceptCalled := make(chan struct{}, 1)
 
 		firstListener := &mockListener{
-			acceptFunc: func(context.Context) (Conn, error) {
+			acceptFunc: func(ctx context.Context) (Conn, error) {
 				firstAcceptCalled <- struct{}{}
-				return nil, errors.New("first listener closed")
+				<-ctx.Done()
+				return nil, ctx.Err()
 			},
 			closeFunc: func() error {
 				return nil
@@ -574,9 +586,10 @@ func TestReceiverListen(t *testing.T) {
 		}
 
 		secondListener := &mockListener{
-			acceptFunc: func(context.Context) (Conn, error) {
+			acceptFunc: func(ctx context.Context) (Conn, error) {
 				secondAcceptCalled <- struct{}{}
-				return nil, errors.New("second listener closed")
+				<-ctx.Done()
+				return nil, ctx.Err()
 			},
 			closeFunc: func() error {
 				return nil
@@ -586,7 +599,8 @@ func TestReceiverListen(t *testing.T) {
 		listenCalls := 0
 
 		receiver := &receiver{
-			logger: discardTransportTestLogger,
+			logger:   discardTransportTestLogger,
+			lifetime: context.Background(),
 			listen: func(*tls.Config, *quic.Config) (Listener, error) {
 				listenCalls++
 
@@ -598,6 +612,7 @@ func TestReceiverListen(t *testing.T) {
 			},
 		}
 
+		t.Cleanup(receiver.CleanUp)
 		require.NoError(t, receiver.Listen(&tls.Config{}, &quic.Config{}))
 
 		select {
@@ -730,7 +745,7 @@ func TestReceiverReceive(t *testing.T) {
 
 		// The accept loop returns when the mock listener closes.
 		// handleConnection remains blocked until releaseHandler.
-		receiver.recieve(listener)
+		receiver.receiveLoop(context.Background(), listener)
 
 		select {
 		case got := <-received:
@@ -832,7 +847,7 @@ func TestReceiverReceive(t *testing.T) {
 			conns:  make(map[Conn]struct{}),
 		}
 
-		receiver.recieve(listener)
+		receiver.receiveLoop(context.Background(), listener)
 
 		select {
 		case <-connectionClosed:
@@ -865,8 +880,8 @@ func TestReceiverChecksPeerBeforeAcceptingFileStream(t *testing.T) {
 	}{
 		{name: "unknown peer allowed"},
 		{name: "matching key allowed"},
-		{name: "changed key rejected", trustErr: errors.New("fingerprint changed")},
-		{name: "unreadable trust store rejected", trustErr: errors.New("read trusted peers failed")},
+		{name: "changed key rejected", trustErr: &security.PeerFingerprintChangedError{PeerId: testRemotePeerID}},
+		{name: "unreadable trust store rejected", trustErr: fmt.Errorf("%w: private path", security.ErrPeerTrustLookup)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -907,10 +922,15 @@ func TestReceiverChecksPeerBeforeAcceptingFileStream(t *testing.T) {
 				return conn, nil
 			}}
 			checks := 0
+			var output bytes.Buffer
+			var changed []metadata.PeerId
 			r := &receiver{
-				logger: discardTransportTestLogger,
+				logger: slog.New(slog.NewJSONHandler(&output, nil)),
 				id:     testLocalPeerID,
 				conns:  make(map[Conn]struct{}),
+				trustChanged: func(id metadata.PeerId) {
+					changed = append(changed, id)
+				},
 				checkPeerTrust: func(peer *security.PeerIdentity) error {
 					checks++
 					assert.Equal(t, testRemotePeerID, peer.PeerID())
@@ -924,7 +944,7 @@ func TestReceiverChecksPeerBeforeAcceptingFileStream(t *testing.T) {
 				},
 			}
 
-			r.recieve(listener)
+			r.receiveLoop(context.Background(), listener)
 			require.Equal(t, 1, checks)
 			assert.True(t, authState.closed)
 
@@ -935,6 +955,14 @@ func TestReceiverChecksPeerBeforeAcceptingFileStream(t *testing.T) {
 					assert.False(t, fileAccepted)
 					assert.Empty(t, sent)
 					assert.Empty(t, r.conns)
+					if _, changedFingerprint := errors.AsType[*security.PeerFingerprintChangedError](tc.trustErr); changedFingerprint {
+						assert.Equal(t, []metadata.PeerId{testRemotePeerID}, changed)
+						assert.Empty(t, output.String())
+					} else {
+						assert.Empty(t, changed)
+						assert.Contains(t, output.String(), "\"code\":\"trust_lookup_failed\"")
+						assert.NotContains(t, output.String(), "private path")
+					}
 					return
 				}
 				assert.True(t, fileAccepted)

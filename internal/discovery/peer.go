@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"airlink/internal/metadata"
+	"context"
 	"net"
 )
 
@@ -17,7 +18,7 @@ type Advertiser interface {
 }
 
 type Querier interface {
-	Discover() ([]Peer, error)
+	Discover(context.Context) ([]Peer, error)
 }
 
 type Discovery interface {

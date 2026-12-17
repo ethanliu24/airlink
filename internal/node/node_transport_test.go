@@ -159,6 +159,9 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 		},
 	}))
 	id, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath)
+	var changed *security.PeerFingerprintChangedError
+	require.ErrorAs(t, err, &changed)
+	require.Equal(t, receiver.nodeId, changed.PeerId)
 	require.ErrorContains(t, err, "fingerprint changed")
 	require.Empty(t, id)
 }

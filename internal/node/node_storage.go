@@ -110,7 +110,7 @@ func (d *documents) rollbackProfile(profile *ProfileDocument, identity *security
 func (d *documents) checkPeerTrust(peer *security.PeerIdentity) (bool, error) {
 	trusted, err := d.trustedPeers.Read()
 	if err != nil {
-		return false, fmt.Errorf("read trusted peers: %w", err)
+		return false, fmt.Errorf("%w: %w", security.ErrPeerTrustLookup, err)
 	}
 
 	id := peer.PeerID()
@@ -126,7 +126,7 @@ func (d *documents) checkPeerTrust(peer *security.PeerIdentity) (bool, error) {
 			}
 		}
 		if saved.Fingerprint != encodedFingerprint {
-			return false, fmt.Errorf("fingerprint changed for trusted peer %q", id)
+			return false, &security.PeerFingerprintChangedError{PeerId: id}
 		}
 		matched = true
 	}

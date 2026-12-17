@@ -2,12 +2,14 @@ package event
 
 import (
 	"airlink/internal/logging"
+	"context"
 	"errors"
 	"log/slog"
 	"sync"
 )
 
 type Manager struct {
+	publishCtx  context.Context
 	logger      *slog.Logger
 	bus         *bus
 	handler     *handler
@@ -23,7 +25,7 @@ type EmitEventFunc func(Event) error
 
 // EmitEvent waits for the listener to accept the event for dispatch.
 func (m *Manager) EmitEvent(event Event) error {
-	if m.bus.isClosed() {
+	if m.bus.isClosed() || m.publishCtx.Err() != nil {
 		return ErrManagerClosed
 	}
 
@@ -35,7 +37,7 @@ func (m *Manager) EmitEvent(event Event) error {
 		return errors.New("event is nil")
 	}
 
-	return m.bus.addEvent(event)
+	return m.bus.addEvent(m.publishCtx, event)
 }
 
 func (m *Manager) RegisterEventHandler(handler EventHandlerFunc) error {
@@ -79,13 +81,14 @@ func (m *Manager) CleanUp() {
 	<-m.done
 }
 
-func NewManager(logger *slog.Logger, eventNames ...string) *Manager {
+func NewManager(publishCtx context.Context, logger *slog.Logger, eventNames ...string) *Manager {
 	knownEvents := make(map[string]struct{}, len(eventNames))
 	for _, name := range eventNames {
 		knownEvents[name] = struct{}{}
 	}
 
 	return &Manager{
+		publishCtx:  publishCtx,
 		logger:      logging.Component(logger, "event"),
 		bus:         newBus(),
 		handler:     &handler{},
