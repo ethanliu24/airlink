@@ -81,7 +81,7 @@ func TestNewReceiver(t *testing.T) {
 
 	transport := &quic.Transport{}
 
-	receive := func(transfer.TransferStream) (transfer.TransferId, error) {
+	receive := func(transfer.TransferStream, *security.PeerIdentity) (transfer.TransferId, error) {
 		return "transfer-123", nil
 	}
 
@@ -109,13 +109,13 @@ func TestHandleStream(t *testing.T) {
 		received := make(chan transfer.TransferStream, 1)
 
 		receiver := &receiver{
-			receive: func(got transfer.TransferStream) (transfer.TransferId, error) {
+			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (transfer.TransferId, error) {
 				received <- got
 				return "transfer-123", nil
 			},
 		}
 
-		receiver.handleStream(stream)
+		receiver.handleStream(stream, nil)
 
 		select {
 		case got := <-received:
@@ -134,7 +134,7 @@ func TestHandleStream(t *testing.T) {
 		called := false
 
 		receiver := &receiver{
-			receive: func(got transfer.TransferStream) (transfer.TransferId, error) {
+			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (transfer.TransferId, error) {
 				assert.Same(t, stream, got)
 				called = true
 				return "", expectedErr
@@ -143,7 +143,7 @@ func TestHandleStream(t *testing.T) {
 
 		// handleStream delegates the stream. The manager owns
 		// handling errors and stream cleanup.
-		receiver.handleStream(stream)
+		receiver.handleStream(stream, nil)
 
 		assert.True(t, called)
 	})
@@ -173,7 +173,7 @@ func TestHandleConnection(t *testing.T) {
 			},
 		}
 
-		receiver.handleConnection(conn)
+		receiver.handleConnection(conn, nil)
 
 		receiver.mu.Lock()
 		_, exists := receiver.conns[conn]
@@ -209,7 +209,7 @@ func TestHandleConnection(t *testing.T) {
 			},
 		}
 
-		receiver.handleConnection(conn)
+		receiver.handleConnection(conn, nil)
 
 		select {
 		case <-closeCalled:
@@ -252,7 +252,7 @@ func TestHandleConnection(t *testing.T) {
 
 		receiver := &receiver{
 			conns: make(map[Conn]struct{}),
-			receive: func(got transfer.TransferStream) (transfer.TransferId, error) {
+			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (transfer.TransferId, error) {
 				received <- got
 				return "transfer-123", nil
 			},
@@ -260,7 +260,7 @@ func TestHandleConnection(t *testing.T) {
 
 		receiver.conns[conn] = struct{}{}
 
-		receiver.handleConnection(conn)
+		receiver.handleConnection(conn, nil)
 
 		select {
 		case got := <-received:
@@ -622,12 +622,12 @@ func TestReceiverListen(t *testing.T) {
 func TestReceiverReceive(t *testing.T) {
 	t.Parallel()
 
-	t.Run("authenticates connection before handling it", func(t *testing.T) {
+	t.Run("passes authenticated peer to receive callback", func(t *testing.T) {
 		t.Parallel()
 
 		localID := metadata.PeerId(testLocalPeerID)
 
-		_, connectionState := newReceiverTLSState(t)
+		identity, connectionState := newReceiverTLSState(t)
 
 		authStream, outgoing, authState := newReceiverAuthStream(
 			t,
@@ -635,8 +635,16 @@ func TestReceiverReceive(t *testing.T) {
 			protocolVersion,
 		)
 
-		handlerStarted := make(chan struct{})
+		stream := &mockStream{}
+		type receivedTransfer struct {
+			stream transfer.TransferStream
+			peer   *security.PeerIdentity
+		}
+		received := make(chan receivedTransfer, 1)
 		releaseHandler := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseHandler) }) }
+		defer release()
 		connectionClosed := make(chan struct{})
 
 		var (
@@ -659,12 +667,10 @@ func TestReceiverReceive(t *testing.T) {
 					return authStream, nil
 
 				case 2:
-					// This call comes from handleConnection, meaning
-					// authentication completed and handling started.
-					close(handlerStarted)
+					return stream, nil
 
+				case 3:
 					<-releaseHandler
-
 					return nil, errors.New("connection closed")
 
 				default:
@@ -703,6 +709,10 @@ func TestReceiverReceive(t *testing.T) {
 		receiver := &receiver{
 			id:    localID,
 			conns: make(map[Conn]struct{}),
+			receive: func(stream transfer.TransferStream, peer *security.PeerIdentity) (transfer.TransferId, error) {
+				received <- receivedTransfer{stream: stream, peer: peer}
+				return "transfer-123", nil
+			},
 		}
 
 		// The accept loop returns when the mock listener closes.
@@ -710,9 +720,13 @@ func TestReceiverReceive(t *testing.T) {
 		receiver.recieve(listener)
 
 		select {
-		case <-handlerStarted:
+		case got := <-received:
+			assert.Same(t, stream, got.stream)
+			require.NotNil(t, got.peer)
+			assert.Equal(t, testRemotePeerID, got.peer.PeerID())
+			assert.Equal(t, identity.Fingerprint(), got.peer.Fingerprint())
 		case <-time.After(receiverTestTimeout):
-			t.Fatal("connection handler did not start after authentication")
+			t.Fatal("receive callback was not called after authentication")
 		}
 
 		// Verify that the connection was registered after authentication.
@@ -735,7 +749,7 @@ func TestReceiverReceive(t *testing.T) {
 		assert.Equal(t, protocolVersion, sentHello.GetProtocolVersion())
 
 		// Avoid leaking the handler goroutine.
-		close(releaseHandler)
+		release()
 
 		select {
 		case <-connectionClosed:

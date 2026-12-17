@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/security"
 	"context"
 	"fmt"
 	"net"
@@ -49,7 +50,7 @@ func (m *Manager) Send(stream TransferStream, filename string) (TransferId, erro
 	return id, nil
 }
 
-func (m *Manager) Receive(stream TransferStream) (TransferId, error) {
+func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (TransferId, error) {
 	ctx, cancel := context.WithCancel(m.ctx)
 	transfer := newReceiveTransfer(
 		stream,

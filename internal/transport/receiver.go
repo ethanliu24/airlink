@@ -28,7 +28,7 @@ type Receiver interface {
 	CleanUp()
 }
 
-type receiveFunc func(stream transfer.TransferStream) (transfer.TransferId, error)
+type receiveFunc func(stream transfer.TransferStream, peer *security.PeerIdentity) (transfer.TransferId, error)
 
 type receiver struct {
 	id          metadata.PeerId
@@ -40,11 +40,11 @@ type receiver struct {
 	mu          sync.Mutex
 }
 
-func (r *receiver) handleStream(stream transfer.TransferStream) {
-	r.receive(stream)
+func (r *receiver) handleStream(stream transfer.TransferStream, peer *security.PeerIdentity) {
+	r.receive(stream, peer)
 }
 
-func (r *receiver) handleConnection(conn Conn) {
+func (r *receiver) handleConnection(conn Conn, peer *security.PeerIdentity) {
 	defer func() {
 		_ = conn.CloseWithError(0x0, "receiver connection closed normally")
 
@@ -61,7 +61,7 @@ func (r *receiver) handleConnection(conn Conn) {
 			break
 		}
 
-		go r.handleStream(stream)
+		go r.handleStream(stream, peer)
 	}
 }
 
@@ -102,7 +102,7 @@ func (r *receiver) recieve(listener Listener) {
 			break
 		}
 
-		_, err = r.authenticatePeer(conn)
+		peer, err := r.authenticatePeer(conn)
 		if err != nil {
 			slog.Error("peer authentication failed", "err", err)
 			_ = conn.CloseWithError(0, "peer identity exchange failed")
@@ -113,7 +113,7 @@ func (r *receiver) recieve(listener Listener) {
 		r.conns[conn] = struct{}{}
 		r.mu.Unlock()
 
-		go r.handleConnection(conn)
+		go r.handleConnection(conn, peer)
 	}
 }
 
