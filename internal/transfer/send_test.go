@@ -1159,6 +1159,24 @@ func TestTransferSendRun(t *testing.T) {
 		assert.Equal(t, sendError, sender.state)
 	})
 
+	t.Run("reports a failure when closing an accepted send stream", func(t *testing.T) {
+		t.Parallel()
+
+		closeErr := errors.New("stream reset before FIN")
+		stream, state := newSendTestStream()
+		state.readFrom = newSendTestResponseReader(t, &models.TransferResponse{Accepted: true})
+		stream.closeFunc = func() error { return closeErr }
+
+		reader := newSendTestReader("hello.txt", []byte("hello"))
+		sender := newTestSenderWithStream(context.Background(), reader, stream, testAcceptWaitTimeout)
+		sender.setId("test")
+
+		result := requireSendResult(t, sender.run())
+		require.True(t, result.Accepted)
+		require.ErrorIs(t, result.Err, closeErr)
+		require.Equal(t, sendError, sender.state)
+	})
+
 	t.Run("times out while waiting for approval", func(t *testing.T) {
 		t.Parallel()
 

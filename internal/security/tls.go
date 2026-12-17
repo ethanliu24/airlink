@@ -25,7 +25,6 @@ func (i *Identity) TLSConfig() *tls.Config {
 				return ErrPeerCertificateMissing
 			}
 
-			// TODO log err
 			return ValidateCertificate(cs.PeerCertificates[0])
 		},
 	}

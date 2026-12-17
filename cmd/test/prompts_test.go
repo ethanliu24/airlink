@@ -2,10 +2,13 @@ package main
 
 import (
 	"airlink/internal/event"
+	"airlink/internal/security"
 	"airlink/internal/transfer"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,15 @@ import (
 )
 
 const promptTestTimeout = 2 * time.Second
+
+func TestSendSetupMessageUsesTypedErrors(t *testing.T) {
+	const marker = "private path or peer data"
+	require.Equal(t, "Source file was not found. Check the file path and retry.",
+		sendSetupMessage(fmt.Errorf("%s: %w", marker, os.ErrNotExist)))
+	require.Equal(t, "The peer's identity changed. Confirm the peer's identity before retrying.",
+		sendSetupMessage(fmt.Errorf("%s: %w", marker, &security.PeerFingerprintChangedError{PeerId: marker})))
+	require.NotContains(t, sendSetupMessage(fmt.Errorf("%s", marker)), marker)
+}
 
 func TestCommandNoticeKeepsPromptInPlace(t *testing.T) {
 	var terminal, output bytes.Buffer
@@ -95,7 +107,7 @@ func TestPromptQueueFullCancelsRequest(t *testing.T) {
 func TestExpiredPromptDiscardsPendingInput(t *testing.T) {
 	output := make(promptOutput, 16)
 	console := newPromptConsole(output, io.Discard)
-	lines := make(chan string, 1)
+	lines := make(chan inputLine, 1)
 	expired := make(chan struct{})
 	done := make(chan error, 1)
 	submitted := make(chan string, 1)
@@ -117,7 +129,7 @@ func TestExpiredPromptDiscardsPendingInput(t *testing.T) {
 	waitForPrompt(t, output, "Approve transfer?")
 	close(expired)
 	waitForPrompt(t, output, "Press Enter to continue")
-	lines <- "yes"
+	lines <- inputLine{text: "yes"}
 
 	select {
 	case err := <-done:

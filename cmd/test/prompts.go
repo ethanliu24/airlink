@@ -4,17 +4,23 @@ import (
 	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/node"
+	"airlink/internal/security"
 	"airlink/internal/transfer"
+	"airlink/internal/transport"
 	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/quic-go/quic-go"
 )
 
 const promptQueueSize = 8
@@ -182,9 +188,19 @@ func (c *promptConsole) eventHandler(n *node.P2PNode) event.EventHandlerFunc {
 		case transfer.TransferTimedOutEvtName:
 			return nil
 		case node.ReceivingUnavailableEvtName:
-			return c.notify(terminalNotice{message: "Receiving is unavailable."})
+			payload, ok := e.Payload().(*node.ReceivingUnavailablePayload)
+			if !ok || payload == nil {
+				return errors.New("invalid receiving-unavailable payload")
+			}
+
+			return c.notify(terminalNotice{message: "Receiving is unavailable. Restart the receiver to accept new transfers."})
 		case node.PeerTrustWarningEvtName:
-			return c.notify(terminalNotice{message: "A trusted peer's identity changed. The connection was rejected."})
+			payload, ok := e.Payload().(*node.PeerTrustWarningPayload)
+			if !ok || payload == nil {
+				return errors.New("invalid peer trust warning payload")
+			}
+
+			return c.notify(terminalNotice{message: "A trusted peer's identity changed. Confirm the peer's identity before retrying."})
 		default:
 			return errors.New("unrecognized app event")
 		}
@@ -225,8 +241,13 @@ func promptExpired(done <-chan struct{}) bool {
 	}
 }
 
-func readInputLines(ctx context.Context, in io.Reader, fallback io.ReadCloser) <-chan string {
-	lines := make(chan string)
+type inputLine struct {
+	text string
+	err  error
+}
+
+func readInputLines(ctx context.Context, in io.Reader, fallback io.ReadCloser) <-chan inputLine {
+	lines := make(chan inputLine)
 	go func() {
 		defer close(lines)
 
@@ -238,21 +259,24 @@ func readInputLines(ctx context.Context, in io.Reader, fallback io.ReadCloser) <
 		scanner := bufio.NewScanner(in)
 		for scanner.Scan() {
 			select {
-			case lines <- strings.TrimSpace(scanner.Text()):
+			case lines <- inputLine{text: strings.TrimSpace(scanner.Text())}:
 			case <-ctx.Done():
 				return
 			}
 		}
 
 		if err := scanner.Err(); err != nil {
-			return
+			select {
+			case lines <- inputLine{err: err}:
+			case <-ctx.Done():
+			}
 		}
 	}()
 
 	return lines
 }
 
-func (c *promptConsole) readLine(ctx context.Context, lines <-chan string, question string, expires <-chan struct{}) (string, error) {
+func (c *promptConsole) readLine(ctx context.Context, lines <-chan inputLine, question string, expires <-chan struct{}) (string, error) {
 	fmt.Fprint(c.out, question)
 
 	for {
@@ -268,12 +292,16 @@ func (c *promptConsole) readLine(ctx context.Context, lines <-chan string, quest
 				return "", io.EOF
 			}
 
-			return line, ctx.Err()
+			if line.err != nil {
+				return "", line.err
+			}
+
+			return line.text, ctx.Err()
 		}
 	}
 }
 
-func (c *promptConsole) resolve(ctx context.Context, lines <-chan string, request promptRequest) error {
+func (c *promptConsole) resolve(ctx context.Context, lines <-chan inputLine, request promptRequest) error {
 	if promptExpired(request.done) {
 		return nil
 	}
@@ -298,7 +326,7 @@ func (c *promptConsole) resolve(ctx context.Context, lines <-chan string, reques
 	return nil
 }
 
-func (c *promptConsole) sendFile(ctx context.Context, lines <-chan string, n *node.P2PNode, path string) error {
+func (c *promptConsole) sendFile(ctx context.Context, lines <-chan inputLine, n *node.P2PNode, path string) error {
 	address, err := c.readLine(ctx, lines, "Enter peer IP:PORT: ", nil)
 	if err != nil {
 		return err
@@ -315,11 +343,45 @@ func (c *promptConsole) sendFile(ctx context.Context, lines <-chan string, n *no
 		return err
 	}
 
+	if err := uuid.Validate(id); err != nil {
+		fmt.Fprintln(c.commandOut, "Invalid peer ID. Copy the node ID from the receiver.")
+		return nil
+	}
+
 	if _, err := n.SendFile(id, addr, path); err != nil {
-		fmt.Fprintf(c.commandOut, "send file err: %v\n", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		fmt.Fprintln(c.commandOut, sendSetupMessage(err))
 	}
 
 	return nil
+}
+
+func sendSetupMessage(err error) string {
+	_, changed := errors.AsType[*security.PeerFingerprintChangedError](err)
+	_, limit := errors.AsType[*quic.StreamLimitReachedError](err)
+	switch {
+	case changed:
+		return "The peer's identity changed. Confirm the peer's identity before retrying."
+	case errors.Is(err, security.ErrPeerTrustLookup):
+		return "Could not read saved peer trust. Check trusted_peers.json in the profile directory."
+	case errors.Is(err, transport.ErrUnexpectedPeerID):
+		return "The address belongs to a different peer. Check the address and expected peer ID."
+	case errors.Is(err, os.ErrNotExist):
+		return "Source file was not found. Check the file path and retry."
+	case errors.Is(err, os.ErrPermission):
+		return "Permission denied while setting up the transfer. Check access to the source file and local network."
+	case limit:
+		return "The peer has no available transfer streams. Try again shortly."
+	case errors.Is(err, context.DeadlineExceeded):
+		return "The peer did not respond in time. Check the address and try again."
+	case errors.Is(err, context.Canceled), errors.Is(err, node.ErrNodeClosed):
+		return "The node is shutting down. The transfer could not start."
+	default:
+		return "Could not start the transfer. Check the peer address, node ID, and source file."
+	}
 }
 
 func (c *promptConsole) listPeers(ctx context.Context, n *node.P2PNode) {
@@ -340,7 +402,11 @@ func (c *promptConsole) listPeers(ctx context.Context, n *node.P2PNode) {
 			fmt.Fprintln(&listing, "Peers:")
 			for _, record := range peers {
 				peer := record.Peer
-				fmt.Fprintf(&listing, "| %s: %s | ID: %s | First seen: %s | Last seen: %s |\n",
+				if err := uuid.Validate(peer.Id); err != nil {
+					continue
+				}
+
+				fmt.Fprintf(&listing, "| %q: %s | ID: %s | First seen: %s | Last seen: %s |\n",
 					peer.Name, peer.Address, peer.Id, record.FirstSeenAt, record.LastSeenAt)
 			}
 
@@ -350,7 +416,7 @@ func (c *promptConsole) listPeers(ctx context.Context, n *node.P2PNode) {
 	}
 }
 
-func (c *promptConsole) run(ctx context.Context, in io.Reader, fallback io.ReadCloser, n *node.P2PNode, sender bool) {
+func (c *promptConsole) run(ctx context.Context, in io.Reader, fallback io.ReadCloser, n *node.P2PNode, sender bool) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -368,28 +434,36 @@ func (c *promptConsole) run(ctx context.Context, in io.Reader, fallback io.ReadC
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
-			return
+			return ctx.Err()
 		case notice := <-c.notices:
 			c.printNotice(notice, idle)
 		case request := <-c.prompts:
 			fmt.Fprintln(c.out)
 			if err := c.resolve(ctx, lines, request); err != nil {
-				return
+				return err
 			}
 
 			fmt.Fprint(c.out, idle)
 		case line, ok := <-lines:
-			if !ok || line == "q" || line == "quit" || line == "exit" {
-				return
+			if !ok {
+				return io.EOF
+			}
+			if line.err != nil {
+				return line.err
+			}
+			if line.text == "q" || line.text == "quit" || line.text == "exit" {
+				return nil
 			}
 
-			if sender && line != "" {
-				if err := c.sendFile(ctx, lines, n, line); err != nil {
-					return
+			if sender && line.text != "" {
+				if err := c.sendFile(ctx, lines, n, line.text); err != nil {
+					return err
 				}
 			}
 
 			fmt.Fprint(c.out, idle)
 		}
 	}
+
+	return ctx.Err()
 }

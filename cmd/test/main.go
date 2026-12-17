@@ -8,7 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -62,30 +63,33 @@ func writeIdentityRecovery(w io.Writer, err error) bool {
 	return true
 }
 
-// Run the commands in two terminals:
-// go run ./cmd/test --sender=false > tmp/listener.txt --identity=file
-// go run ./cmd/test --sender=true > tmp/sender.txt 2> >(grep -v "mdns:") --identity=file
-// source: cmd/test/file.txt
-// destination: tmp/file.txt
-//
-// Check node identity: go run cmd/test --identity=[keyring,file]
 func main() {
-	if err := run(); err != nil {
-		if !writeIdentityRecovery(os.Stderr, err) {
-			log.Print(err)
-		}
-
-		os.Exit(1)
-	}
+	os.Exit(run(os.Args[1:]))
 }
 
-func run() error {
-	isSender := flag.Bool("sender", false, "run sender (true) or receiver (false)")
-	identity := flag.String("identity", "", "file or keyring. Without --sender, only check persistence")
-	flag.Parse()
+func run(args []string) int {
+	flags := flag.NewFlagSet("airlink-test", flag.ContinueOnError)
+	flags.SetOutput(os.Stdout)
+	isSender := flags.Bool("sender", false, "run sender (true) or receiver (false)")
+	identity := flags.String("identity", "", "file or keyring. Without --sender, only check persistence")
+	logLevel := flags.String("log-level", "info", "debug, info, warn, error, or off")
+	logFormat := flags.String("log-format", "text", "text or json")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+
+		return 1
+	}
+
+	logger, err := newHarnessLogger(os.Stderr, *logLevel, *logFormat)
+	if err != nil {
+		fmt.Fprintln(os.Stdout, err)
+		return 1
+	}
 
 	roleSet := false
-	flag.Visit(func(f *flag.Flag) {
+	flags.Visit(func(f *flag.Flag) {
 		if f.Name == "sender" {
 			roleSet = true
 		}
@@ -93,7 +97,8 @@ func run() error {
 
 	config, err := os.UserConfigDir()
 	if err != nil {
-		return err
+		fmt.Fprintln(os.Stdout, "Could not find the user configuration directory. Check your home or application data directory.")
+		return 1
 	}
 
 	backend := *identity
@@ -106,12 +111,18 @@ func run() error {
 	}
 
 	if backend != "file" && backend != "keyring" {
-		return errors.New("use file or keyring for identity storage")
+		fmt.Fprintln(os.Stdout, "Choose file or keyring for --identity or AIRLINK_KEY_STORE.")
+		return 1
 	}
 
 	root := filepath.Join(config, "airlink-test")
 	if *identity != "" && !roleSet {
-		return checkIdentity(filepath.Join(root, backend), backend)
+		if err := checkIdentity(filepath.Join(root, backend), backend); err != nil {
+			writeNodeSetupError(os.Stdout, err)
+			return 1
+		}
+
+		return 0
 	}
 
 	role, port := "receiver", PORT_2
@@ -121,45 +132,103 @@ func run() error {
 
 	listeningAddr, err := node.CreateUDPAddress(LOCAL_IP, port)
 	if err != nil {
-		return err
+		fmt.Fprintln(os.Stdout, "Could not resolve the local UDP address.")
+		return 1
+	}
+
+	// quic-go's buffer warning bypasses slog. Keep it out of JSON and off mode.
+	if *logFormat == "json" || *logLevel == "off" {
+		if err := os.Setenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING", "true"); err != nil {
+			fmt.Fprintln(os.Stdout, "Could not configure QUIC diagnostics for the harness.")
+			return 1
+		}
 	}
 
 	dir := filepath.Join(root, role, backend)
-	node, err := node.NewP2PNodeIn(listeningAddr, dir, backend)
+	p2pNode, err := node.NewP2PNodeWithOptions(listeningAddr, node.NodeOptions{
+		ProfileDir: dir,
+		KeyStore:   backend,
+		Logger:     logger,
+	})
 	if err != nil {
-		return fmt.Errorf("node creation failed: %w", err)
+		writeNodeSetupError(os.Stdout, err)
+		return 1
 	}
 
-	defer node.Cleanup()
+	defer p2pNode.Cleanup()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
 	inputDevice, outputDevice := consoleDevices()
-	var fallbackInput io.ReadCloser
-	if terminal, err := os.Open(inputDevice); err == nil {
-		fallbackInput = terminal
-	}
-
-	out := os.Stderr
+	out := os.Stdout
 	if terminal, err := os.OpenFile(outputDevice, os.O_WRONLY, 0); err == nil {
 		defer terminal.Close()
 		out = terminal
 	}
 
 	console := newPromptConsole(out, os.Stdout)
-	err = node.RegisterEventHandler(console.eventHandler(node))
-	if err != nil {
-		return fmt.Errorf("node event handler registration failed: %w", err)
+	if err := p2pNode.RegisterEventHandler(console.eventHandler(p2pNode)); err != nil {
+		fmt.Fprintln(os.Stdout, "Could not register the transfer handler.")
+		return 1
 	}
 
-	err = node.Start()
-	if err != nil {
-		return fmt.Errorf("node listen failed: %w", err)
+	if err := p2pNode.Start(); err != nil {
+		fmt.Fprintln(os.Stdout, "Could not start receiving or peer discovery. Check that the local ports are available and try again.")
+		return 1
 	}
 
-	fmt.Printf("%s listening on %s\nProfile directory: %s\nNode ID: %s\n", role, listeningAddr, dir, node.NodeID())
-	console.run(ctx, os.Stdin, fallbackInput, node, *isSender)
+	var fallbackInput io.ReadCloser
+	if terminal, err := os.Open(inputDevice); err == nil {
+		fallbackInput = terminal
+	}
 
-	return nil
+	fmt.Printf("%s listening on %s\nProfile directory: %s\nNode ID: %s\n", role, listeningAddr, dir, p2pNode.NodeID())
+	if err := console.run(ctx, os.Stdin, fallbackInput, p2pNode, *isSender); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stdout, "Could not read terminal input.")
+		return 1
+	}
+
+	return 0
+}
+
+func newHarnessLogger(out io.Writer, level, format string) (*slog.Logger, error) {
+	if format != "text" && format != "json" {
+		return nil, errors.New("Choose text or json for --log-format.")
+	}
+
+	var options slog.HandlerOptions
+	switch level {
+	case "debug":
+		options.Level = slog.LevelDebug
+	case "info":
+		options.Level = slog.LevelInfo
+	case "warn":
+		options.Level = slog.LevelWarn
+	case "error":
+		options.Level = slog.LevelError
+	case "off":
+		return slog.New(slog.DiscardHandler), nil
+	default:
+		return nil, errors.New("Choose debug, info, warn, error, or off for --log-level.")
+	}
+
+	if format == "json" {
+		return slog.New(slog.NewJSONHandler(out, &options)), nil
+	}
+
+	return slog.New(slog.NewTextHandler(out, &options)), nil
+}
+
+func writeNodeSetupError(w io.Writer, err error) {
+	if writeIdentityRecovery(w, err) {
+		return
+	}
+
+	if opErr, ok := errors.AsType[*net.OpError](err); ok && opErr.Op == "listen" {
+		fmt.Fprintln(w, "Could not bind the local UDP port. Check for another harness process and try again.")
+		return
+	}
+
+	fmt.Fprintln(w, "Could not load the node profile. Check the selected private key backend and profile files.")
 }
