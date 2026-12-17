@@ -7,8 +7,10 @@ import (
 	"airlink/internal/node"
 	"airlink/internal/transfer"
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -198,6 +200,27 @@ func checkIdentity(dir, backend string) error {
 	return nil
 }
 
+func writeIdentityRecovery(w io.Writer, err error) bool {
+	var incomplete *node.IncompleteIdentityError
+	if !errors.As(err, &incomplete) {
+		return false
+	}
+
+	switch incomplete.Missing {
+	case node.IdentityPrivateKey:
+		fmt.Fprintf(w, "The original private key is missing from the %q backend.\n", incomplete.Backend)
+		fmt.Fprintf(w, "Check %s and any --identity override, then restore the original private key to the correct backend.\n", metadata.KeyStoreEnvVar)
+	case node.IdentityProfile:
+		fmt.Fprintf(w, "The node profile is missing. Restore %s from a backup of this device's profile.\n", metadata.IdentityDocumentName)
+	default:
+		return false
+	}
+
+	fmt.Fprintln(w, "After restoring it, run the command again. With a fresh identity, peers will need to trust this device again.")
+
+	return true
+}
+
 // Run the commands in two terminals:
 // go run cmd/test/main.go --sender=false > tmp/listener.txt --identity=file
 // go run cmd/test/main.go --sender=true > tmp/sender.txt 2> >(grep -v "mdns:") --identity=file
@@ -206,6 +229,16 @@ func checkIdentity(dir, backend string) error {
 //
 // Check node identity: go run cmd/test --identity=[keyring,file]
 func main() {
+	if err := run(); err != nil {
+		if !writeIdentityRecovery(os.Stderr, err) {
+			log.Print(err)
+		}
+
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	isSender := flag.Bool("sender", false, "run sender (true) or receiver (false)")
 	identity := flag.String("identity", "", "file or keyring. Without --sender, only check persistence")
 	flag.Parse()
@@ -219,7 +252,7 @@ func main() {
 
 	config, err := os.UserConfigDir()
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	backend := *identity
@@ -232,15 +265,12 @@ func main() {
 	}
 
 	if backend != "file" && backend != "keyring" {
-		log.Fatal("use file or keyring for identity storage")
+		return errors.New("use file or keyring for identity storage")
 	}
 
 	root := filepath.Join(config, "airlink-test")
 	if *identity != "" && !roleSet {
-		if err := checkIdentity(filepath.Join(root, backend), backend); err != nil {
-			log.Fatal(err)
-		}
-		return
+		return checkIdentity(filepath.Join(root, backend), backend)
 	}
 
 	role, port := "receiver", PORT_2
@@ -250,25 +280,25 @@ func main() {
 
 	listeningAddr, err := node.CreateUDPAddress(LOCAL_IP, port)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	dir := filepath.Join(root, role, backend)
 	node, err := node.NewP2PNodeIn(listeningAddr, dir, backend)
 	if err != nil {
-		log.Fatalf("node creation failed: %v", err)
-	}
-
-	err = node.RegisterEventHandler(eventHandler(node))
-	if err != nil {
-		log.Fatalf("node event handler registration failed: %v\n", err)
+		return fmt.Errorf("node creation failed: %w", err)
 	}
 
 	defer node.Cleanup()
 
+	err = node.RegisterEventHandler(eventHandler(node))
+	if err != nil {
+		return fmt.Errorf("node event handler registration failed: %w", err)
+	}
+
 	err = node.Start()
 	if err != nil {
-		log.Fatalf("node listen failed: %v\n", err)
+		return fmt.Errorf("node listen failed: %w", err)
 	}
 
 	fmt.Printf("%s listening on %s\nProfile directory: %s\nNode ID: %s\n", role, listeningAddr, dir, node.NodeID())
@@ -277,4 +307,6 @@ func main() {
 	} else {
 		startReceiver()
 	}
+
+	return nil
 }

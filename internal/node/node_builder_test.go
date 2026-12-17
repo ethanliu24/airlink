@@ -393,6 +393,7 @@ func TestIdentityRejectsCorruptStorageBeforeListening(t *testing.T) {
 			}
 			n, err := newP2PNode(&net.UDPAddr{}, testDocumentsIn(t, dir), listen, mockOpenReader, newNoopMDNSDiscovery, nil)
 			require.ErrorContains(t, err, tc.want)
+			require.NotErrorAs(t, err, new(*IncompleteIdentityError))
 			require.Nil(t, n)
 			got, err := os.ReadFile(path)
 			require.NoError(t, err)

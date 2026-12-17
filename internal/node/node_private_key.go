@@ -25,6 +25,7 @@ var ErrPrivateKeyNotFound = errors.New("Airlink private key not found")
 type privateKeyStore interface {
 	Load() (*security.Identity, error)
 	Save(*security.Identity) error
+	backend() string
 }
 
 // DefaultKeyStore returns the platform's default private key backend.
@@ -80,6 +81,10 @@ type pemStore struct {
 
 const privateKeyBlock = "PRIVATE KEY"
 
+func (s *pemStore) backend() string {
+	return "file"
+}
+
 func (s *pemStore) Load() (*security.Identity, error) {
 	block, err := s.doc.Read()
 	if errors.Is(err, os.ErrNotExist) {
@@ -106,6 +111,10 @@ type keyringStore struct {
 	dir, account string
 	get          func(service, account string) (string, error)
 	set          func(service, account, value string) error
+}
+
+func (s *keyringStore) backend() string {
+	return "keyring"
 }
 
 func (s *keyringStore) Load() (*security.Identity, error) {
