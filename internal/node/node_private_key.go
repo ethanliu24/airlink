@@ -27,6 +27,16 @@ type privateKeyStore interface {
 	Save(*security.Identity) error
 }
 
+// DefaultKeyStore returns the platform's default private key backend.
+func DefaultKeyStore() string {
+	switch runtime.GOOS {
+	case "darwin", "windows", "linux":
+		return "keyring"
+	default:
+		return "file"
+	}
+}
+
 // openPrivateKeyStore selects "keyring", "file", or the platform default ("")
 // for an absolute profile directory without accessing any stored key.
 // Linux needs a session bus and Secret Service. For headless use, set
@@ -36,20 +46,16 @@ func openPrivateKeyStore(dir, backend string) (privateKeyStore, error) {
 		return nil, errors.New("private key directory must be absolute")
 	}
 	dir = filepath.Clean(dir)
-	native := runtime.GOOS == "darwin" || runtime.GOOS == "windows" || runtime.GOOS == "linux"
 	if backend == "" {
-		backend = "file"
-		if native {
-			backend = "keyring"
-		}
+		backend = DefaultKeyStore()
 	}
 
 	switch backend {
 	case "keyring":
-		if !native {
+		if DefaultKeyStore() != "keyring" {
 			return nil, fmt.Errorf("unsupported keyring platform %s", runtime.GOOS)
 		}
-		// The UUID changes on startup. Moving the profile changes the account.
+		// The lookup must work before a node UUID exists.
 		return &keyringStore{
 			dir:     dir,
 			account: fmt.Sprintf("identity-%x", sha256.Sum256([]byte(dir))),

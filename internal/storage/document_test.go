@@ -339,6 +339,22 @@ func TestDocumentAcceptsPointerToNilSlice(t *testing.T) {
 	require.Nil(t, *got)
 }
 
+func TestDocumentDeleteIf(t *testing.T) {
+	doc, err := OpenDocumentIn(t.TempDir(), "id", &testTextCodec{}, testValuePtr("default"))
+	require.NoError(t, err)
+	matches := func(value *string) bool { return *value == "first" }
+	require.ErrorIs(t, doc.DeleteIf(matches), os.ErrNotExist)
+	require.NoFileExists(t, doc.path)
+	require.NoError(t, doc.Create(testValuePtr("second")))
+	require.Error(t, doc.DeleteIf(matches))
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, "second", *got)
+	require.NoError(t, doc.Write(testValuePtr("first")))
+	require.NoError(t, doc.DeleteIf(matches))
+	require.NoFileExists(t, doc.path)
+}
+
 func TestDocumentCreateKeepsConcurrentWrite(t *testing.T) {
 	dir := t.TempDir()
 	first, err := OpenDocumentIn(dir, "id", &testTextCodec{}, nil)
