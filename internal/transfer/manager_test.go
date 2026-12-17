@@ -3,12 +3,14 @@ package transfer
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/security"
 	"airlink/internal/transfer/models"
 	"airlink/internal/wire"
 	"bytes"
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -217,6 +219,7 @@ func TestManagerSend(t *testing.T) {
 			},
 		}
 
+		nodeEvents := make(chan event.Event, 2)
 		manager := &Manager{
 			transfers: make(map[string]transfer),
 			ctx:       context.Background(),
@@ -227,6 +230,10 @@ func TestManagerSend(t *testing.T) {
 			},
 			generateID: func() (string, error) {
 				return id, nil
+			},
+			emitNodeEvent: func(e event.Event) error {
+				nodeEvents <- e
+				return nil
 			},
 		}
 
@@ -241,8 +248,16 @@ func TestManagerSend(t *testing.T) {
 
 		require.True(t, exists)
 
-		_, isSend := registeredTransfer.(*send)
-		assert.True(t, isSend)
+		require.IsType(t, &send{}, registeredTransfer)
+		waitForManagerChannel(t, registeredTransfer.(*send).ctx.Done(), "send worker")
+
+		completed := waitForReceiveEvent(t, nodeEvents)
+		assert.Equal(t, SendTransferCompletedEvtName, completed.Name())
+		assert.Equal(t, &SendTransferCompletedPayload{
+			TransferId: gotID,
+			Result:     &SendResult{Accepted: true},
+		}, completed.Payload())
+		assert.Empty(t, nodeEvents)
 
 		waitForManagerChannel(t, readerClosed, "reader")
 		waitForManagerChannel(t, streamClosed, "stream")
@@ -386,8 +401,10 @@ func TestManagerReceive(t *testing.T) {
 
 		const id = "transfer-123"
 
+		readErr := errors.New("mock stream read failed")
 		readStarted := make(chan struct{})
 		streamClosed := make(chan struct{})
+		nodeEvents := make(chan event.Event, 2)
 
 		var (
 			readOnce         sync.Once
@@ -400,7 +417,7 @@ func TestManagerReceive(t *testing.T) {
 				readOnce.Do(func() {
 					close(readStarted)
 				})
-				return 0, errors.New("mock stream read failed")
+				return 0, readErr
 			},
 			writeFunc: func(data []byte) (int, error) {
 				return len(data), nil
@@ -420,6 +437,10 @@ func TestManagerReceive(t *testing.T) {
 			generateID: func() (string, error) {
 				return id, nil
 			},
+			emitNodeEvent: func(e event.Event) error {
+				nodeEvents <- e
+				return nil
+			},
 		}
 
 		gotID, err := manager.Receive(stream, nil)
@@ -438,8 +459,20 @@ func TestManagerReceive(t *testing.T) {
 
 		waitForManagerChannel(t, readStarted, "transfer read")
 		waitForManagerChannel(t, streamClosed, "stream")
+		waitForManagerChannel(t, registeredTransfer.(*receive).ctx.Done(), "receive worker")
 
 		assert.EqualValues(t, 1, streamCloseCount.Load())
+		completed := waitForReceiveEvent(t, nodeEvents)
+		assert.Equal(t, ReceiveTransferCompletedEvtName, completed.Name())
+		payload, ok := completed.Payload().(*ReceiveTransferCompletedPayload)
+		require.True(t, ok)
+		assert.Equal(t, gotID, payload.TransferId)
+		assert.Nil(t, payload.Peer)
+		result, ok := payload.Result.(*ReceiveResult)
+		require.True(t, ok)
+		assert.ErrorIs(t, result.Err, readErr)
+		assert.Nil(t, result.Response)
+		assert.Empty(t, nodeEvents)
 	})
 
 	t.Run("registration error closes stream", func(t *testing.T) {
@@ -496,6 +529,160 @@ func TestManagerReceive(t *testing.T) {
 	})
 }
 
+func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
+	t.Parallel()
+
+	rejectReason := "declined"
+	for _, tc := range []struct {
+		name     string
+		response *models.TransferResponse
+	}{
+		{name: "rejected", response: &models.TransferResponse{RejectReason: &rejectReason}},
+		{name: "missing response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var response bytes.Buffer
+			if tc.response != nil {
+				require.NoError(t, wire.WriteMessage(&response, tc.response))
+			}
+			stream := &mockStream{readFunc: response.Read, writeFunc: io.Discard.Write}
+			nodeEvents := make(chan event.Event, 2)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			manager := NewManager(testAddr(), newMockReader, func(event.Event) error { return nil },
+				func(e event.Event) error {
+					nodeEvents <- e
+					return nil
+				}, ctx, cancel)
+
+			id, err := manager.Send(stream, "test.txt")
+			require.NoError(t, err)
+
+			started, ok := manager.getTransfer(id)
+			require.True(t, ok)
+			sent := started.(*send)
+			waitForManagerChannel(t, sent.ctx.Done(), "send worker")
+			completed := waitForReceiveEvent(t, nodeEvents)
+			assert.Equal(t, SendTransferCompletedEvtName, completed.Name())
+			payload, ok := completed.Payload().(*SendTransferCompletedPayload)
+			require.True(t, ok)
+			assert.Equal(t, id, payload.TransferId)
+			result, ok := payload.Result.(*SendResult)
+			require.True(t, ok)
+			assert.False(t, result.Accepted)
+			if tc.response == nil {
+				assert.ErrorIs(t, result.Err, io.EOF)
+				assert.Nil(t, result.RejectReason)
+			} else {
+				assert.NoError(t, result.Err)
+				require.NotNil(t, result.RejectReason)
+				assert.Equal(t, rejectReason, *result.RejectReason)
+			}
+			assert.Empty(t, nodeEvents)
+		})
+	}
+}
+
+func TestManagerReceiveCompletion(t *testing.T) {
+	t.Parallel()
+
+	const fileData = "hello world"
+	for _, tc := range []struct {
+		name     string
+		accepted bool
+		data     string
+	}{
+		{name: "committed file", accepted: true, data: fileData},
+		{name: "rejected", accepted: false, data: fileData},
+		{name: "truncated file", accepted: true, data: "hello"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			identity, err := security.GenerateIdentity()
+			require.NoError(t, err)
+			peer, err := security.NewPeerIdentity("sender", identity.TLSCertificate().Leaf)
+			require.NoError(t, err)
+
+			request := newValidReceiveRequest()
+			request.FileSize = uint64(len(fileData))
+			incoming := newReceiveTestInput(t, request, []byte(tc.data))
+			stream, streamClosed, _ := newReceiveTestStream(incoming.Read, io.Discard.Write)
+			appEvents := make(chan event.Event, 4)
+			nodeEvents := make(chan event.Event, 2)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			manager := NewManager(testAddr(), newMockReader,
+				func(e event.Event) error {
+					appEvents <- e
+					return nil
+				},
+				func(e event.Event) error {
+					select {
+					case <-streamClosed:
+					default:
+						t.Error("completion emitted before the receive stream closed")
+					}
+					nodeEvents <- e
+					return nil
+				}, ctx, cancel)
+
+			id, err := manager.Receive(stream, peer)
+			require.NoError(t, err)
+			started, ok := manager.getTransfer(id)
+			require.True(t, ok)
+
+			approval := waitForReceiveEvent(t, appEvents)
+			assert.Equal(t, RequestTransferAcceptanceEvtName, approval.Name())
+			assert.Equal(t, &RequestTransferAcceptancePayload{TransferId: id}, approval.Payload())
+			assert.Empty(t, nodeEvents)
+			require.NoError(t, manager.SubmitTransferAcceptDecision(id, tc.accepted))
+
+			destination := filepath.Join(t.TempDir(), "received.txt")
+			if tc.accepted {
+				destinationEvent := waitForReceiveEvent(t, appEvents)
+				assert.Equal(t, RequestDownloadDestinationEvtName, destinationEvent.Name())
+				assert.Empty(t, nodeEvents)
+				require.NoError(t, manager.SubmitDownloadDestination(id, destination))
+			}
+
+			waitForManagerChannel(t, started.(*receive).ctx.Done(), "receive worker")
+			completed := waitForReceiveEvent(t, nodeEvents)
+			assert.Equal(t, ReceiveTransferCompletedEvtName, completed.Name())
+			payload, ok := completed.Payload().(*ReceiveTransferCompletedPayload)
+			require.True(t, ok)
+			assert.Equal(t, id, payload.TransferId)
+			assert.Same(t, peer, payload.Peer)
+			result, ok := payload.Result.(*ReceiveResult)
+			require.True(t, ok)
+			assert.Equal(t, request.GetId(), result.Request.GetId())
+			require.NotNil(t, result.Response)
+			assert.Equal(t, tc.accepted, result.Response.GetAccepted())
+			if tc.accepted {
+				assert.Equal(t, destination, result.DestinationPath)
+			} else {
+				assert.Empty(t, result.DestinationPath)
+			}
+			if tc.accepted && tc.data == fileData {
+				data, err := os.ReadFile(destination)
+				require.NoError(t, err)
+				assert.Equal(t, fileData, string(data))
+			} else {
+				assert.NoFileExists(t, destination)
+			}
+			if tc.accepted && tc.data != fileData {
+				assert.ErrorContains(t, result.Err, "file size mismatch")
+			} else {
+				assert.NoError(t, result.Err)
+			}
+			assert.Empty(t, nodeEvents)
+			assert.Empty(t, appEvents)
+		})
+	}
+}
+
 func TestNewManager(t *testing.T) {
 	mockAddr := testAddr()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -507,6 +694,7 @@ func TestNewManager(t *testing.T) {
 		func(e event.Event) error {
 			return nil
 		},
+		func(event.Event) error { return nil },
 		ctx,
 		cancel,
 	)
@@ -518,7 +706,8 @@ func TestNewManager(t *testing.T) {
 	assert.Same(t, ctx, mgr.ctx)
 	assert.NotNil(t, mgr.cancel)
 	assert.NotNil(t, mgr.openReader)
-	assert.NotNil(t, mgr.emitEvent)
+	assert.NotNil(t, mgr.emitAppEvent)
+	assert.NotNil(t, mgr.emitNodeEvent)
 	assert.NotNil(t, mgr.generateID)
 }
 
@@ -529,6 +718,7 @@ func TestManagerCleanUp(t *testing.T) {
 	manager := NewManager(
 		testAddr(),
 		newMockReader,
+		func(event.Event) error { return nil },
 		func(event.Event) error { return nil },
 		ctx,
 		cancel,

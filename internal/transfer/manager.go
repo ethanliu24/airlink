@@ -5,7 +5,9 @@ import (
 	"airlink/internal/file"
 	"airlink/internal/security"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"sync"
 )
@@ -18,10 +20,11 @@ type Manager struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 
-	addr       net.Addr
-	openReader file.OpenReaderFunc
-	emitEvent  event.EmitEventFunc
-	generateID generateIdTransferFunc
+	addr          net.Addr
+	openReader    file.OpenReaderFunc
+	emitAppEvent  event.EmitEventFunc
+	emitNodeEvent event.EmitEventFunc
+	generateID    generateIdTransferFunc
 }
 
 func (m *Manager) Send(stream TransferStream, filename string) (TransferId, error) {
@@ -32,7 +35,7 @@ func (m *Manager) Send(stream TransferStream, filename string) (TransferId, erro
 	}
 
 	ctx, cancel := context.WithCancel(m.ctx)
-	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.emitEvent, transferAcceptTimeoutDuration)
+	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.emitAppEvent, transferAcceptTimeoutDuration)
 	id, err := m.register(transfer)
 
 	if err != nil {
@@ -44,7 +47,11 @@ func (m *Manager) Send(stream TransferStream, filename string) (TransferId, erro
 
 	go func() {
 		defer cancel()
-		transfer.run()
+		result := transfer.run()
+		m.emitTransferCompletedEvent(
+			SendTransferCompletedEvtName,
+			&SendTransferCompletedPayload{TransferId: id, Result: result},
+		)
 	}()
 
 	return id, nil
@@ -55,7 +62,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 	transfer := newReceiveTransfer(
 		stream,
 		file.OpenWriter,
-		m.emitEvent,
+		m.emitAppEvent,
 		ctx,
 		cancel,
 		transferAcceptTimeoutDuration,
@@ -71,7 +78,11 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 
 	go func() {
 		defer cancel()
-		transfer.run()
+		result := transfer.run()
+		m.emitTransferCompletedEvent(
+			ReceiveTransferCompletedEvtName,
+			&ReceiveTransferCompletedPayload{TransferId: id, Result: result, Peer: peer},
+		)
 	}()
 
 	return id, nil
@@ -150,6 +161,17 @@ func (m *Manager) SubmitDuplicatedDestinationHandling(id TransferId, mode file.W
 	return nil
 }
 
+func (m *Manager) emitTransferCompletedEvent(name string, payload any) {
+	completed, err := event.NewEvent(name, payload)
+	if err == nil {
+		err = m.emitNodeEvent(completed)
+	}
+
+	if err != nil && !errors.Is(err, event.ErrManagerClosed) {
+		slog.Warn("could not emit transfer completion event", "event", name, "err", err)
+	}
+}
+
 func (m *Manager) CleanUp() {
 	m.cancel()
 }
@@ -157,17 +179,19 @@ func (m *Manager) CleanUp() {
 func NewManager(
 	addr net.Addr,
 	openReader file.OpenReaderFunc,
-	emitEvent event.EmitEventFunc,
+	emitAppEvent event.EmitEventFunc,
+	emitNodeEvent event.EmitEventFunc,
 	ctx context.Context,
 	cancel context.CancelFunc,
 ) *Manager {
 	return &Manager{
-		transfers:  make(map[string]transfer),
-		ctx:        ctx,
-		cancel:     cancel,
-		addr:       addr,
-		openReader: openReader,
-		emitEvent:  emitEvent,
-		generateID: generateTransferId,
+		transfers:     make(map[string]transfer),
+		ctx:           ctx,
+		cancel:        cancel,
+		addr:          addr,
+		openReader:    openReader,
+		emitAppEvent:  emitAppEvent,
+		emitNodeEvent: emitNodeEvent,
+		generateID:    generateTransferId,
 	}
 }

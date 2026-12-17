@@ -1,10 +1,8 @@
 package transfer
 
-const moduleEventPrefix = "transfer"
+import "airlink/internal/security"
 
-func eventName(name string) string {
-	return moduleEventPrefix + "." + name
-}
+const moduleEventPrefix = "transfer"
 
 const RequestTransferAcceptanceEvtName = moduleEventPrefix + "." + "requestTransferAcceptance"
 
@@ -30,4 +28,19 @@ const ReceiveDuplicateFileNameEvtName = moduleEventPrefix + "." + "duplicateFile
 type ReceiveDuplicateFileNamePayload struct {
 	TransferId      TransferId
 	DestinationPath string
+}
+
+const SendTransferCompletedEvtName = moduleEventPrefix + "." + "SendTransferCompleted"
+
+type SendTransferCompletedPayload struct {
+	TransferId TransferId
+	Result     TransferResult
+}
+
+const ReceiveTransferCompletedEvtName = moduleEventPrefix + "." + "ReceiveTransferCompleted"
+
+type ReceiveTransferCompletedPayload struct {
+	TransferId TransferId
+	Result     TransferResult
+	Peer       *security.PeerIdentity
 }

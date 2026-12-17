@@ -48,19 +48,19 @@ type send struct {
 	streamAbortOnce sync.Once
 	ctx             context.Context
 
-	emitEvent            event.EmitEventFunc
+	emitAppEvent         event.EmitEventFunc
 	senderAddr           net.Addr
 	acceptWaitTimeoutDur time.Duration
 	consumed             bool
 }
 
-type sendResult struct {
+type SendResult struct {
 	Accepted     bool
 	RejectReason *string
 	Err          error
 }
 
-func (s *sendResult) isTransferResult() {}
+func (s *SendResult) isTransferResult() {}
 
 func (s *send) getId() TransferId {
 	return s.id
@@ -94,7 +94,7 @@ func (s *send) run() TransferResult {
 		abortDone := make(chan struct{})
 		stopAbort := context.AfterFunc(s.ctx, func() {
 			defer close(abortDone)
-			emitTimeoutEvent(s.emitEvent, s.id, "sender timed out")
+			emitTimeoutEvent(s.emitAppEvent, s.id, "sender timed out")
 			s.abortStream()
 		})
 
@@ -169,7 +169,7 @@ outer:
 		}
 	}
 
-	return &sendResult{
+	return &SendResult{
 		Accepted:     accepted,
 		RejectReason: rejectReason,
 		Err:          sendErr,
@@ -276,7 +276,7 @@ func (s *send) recieveTransferResponse() error {
 	abortDone := make(chan struct{})
 	stopAbort := context.AfterFunc(approvalCtx, func() {
 		defer close(abortDone)
-		emitTimeoutEvent(s.emitEvent, s.id, "sender timed out - did not receive response")
+		emitTimeoutEvent(s.emitAppEvent, s.id, "sender timed out - did not receive response")
 		s.stream.Abort()
 	})
 
@@ -318,7 +318,7 @@ func newSendTransfer(
 	reader file.Reader,
 	stream TransferStream,
 	senderAddr net.Addr,
-	emitEvent event.EmitEventFunc,
+	emitAppEvent event.EmitEventFunc,
 	acceptWaitTimeoutDur time.Duration,
 ) *send {
 	return &send{
@@ -327,7 +327,7 @@ func newSendTransfer(
 		reader:               reader,
 		stream:               stream,
 		ctx:                  ctx,
-		emitEvent:            emitEvent,
+		emitAppEvent:         emitAppEvent,
 		senderAddr:           senderAddr,
 		acceptWaitTimeoutDur: acceptWaitTimeoutDur,
 		consumed:             false,
