@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"airlink/internal/metadata"
+	"context"
 	"errors"
 	"net"
 	"testing"
@@ -39,7 +40,7 @@ func TestMDNSDiscoveryStartStopLifecycle(t *testing.T) {
 			assert.NotNil(t, config.Zone)
 			return server, nil
 		},
-		func(s string, c chan *MDNSServiceEntry) error {
+		func(_ context.Context, s string, c chan *MDNSServiceEntry) error {
 			return nil
 		},
 	)
@@ -61,7 +62,7 @@ func TestMDNSDiscoveryStartRejectsNilService(t *testing.T) {
 			t.Fatal("server must not be created without a service")
 			return nil, nil
 		},
-		func(s string, c chan *MDNSServiceEntry) error {
+		func(_ context.Context, s string, c chan *MDNSServiceEntry) error {
 			return nil
 		},
 	)
@@ -77,7 +78,7 @@ func TestMDNSDiscoveryStopCanRetryAfterShutdownFailure(t *testing.T) {
 		func(*mdns.Config) (mdnsServer, error) {
 			return server, nil
 		},
-		func(s string, c chan *MDNSServiceEntry) error {
+		func(_ context.Context, s string, c chan *MDNSServiceEntry) error {
 			return nil
 		},
 	)
@@ -93,7 +94,7 @@ func TestMDNSDiscoveryDiscoverConvertsEntriesToPeers(t *testing.T) {
 	discovery := newMDNSDiscovery(
 		&mdns.MDNSService{},
 		nil,
-		func(service string, entries chan *MDNSServiceEntry) error {
+		func(_ context.Context, service string, entries chan *MDNSServiceEntry) error {
 			assert.Equal(t, metadata.MDNSServiceName, service)
 
 			entries <- &MDNSServiceEntry{
@@ -108,7 +109,7 @@ func TestMDNSDiscoveryDiscoverConvertsEntriesToPeers(t *testing.T) {
 		},
 	)
 
-	peers, err := discovery.Discover()
+	peers, err := discovery.Discover(context.Background())
 
 	require.NoError(t, err)
 	require.Len(t, peers, 1)
@@ -127,13 +128,13 @@ func TestMDNSDiscoveryDiscoverFallsBackToIPv6(t *testing.T) {
 	discovery := newMDNSDiscovery(
 		&mdns.MDNSService{},
 		nil,
-		func(string, chan *MDNSServiceEntry) error {
+		func(context.Context, string, chan *MDNSServiceEntry) error {
 			return nil
 		},
 	)
 
 	// Use a separate test to supply the IPv6 entry.
-	discovery.lookup = func(_ string, entries chan *MDNSServiceEntry) error {
+	discovery.lookup = func(_ context.Context, _ string, entries chan *MDNSServiceEntry) error {
 		entries <- &MDNSServiceEntry{
 			Name:       "Airlink-peer-123._airlink._udp.local.",
 			AddrV6:     net.ParseIP("2001:db8::1"),
@@ -143,7 +144,7 @@ func TestMDNSDiscoveryDiscoverFallsBackToIPv6(t *testing.T) {
 		return nil
 	}
 
-	peers, err := discovery.Discover()
+	peers, err := discovery.Discover(context.Background())
 
 	require.NoError(t, err)
 	require.Len(t, peers, 1)
@@ -156,7 +157,7 @@ func TestMDNSDiscoveryDiscoverFiltersInvalidEntries(t *testing.T) {
 	discovery := newMDNSDiscovery(
 		&mdns.MDNSService{},
 		nil,
-		func(_ string, entries chan *MDNSServiceEntry) error {
+		func(_ context.Context, _ string, entries chan *MDNSServiceEntry) error {
 			entries <- nil
 
 			entries <- &MDNSServiceEntry{
@@ -181,7 +182,7 @@ func TestMDNSDiscoveryDiscoverFiltersInvalidEntries(t *testing.T) {
 		},
 	)
 
-	peers, err := discovery.Discover()
+	peers, err := discovery.Discover(context.Background())
 
 	require.NoError(t, err)
 	assert.Empty(t, peers)
@@ -193,12 +194,12 @@ func TestMDNSDiscoveryDiscoverReturnsLookupError(t *testing.T) {
 	discovery := newMDNSDiscovery(
 		&mdns.MDNSService{},
 		nil,
-		func(string, chan *MDNSServiceEntry) error {
+		func(context.Context, string, chan *MDNSServiceEntry) error {
 			return lookupErr
 		},
 	)
 
-	peers, err := discovery.Discover()
+	peers, err := discovery.Discover(context.Background())
 
 	require.ErrorIs(t, err, lookupErr)
 	assert.Empty(t, peers)
@@ -210,7 +211,7 @@ func TestMDNSDiscoveryDiscoverFiltersEntriesByService(t *testing.T) {
 	discovery := newMDNSDiscovery(
 		&mdns.MDNSService{},
 		nil,
-		func(service string, entries chan *MDNSServiceEntry) error {
+		func(_ context.Context, service string, entries chan *MDNSServiceEntry) error {
 			assert.Equal(t, metadata.MDNSServiceName, service)
 
 			entries <- nil
@@ -240,7 +241,7 @@ func TestMDNSDiscoveryDiscoverFiltersEntriesByService(t *testing.T) {
 		},
 	)
 
-	peers, err := discovery.Discover()
+	peers, err := discovery.Discover(context.Background())
 
 	require.NoError(t, err)
 	require.Len(t, peers, 1)

@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"airlink/internal/metadata"
+	"context"
 	"errors"
 	"net"
 	"sync"
@@ -73,12 +74,20 @@ func (m *PeerManager) Stop() error {
 	return nil
 }
 
-func (m *PeerManager) Discover() ([]PeerRecord, error) {
+func (m *PeerManager) Discover(ctx context.Context) ([]PeerRecord, error) {
 	m.discoveryMu.Lock()
 	defer m.discoveryMu.Unlock()
 
-	discoveredPeers, err := m.discovery.Discover()
+	if err := ctx.Err(); err != nil {
+		return m.GetPeers(), err
+	}
+
+	discoveredPeers, err := m.discovery.Discover(ctx)
 	if err != nil {
+		return m.GetPeers(), err
+	}
+
+	if err := ctx.Err(); err != nil {
 		return m.GetPeers(), err
 	}
 

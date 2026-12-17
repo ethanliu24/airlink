@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/quic-go/quic-go"
 )
@@ -42,12 +43,22 @@ type P2PNode struct {
 	nodeEventManager *event.Manager
 	transferManager  *transfer.Manager
 	peerManager      *discovery.PeerManager
+	discoveryLogger  *slog.Logger
 
 	profileDocument      *storage.Document[ProfileDocument]
 	trustedPeersDocument *storage.Document[TrustedPeersDocument]
 
+	lifecycleMu         sync.Mutex
+	discoveryOps        sync.Mutex
+	shutdownOnce        sync.Once
+	workers             sync.WaitGroup
+	started             bool
+	closing             bool
+	listening           bool
+	cancelRuntime       context.CancelFunc
 	cancelPeerDiscovery context.CancelFunc
-	discoveryMu         sync.Mutex
+	discoveryDone       chan struct{}
+	trustWarnings       map[NodeId]time.Time
 }
 
 func CreateUDPAddress(ip string, port int) (*net.UDPAddr, error) {
@@ -184,19 +195,24 @@ func newP2PNode(
 
 	quicConfig := getQuicConfig()
 	ctx, cancel := context.WithCancel(context.Background())
+	runtimeCtx, cancelRuntime := context.WithCancel(context.Background())
 
 	nodeEventManager := event.NewManager(
+		runtimeCtx,
 		logger.With("manager_role", "node"),
 		transfer.SendTransferCompletedEvtName,
 		transfer.ReceiveTransferCompletedEvtName,
 	)
 	appEventManager := event.NewManager(
+		runtimeCtx,
 		logger.With("manager_role", "app"),
 		transfer.RequestTransferAcceptanceEvtName,
 		transfer.RequestDownloadDestinationEvtName,
 		transfer.ReceiveDuplicateFileNameEvtName,
 		transfer.TransferFinishedEvtName,
 		transfer.TransferTimedOutEvtName,
+		ReceivingUnavailableEvtName,
+		PeerTrustWarningEvtName,
 	)
 
 	quicTransport := &quic.Transport{Conn: udpConn}
@@ -217,9 +233,6 @@ func newP2PNode(
 		return err
 	}
 
-	receiver := transport.NewReceiver(profile.NodeId, quicTransport, transferManager.Receive, verifyPeerTrust, logger)
-	sender := transport.NewSender(profile.NodeId, quicTransport, transferManager.Send, verifyPeerTrust, logger)
-
 	node := &P2PNode{
 		logger:     logging.Component(logger, "node"),
 		nodeId:     profile.NodeId,
@@ -230,20 +243,25 @@ func newP2PNode(
 		quicConfig: quicConfig,
 
 		transport: quicTransport,
-		receiver:  receiver,
-		sender:    sender,
+		sender:    transport.NewSender(profile.NodeId, quicTransport, transferManager.Send, verifyPeerTrust, logger),
 
 		appEventManager:  appEventManager,
 		nodeEventManager: nodeEventManager,
 		transferManager:  transferManager,
 		peerManager:      peerManager,
+		discoveryLogger:  logging.Component(logger, "discovery"),
 
 		profileDocument:      documents.profile,
 		trustedPeersDocument: documents.trustedPeers,
+		cancelRuntime:        cancelRuntime,
+		trustWarnings:        make(map[NodeId]time.Time),
 	}
+	node.receiver = transport.NewReceiver(runtimeCtx, profile.NodeId, quicTransport, transferManager.Receive, verifyPeerTrust,
+		node.receivingUnavailable, node.peerTrustChanged, logger)
 
 	if err := nodeEventManager.RegisterEventHandler(node.nodeEventHandler()); err != nil {
 		cancel()
+		cancelRuntime()
 		return nil, fmt.Errorf("register node event handler: %w", err)
 	}
 

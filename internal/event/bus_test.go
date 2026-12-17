@@ -1,6 +1,7 @@
 package event
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -20,7 +21,7 @@ func TestBusLifecycle(t *testing.T) {
 		require.NoError(t, err)
 
 		emitted := make(chan error, 1)
-		go func() { emitted <- b.addEvent(mockEvent) }()
+		go func() { emitted <- b.addEvent(context.Background(), mockEvent) }()
 
 		receivedEvent := <-b.Events()
 		require.NotNil(t, receivedEvent)
@@ -40,7 +41,7 @@ func TestBusLifecycle(t *testing.T) {
 
 		go func() {
 			close(started)
-			emitted <- b.addEvent(mockEvent)
+			emitted <- b.addEvent(context.Background(), mockEvent)
 		}()
 
 		<-started
@@ -64,6 +65,27 @@ func TestBusLifecycle(t *testing.T) {
 		mockEvent, err := NewEvent("test.event", mockPayload)
 		require.NoError(t, err)
 
-		require.ErrorIs(t, b.addEvent(mockEvent), ErrManagerClosed)
+		require.ErrorIs(t, b.addEvent(context.Background(), mockEvent), ErrManagerClosed)
+	})
+
+	t.Run("releases a sender when publication is canceled", func(t *testing.T) {
+		t.Parallel()
+
+		b := newBus()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		e := newTestEvent(t, "test.event")
+		emitted := make(chan error, 1)
+		go func() { emitted <- b.addEvent(ctx, e) }()
+		cancel()
+
+		select {
+		case err := <-emitted:
+			require.ErrorIs(t, err, ErrManagerClosed)
+		case <-time.After(managerTestTimeout):
+			t.Fatal("canceled publisher did not return")
+		}
+		require.False(t, b.isClosed())
 	})
 }

@@ -1,6 +1,9 @@
 package event
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 type bus struct {
 	queue    chan Event
@@ -17,8 +20,8 @@ func (b *bus) isClosed() bool {
 	}
 }
 
-func (b *bus) addEvent(event Event) error {
-	if b.isClosed() {
+func (b *bus) addEvent(ctx context.Context, event Event) error {
+	if b.isClosed() || ctx.Err() != nil {
 		return ErrManagerClosed
 	}
 
@@ -26,6 +29,8 @@ func (b *bus) addEvent(event Event) error {
 	case b.queue <- event:
 		return nil
 	case <-b.closing:
+		return ErrManagerClosed
+	case <-ctx.Done():
 		return ErrManagerClosed
 	}
 }

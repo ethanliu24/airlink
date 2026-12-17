@@ -34,51 +34,88 @@ type receiver struct {
 	logger         *slog.Logger
 	id             metadata.PeerId
 	listen         listenFunc
-	listener       Listener
-	isListening    bool
 	receive        transfer.ReceiveFunc
-	conns          map[Conn]struct{}
-	mu             sync.Mutex
 	checkPeerTrust PeerTrustCheckFunc
+	listenerFailed func(error)
+	trustChanged   func(metadata.PeerId)
+	lifetime       context.Context
+
+	lifecycleMu sync.Mutex
+	mu          sync.Mutex
+	workers     sync.WaitGroup
+	ctx         context.Context
+	cancel      context.CancelFunc
+	listener    Listener
+	isListening bool
+	stopping    bool
+	conns       map[Conn]struct{}
 }
 
 func (r *receiver) handleStream(stream transfer.TransferStream, peer *security.PeerIdentity) {
-	if _, err := r.receive(stream, peer); err != nil {
-		logging.Failure(
-			r.logger,
-			slog.LevelWarn,
-			"Could not register receive transfer",
-			"receive",
-			"transfer_registration_failed",
-			err,
-			slog.String("direction", "receive"),
-		)
+	_, err := r.receive(stream, peer)
+	_, changed := errors.AsType[*security.PeerFingerprintChangedError](err)
+	switch {
+	case err == nil, errors.Is(err, context.Canceled):
+	case changed, errors.Is(err, security.ErrPeerTrustLookup):
+		r.reportTrustError(peer, err)
+	default:
+		logging.Failure(r.logger, slog.LevelWarn, "Could not register receive transfer",
+			"receive", "transfer_registration_failed", err, slog.String("direction", "receive"))
 	}
 }
 
-func (r *receiver) handleConnection(conn Conn, peer *security.PeerIdentity) {
-	defer func() {
-		_ = conn.CloseWithError(0x0, "receiver connection closed normally")
+func (r *receiver) reportTrustError(peer *security.PeerIdentity, err error) {
+	if _, changed := errors.AsType[*security.PeerFingerprintChangedError](err); changed {
+		if r.trustChanged != nil {
+			r.trustChanged(peer.PeerID())
+		} else {
+			logging.Failure(r.logger, slog.LevelWarn, "Trusted peer fingerprint changed",
+				"check_peer_trust", "peer_fingerprint_changed", err)
+		}
+		return
+	}
 
-		r.mu.Lock()
-		defer r.mu.Unlock()
+	logging.Failure(r.logger, slog.LevelWarn, "Peer trust lookup failed",
+		"check_peer_trust", "trust_lookup_failed", err)
+}
 
-		delete(r.conns, conn)
+func (r *receiver) startWorker(work func()) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.stopping || r.ctx != nil && r.ctx.Err() != nil {
+		return false
+	}
+
+	r.workers.Add(1)
+	go func() {
+		defer r.workers.Done()
+		work()
 	}()
 
+	return true
+}
+
+func (r *receiver) handleConnection(ctx context.Context, conn Conn, peer *security.PeerIdentity) {
+	defer r.closeConnection(conn, "receiver connection closed normally")
+
 	for {
-		stream, err := conn.AcceptStream(context.Background())
+		stream, err := conn.AcceptStream(ctx)
 		if err != nil {
 			logging.Failure(r.logger, slog.LevelDebug, "Connection closed", "accept_stream", "connection_closed", err)
-			break
+			return
 		}
 
-		go r.handleStream(stream, peer)
+		if !r.startWorker(func() { r.handleStream(stream, peer) }) {
+			stream.Abort()
+			_ = stream.Close()
+			return
+		}
 	}
 }
 
-func (r *receiver) authenticatePeer(conn Conn) (*security.PeerIdentity, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), metadata.MaxHandshakeTimeoutSeconds)
+func (r *receiver) authenticatePeer(ctx context.Context, conn Conn) (*security.PeerIdentity, error) {
+	ctx, cancel := context.WithTimeout(ctx, metadata.MaxHandshakeTimeoutSeconds)
 	defer cancel()
 
 	authStream, err := conn.AcceptStream(ctx)
@@ -94,11 +131,7 @@ func (r *receiver) authenticatePeer(conn Conn) (*security.PeerIdentity, error) {
 		}
 	}
 
-	peerIdentity, err := exchangePeerIdentity(
-		authStream,
-		r.id,
-		conn.ConnectionState(),
-	)
+	peerIdentity, err := exchangePeerIdentity(authStream, r.id, conn.ConnectionState())
 	if err != nil {
 		return nil, fmt.Errorf("exchange peer identity: %w", err)
 	}
@@ -106,111 +139,167 @@ func (r *receiver) authenticatePeer(conn Conn) (*security.PeerIdentity, error) {
 	return peerIdentity, nil
 }
 
-func (r *receiver) recieve(listener Listener) {
-	for {
-		conn, err := listener.Accept(context.Background())
-		if err != nil {
-			if errors.Is(err, quic.ErrServerClosed) || errors.Is(err, net.ErrClosed) {
-				r.logger.Debug("Listener closed", "op", "accept_connection")
-			} else {
-				logging.Failure(
-					r.logger,
-					slog.LevelError,
-					"Could not accept connection",
-					"accept_connection",
-					"listener_accept_failed",
-					err,
-				)
-			}
+func (r *receiver) trackConnection(conn Conn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
-			break
+	if r.stopping || r.ctx != nil && r.ctx.Err() != nil {
+		return false
+	}
+
+	r.conns[conn] = struct{}{}
+	return true
+}
+
+func (r *receiver) closeConnection(conn Conn, reason string) {
+	r.mu.Lock()
+	_, tracked := r.conns[conn]
+	delete(r.conns, conn)
+	r.mu.Unlock()
+
+	if tracked {
+		r.logCloseError("connection_close_failed", conn.CloseWithError(0, reason))
+	}
+}
+
+func (r *receiver) receiveLoop(ctx context.Context, listener Listener) {
+	for {
+		conn, err := listener.Accept(ctx)
+		if err != nil {
+			r.listenerStopped(listener, err)
+			return
 		}
 
-		peer, err := r.authenticatePeer(conn)
-		if err != nil {
-			logging.Failure(
-				r.logger,
-				slog.LevelDebug,
-				"Peer authentication failed",
-				"authenticate_peer",
-				"authentication_failed",
-				err,
-			)
+		if !r.trackConnection(conn) {
+			r.logCloseError("connection_close_failed", conn.CloseWithError(1, "receiver tearing down"))
+			return
+		}
 
-			_ = conn.CloseWithError(0, "peer identity exchange failed")
+		peer, err := r.authenticatePeer(ctx, conn)
+		if err != nil {
+			logging.Failure(r.logger, slog.LevelDebug, "Peer authentication failed",
+				"authenticate_peer", "authentication_failed", err)
+
+			r.closeConnection(conn, "peer identity exchange failed")
 			continue
 		}
 
 		if err := r.checkPeerTrust(peer); err != nil {
-			logging.Failure(
-				r.logger,
-				slog.LevelWarn,
-				"Peer trust check failed",
-				"check_peer_trust",
-				"trust_check_failed",
-				err,
-			)
+			if ctx.Err() == nil {
+				r.reportTrustError(peer, err)
+			}
 
-			_ = conn.CloseWithError(0, "peer trust check failed")
+			r.closeConnection(conn, "peer trust check failed")
 			continue
 		}
 
-		r.mu.Lock()
-		r.conns[conn] = struct{}{}
-		r.mu.Unlock()
+		if !r.startWorker(func() { r.handleConnection(ctx, conn, peer) }) {
+			return
+		}
+	}
+}
 
-		go r.handleConnection(conn, peer)
+func (r *receiver) listenerStopped(listener Listener, err error) {
+	r.mu.Lock()
+	stopping := r.stopping || r.ctx != nil && r.ctx.Err() != nil
+	ownsListener := r.listener == listener
+	if ownsListener {
+		r.listener = nil
+		r.isListening = false
+	}
+	r.mu.Unlock()
+
+	if ownsListener {
+		r.logCloseError("listener_close_failed", listener.Close())
+	}
+
+	if stopping {
+		r.logCloseError("listener_accept_failed", err)
+	} else if r.listenerFailed != nil {
+		r.listenerFailed(err)
 	}
 }
 
 func (r *receiver) Listen(tlsConfig *tls.Config, quicConfig *quic.Config) error {
+	r.lifecycleMu.Lock()
+	defer r.lifecycleMu.Unlock()
+
 	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	if r.isListening {
-		r.mu.Unlock()
 		return ReceiverAlreadyListeningError
 	}
-	r.isListening = true
-	r.mu.Unlock()
 
 	listener, err := r.listen(tlsConfig, quicConfig)
 	if err != nil {
-		r.mu.Lock()
-		r.isListening = false
-		r.mu.Unlock()
 		return err
 	}
 
-	r.mu.Lock()
-	r.listener = listener
-	r.mu.Unlock()
+	if r.cancel == nil {
+		r.ctx, r.cancel = context.WithCancel(r.lifetime)
+	}
+	if r.conns == nil {
+		r.conns = make(map[Conn]struct{})
+	}
 
-	go r.recieve(listener)
+	r.isListening = true
+	r.stopping = false
+	r.listener = listener
+	ctx := r.ctx
+
+	r.workers.Add(1)
+	go func() {
+		defer r.workers.Done()
+		r.receiveLoop(ctx, listener)
+	}()
 
 	return nil
 }
 
 func (r *receiver) CleanUp() {
+	r.lifecycleMu.Lock()
+	defer r.lifecycleMu.Unlock()
+
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if r.listener != nil {
-		r.listener.Close()
-		r.listener = nil
-	}
-
-	for conn := range r.conns {
-		_ = conn.CloseWithError(1, "receiver tearing down")
-		delete(r.conns, conn)
-	}
-
+	r.stopping = true
 	r.isListening = false
+	if r.cancel != nil {
+		r.cancel()
+		r.cancel = nil
+	}
+	listener, conns := r.listener, r.conns
+	r.listener, r.conns = nil, nil
+	r.mu.Unlock()
+
+	if listener != nil {
+		r.logCloseError("listener_close_failed", listener.Close())
+	}
+
+	for conn := range conns {
+		r.logCloseError("connection_close_failed", conn.CloseWithError(1, "receiver tearing down"))
+	}
+
+	r.workers.Wait()
+}
+
+func (r *receiver) logCloseError(code string, err error) {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, quic.ErrServerClosed) || errors.Is(err, quic.ErrTransportClosed) {
+		return
+	}
+
+	logging.Failure(r.logger, slog.LevelWarn, "Receiver cleanup failed", "cleanup", code, err)
 }
 
 func NewReceiver(
+	lifetime context.Context,
 	id metadata.PeerId,
 	transport *quic.Transport,
 	receive transfer.ReceiveFunc,
 	checkPeerTrust PeerTrustCheckFunc,
+	listenerFailed func(error),
+	trustChanged func(metadata.PeerId),
 	logger *slog.Logger,
 ) Receiver {
 	return &receiver{
@@ -222,14 +311,13 @@ func NewReceiver(
 				return nil, err
 			}
 
-			return &quicListener{
-				listener: listener,
-			}, nil
+			return &quicListener{listener: listener}, nil
 		},
-		listener:       nil,
-		isListening:    false,
 		receive:        receive,
 		conns:          make(map[Conn]struct{}),
 		checkPeerTrust: checkPeerTrust,
+		listenerFailed: listenerFailed,
+		trustChanged:   trustChanged,
+		lifetime:       lifetime,
 	}
 }

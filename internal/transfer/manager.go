@@ -20,6 +20,8 @@ type Manager struct {
 	logger    *slog.Logger
 	transfers map[string]transfer
 	mu        sync.Mutex
+	workers   sync.WaitGroup
+	closing   bool
 	ctx       context.Context
 	cancel    context.CancelFunc
 
@@ -56,6 +58,8 @@ func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename
 	}
 
 	go func() {
+		defer m.workers.Done()
+
 		result := transfer.run()
 		m.unregister(id)
 		cancel()
@@ -72,6 +76,15 @@ func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename
 }
 
 func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (TransferId, error) {
+	m.mu.Lock()
+	closing := m.closing
+	m.mu.Unlock()
+	if closing {
+		stream.Abort()
+		_ = stream.Close()
+		return "", context.Canceled
+	}
+
 	trusted, err := m.peerIsTrusted(peer)
 	if err != nil {
 		stream.Abort()
@@ -99,6 +112,8 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 	}
 
 	go func() {
+		defer m.workers.Done()
+
 		result := transfer.run()
 		m.unregister(id)
 		cancel()
@@ -126,6 +141,11 @@ func (m *Manager) register(ctx context.Context, t transfer) (TransferId, error) 
 		}
 
 		m.mu.Lock()
+		if m.closing {
+			m.mu.Unlock()
+			return "", context.Canceled
+		}
+
 		if err := m.ctx.Err(); err != nil {
 			m.mu.Unlock()
 			return "", err
@@ -140,6 +160,7 @@ func (m *Manager) register(ctx context.Context, t transfer) (TransferId, error) 
 		if !used {
 			t.setId(id)
 			m.transfers[id] = t
+			m.workers.Add(1)
 			m.mu.Unlock()
 			return id, nil
 		}
@@ -249,7 +270,20 @@ func (m *Manager) CleanUp() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	m.closing = true
 	m.cancel()
+}
+
+func (m *Manager) StopAdmitting() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.closing = true
+}
+
+// Wait waits for admitted transfers after CleanUp closes worker admission.
+func (m *Manager) Wait() {
+	m.workers.Wait()
 }
 
 func NewManager(

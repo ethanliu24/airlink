@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"airlink/internal/metadata"
+	"context"
 	"errors"
 	"net"
 	"sync"
@@ -42,7 +43,7 @@ func (d *mockPeerDiscovery) Stop() error {
 	return d.stopErr
 }
 
-func (d *mockPeerDiscovery) Discover() ([]Peer, error) {
+func (d *mockPeerDiscovery) Discover(ctx context.Context) ([]Peer, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
@@ -213,7 +214,7 @@ func TestPeerManagerDiscoverFiltersSelfAndDeduplicatesPeers(t *testing.T) {
 
 	manager := newTestPeerManager(t, discovery)
 
-	records, err := manager.Discover()
+	records, err := manager.Discover(context.Background())
 
 	require.NoError(t, err)
 	require.Len(t, records, 2)
@@ -249,7 +250,7 @@ func TestPeerManagerDiscoverReplacesSnapshot(t *testing.T) {
 		},
 	})
 
-	records, err := manager.Discover()
+	records, err := manager.Discover(context.Background())
 
 	require.NoError(t, err)
 	require.Len(t, records, 2)
@@ -266,7 +267,7 @@ func TestPeerManagerDiscoverReplacesSnapshot(t *testing.T) {
 		},
 	})
 
-	records, err = manager.Discover()
+	records, err = manager.Discover(context.Background())
 
 	require.NoError(t, err)
 	require.Len(t, records, 2)
@@ -330,14 +331,14 @@ func TestPeerManagerDiscoverPreservesPeersOnError(t *testing.T) {
 		},
 	})
 
-	records, err := manager.Discover()
+	records, err := manager.Discover(context.Background())
 
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 
 	discovery.setDiscoverErr(errors.New("discovery failed"))
 
-	records, err = manager.Discover()
+	records, err = manager.Discover(context.Background())
 
 	require.Error(t, err)
 	require.Len(t, records, 1)

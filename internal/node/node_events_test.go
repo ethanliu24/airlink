@@ -169,7 +169,7 @@ func TestNodeEventSkipsTrustForOtherReceiveOutcomes(t *testing.T) {
 			require.NoError(t, err)
 			node := &P2PNode{
 				logger:               slog.New(slog.DiscardHandler),
-				appEventManager:      event.NewManager(nil),
+				appEventManager:      event.NewManager(context.Background(), nil),
 				trustedPeersDocument: docs.trustedPeers,
 			}
 			appEvents := collectAppEvents(t, node)
@@ -188,7 +188,7 @@ func TestNodeEventTrustErrors(t *testing.T) {
 	require.NoError(t, err)
 	node := &P2PNode{
 		logger:               slog.New(slog.DiscardHandler),
-		appEventManager:      event.NewManager(nil),
+		appEventManager:      event.NewManager(context.Background(), nil),
 		trustedPeersDocument: docs.trustedPeers,
 	}
 	appEvents := collectAppEvents(t, node)
@@ -249,7 +249,7 @@ func TestNodeTransferOutcomes(t *testing.T) {
 
 			var capture diagnosticCapture
 			logger := logging.Component(slog.New(slog.NewJSONHandler(&capture, nil)), "node")
-			n := &P2PNode{logger: logger, appEventManager: event.NewManager(nil)}
+			n := &P2PNode{logger: logger, appEventManager: event.NewManager(context.Background(), nil)}
 			appEvents := collectAppEvents(t, n)
 
 			direction := transfer.TransferReceive
@@ -302,7 +302,7 @@ func TestNodeTransferOutcomes(t *testing.T) {
 func TestNodeReportsTransferOutcomeDeliveryFailure(t *testing.T) {
 	t.Parallel()
 
-	n := &P2PNode{logger: slog.New(slog.DiscardHandler), appEventManager: event.NewManager(nil)}
+	n := &P2PNode{logger: slog.New(slog.DiscardHandler), appEventManager: event.NewManager(context.Background(), nil)}
 	t.Cleanup(n.appEventManager.CleanUp)
 	completed, err := event.NewEvent(transfer.SendTransferCompletedEvtName, &transfer.SendTransferCompletedPayload{
 		TransferId: "transfer-123",

@@ -2,10 +2,15 @@ package node
 
 import (
 	"airlink/internal/discovery"
+	"airlink/internal/logging"
 	"airlink/internal/metadata"
+	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,7 +23,7 @@ import (
 type mockMDNSDiscovery struct {
 	start    func() error
 	stop     func() error
-	discover func() ([]discovery.Peer, error)
+	discover func(context.Context) ([]discovery.Peer, error)
 }
 
 func (d *mockMDNSDiscovery) Start() error {
@@ -29,12 +34,12 @@ func (d *mockMDNSDiscovery) Stop() error {
 	return d.stop()
 }
 
-func (d *mockMDNSDiscovery) Discover() ([]discovery.Peer, error) {
+func (d *mockMDNSDiscovery) Discover(ctx context.Context) ([]discovery.Peer, error) {
 	if d.discover == nil {
 		return nil, nil
 	}
 
-	return d.discover()
+	return d.discover(ctx)
 }
 
 func newNoopMDNSDiscovery(
@@ -161,7 +166,7 @@ func TestP2PNodePeerDiscovery(t *testing.T) {
 			return &mockMDNSDiscovery{
 				start: func() error { return nil },
 				stop:  func() error { return nil },
-				discover: func() ([]discovery.Peer, error) {
+				discover: func(context.Context) ([]discovery.Peer, error) {
 					return []discovery.Peer{expected}, nil
 				},
 			}, nil
@@ -171,7 +176,7 @@ func TestP2PNodePeerDiscovery(t *testing.T) {
 
 	require.NoError(t, err)
 
-	node.peerManager.Discover()
+	node.peerManager.Discover(context.Background())
 	records := node.GetPeers()
 
 	require.NoError(t, err)
@@ -188,7 +193,7 @@ func TestP2PNodeStartPeerDiscovery(t *testing.T) {
 	var discoverCalls atomic.Int32
 
 	mdns := &mockMDNSDiscovery{
-		discover: func() ([]discovery.Peer, error) {
+		discover: func(context.Context) ([]discovery.Peer, error) {
 			discoverCalls.Add(1)
 			return nil, nil
 		},
@@ -233,7 +238,7 @@ func TestP2PNodeStopPeerDiscovery(t *testing.T) {
 	var discoverCalls atomic.Int32
 
 	mdns := &mockMDNSDiscovery{
-		discover: func() ([]discovery.Peer, error) {
+		discover: func(context.Context) ([]discovery.Peer, error) {
 			discoverCalls.Add(1)
 			return nil, nil
 		},
@@ -270,4 +275,76 @@ func TestP2PNodeStopPeerDiscovery(t *testing.T) {
 
 	// Stopping again should be safe.
 	node.StopPeerDiscovery()
+}
+
+func TestPeerDiscoveryLogsFailureStreakAndKeepsPeers(t *testing.T) {
+	type answer struct {
+		peers []discovery.Peer
+		err   error
+	}
+
+	queries := make(chan struct{})
+	answers := make(chan answer)
+	mdns := &mockMDNSDiscovery{discover: func(ctx context.Context) ([]discovery.Peer, error) {
+		select {
+		case queries <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+
+		select {
+		case result := <-answers:
+			return result.peers, result.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+	manager, err := discovery.NewPeerManager("local", mdns)
+	require.NoError(t, err)
+
+	var capture diagnosticCapture
+	logger := slog.New(slog.NewJSONHandler(&capture, nil))
+	n := &P2PNode{peerManager: manager, discoveryLogger: logging.Component(logger, "discovery")}
+	n.StartPeerDiscovery(time.Millisecond)
+	t.Cleanup(n.StopPeerDiscovery)
+
+	waitForQuery := func() {
+		t.Helper()
+
+		select {
+		case <-queries:
+		case <-time.After(nodeTestTimeout):
+			t.Fatal("discovery did not continue polling")
+		}
+	}
+
+	waitForQuery()
+	answers <- answer{peers: []discovery.Peer{{Id: "known-peer"}}}
+	waitForQuery()
+	require.Len(t, n.GetPeers(), 1)
+
+	failure := errors.New("private network address")
+	for range 2 {
+		answers <- answer{err: failure}
+		waitForQuery()
+		require.Len(t, n.GetPeers(), 1)
+	}
+
+	answers <- answer{}
+	waitForQuery()
+	n.StopPeerDiscovery()
+	require.Empty(t, n.GetPeers())
+
+	output := capture.snapshot()
+	require.NotContains(t, output, "private network address")
+	decoder := json.NewDecoder(strings.NewReader(output))
+	var failed, recovered map[string]any
+	require.NoError(t, decoder.Decode(&failed))
+	require.Equal(t, "WARN", failed["level"])
+	require.Equal(t, "discovery", failed["component"])
+	require.Equal(t, "discovery_poll_failed", failed["code"])
+	require.NoError(t, decoder.Decode(&recovered))
+	require.Equal(t, "INFO", recovered["level"])
+	require.Equal(t, "Peer discovery recovered", recovered["msg"])
+	require.False(t, decoder.More())
 }
