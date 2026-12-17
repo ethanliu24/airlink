@@ -63,7 +63,7 @@ func openDocumentsIn(dir, keyStore string) (*documents, error) {
 		&storage.JSONCodec[TrustedPeersDocument]{Version: metadata.TrustedPeersDocumentVersion},
 		&TrustedPeersDocument{Peers: make(map[metadata.PeerId]TrustedPeer)},
 	)
-	
+
 	if err != nil {
 		return nil, fmt.Errorf("open trusted peers document: %w", err)
 	}

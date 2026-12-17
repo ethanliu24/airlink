@@ -1,8 +1,10 @@
 package storage
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,10 +14,12 @@ import (
 )
 
 type Document[T any] struct {
-	path         string
-	codec        Codec[T]
-	defaultValue *T
+	// DefaultValue seeds a missing document. Configure it before using the
+	// document concurrently.
+	DefaultValue *T
 
+	path       string
+	codec      Codec[T]
 	openReader file.OpenReaderFunc
 	openWriter file.OpenWriterFunc
 	mu         sync.Mutex
@@ -27,27 +31,33 @@ func (d *Document[T]) Read() (*T, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	return d.read(true)
+	data, missing, err := d.read()
+	if !missing || d.DefaultValue == nil {
+		return data, err
+	}
+
+	// Only a cleanly discarded duplicate means another writer won.
+	if err := d.write(d.DefaultValue, file.WriteCommitRaise); err != nil && err != os.ErrExist {
+		return nil, err
+	}
+
+	data, _, err = d.read()
+	return data, err
 }
 
-func (d *Document[T]) read(initialize bool) (*T, error) {
+func (d *Document[T]) read() (data *T, missing bool, err error) {
 	reader, err := d.openReader(d.path)
 	if err != nil {
-		// if file doesn't exist, create it with default value
-		if initialize && d.defaultValue != nil && errors.Is(err, os.ErrNotExist) {
-			// Only a cleanly discarded duplicate means another writer won.
-			if err := d.write(d.defaultValue, file.WriteCommitRaise); err != nil && err != os.ErrExist {
-				return nil, err
-			}
-
-			return d.read(false)
-		}
-
-		return nil, fmt.Errorf("open read for storage document %q: %w", d.path, err)
+		return nil, errors.Is(err, os.ErrNotExist), fmt.Errorf("open read for storage document %q: %w", d.path, err)
 	}
 
 	defer reader.Close()
 
+	data, err = d.decode(reader)
+	return data, false, err
+}
+
+func (d *Document[T]) decode(reader io.Reader) (*T, error) {
 	data, err := d.codec.Decode(reader)
 	if err == nil && data == nil {
 		return nil, fmt.Errorf("decode storage document %q: codec returned a nil value", d.path)
@@ -105,11 +115,36 @@ func (d *Document[T]) write(data *T, mode file.WriterCommitMode) error {
 	return nil
 }
 
+// Update applies updateCb to the current document or a copy of its configured
+// default if the file is missing. If another writer creates the file first,
+// updateCb is called again with that file's contents.
 func (d *Document[T]) Update(updateCb DocumentUpdateFunc[T]) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	data, err := d.read(false)
+	data, missing, err := d.read()
+	if missing && d.DefaultValue != nil {
+		var encoded bytes.Buffer
+		if err := d.codec.Encode(&encoded, d.DefaultValue); err != nil {
+			return fmt.Errorf("copy default for storage document %q: %w", d.path, err)
+		}
+
+		data, err = d.decode(&encoded)
+		if err != nil {
+			return fmt.Errorf("copy default for storage document %q: %w", d.path, err)
+		}
+
+		if err := updateCb(data); err != nil {
+			return err
+		}
+
+		if err := d.write(data, file.WriteCommitRaise); err != os.ErrExist {
+			return err
+		}
+
+		data, _, err = d.read()
+	}
+
 	if err != nil {
 		return err
 	}
@@ -119,12 +154,7 @@ func (d *Document[T]) Update(updateCb DocumentUpdateFunc[T]) error {
 		return err
 	}
 
-	err = d.write(data, file.WriteCommitReplace)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return d.write(data, file.WriteCommitReplace)
 }
 
 // DeleteIf removes an existing document only if its contents still match.
@@ -133,7 +163,7 @@ func (d *Document[T]) DeleteIf(matches func(*T) bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	current, err := d.read(false)
+	current, _, err := d.read()
 	if err != nil {
 		return err
 	}
@@ -174,7 +204,7 @@ func OpenDocumentIn[T any](dir, name string, codec Codec[T], defaultValue *T) (*
 	return &Document[T]{
 		path:         path,
 		codec:        codec,
-		defaultValue: defaultValue,
+		DefaultValue: defaultValue,
 		openReader:   file.OpenReader,
 		openWriter:   file.OpenStorageWriter,
 	}, nil

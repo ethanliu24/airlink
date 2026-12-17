@@ -558,16 +558,21 @@ func TestDocumentUpdateSkipsCallbackWhenReadFails(t *testing.T) {
 	setStorageTestConfigDir(t)
 	decodeErr := errors.New("decode failed")
 	for _, tt := range []struct {
-		name     string
-		codec    Codec[string]
-		seedFile bool
-		wantErr  error
+		name         string
+		codec        Codec[string]
+		seedFile     bool
+		defaultValue *string
+		wantErr      error
 	}{
 		{name: "missing document", codec: &testTextCodec{}, wantErr: os.ErrNotExist},
 		{name: "decode error", codec: &failingDecodeCodec{err: decodeErr}, seedFile: true, wantErr: decodeErr},
+		{
+			name: "decode error with default", codec: &failingDecodeCodec{err: os.ErrNotExist},
+			seedFile: true, defaultValue: testValuePtr("default"), wantErr: os.ErrNotExist,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			doc, err := OpenDocument(tt.name+".txt", tt.codec, nil)
+			doc, err := OpenDocument(tt.name+".txt", tt.codec, tt.defaultValue)
 			require.NoError(t, err)
 			if tt.seedFile {
 				require.NoError(t, doc.Write(testValuePtr("original")))
@@ -592,21 +597,69 @@ func TestDocumentUpdateSkipsCallbackWhenReadFails(t *testing.T) {
 	}
 }
 
-func TestDocumentUpdateDoesNotInitializeMissingFile(t *testing.T) {
+func TestDocumentUpdateCreatesMissingFileFromDefault(t *testing.T) {
+	setStorageTestConfigDir(t)
+	defaultValue := map[string]int{"seed": 1}
+	doc, err := OpenDocument("settings.json", testJSONCodec[map[string]int]{}, &defaultValue)
+	require.NoError(t, err)
+
+	require.NoFileExists(t, doc.path)
+	require.NoError(t, doc.Update(func(data *map[string]int) error {
+		require.Equal(t, map[string]int{"seed": 1}, *data)
+		require.NoFileExists(t, doc.path)
+		(*data)["seed"]++
+		(*data)["added"] = 3
+		return nil
+	}))
+
+	require.FileExists(t, doc.path)
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"seed": 2, "added": 3}, *got)
+	require.Equal(t, map[string]int{"seed": 1}, defaultValue)
+}
+
+func TestDocumentUpdateDoesNotCreateFileWhenCallbackFails(t *testing.T) {
+	setStorageTestConfigDir(t)
+	defaultValue := map[string]int{"seed": 1}
+	doc, err := OpenDocument("settings.json", testJSONCodec[map[string]int]{}, &defaultValue)
+	require.NoError(t, err)
+
+	callbackErr := errors.New("edit rejected")
+	err = doc.Update(func(data *map[string]int) error {
+		(*data)["seed"]++
+		return callbackErr
+	})
+	require.ErrorIs(t, err, callbackErr)
+	require.NoFileExists(t, doc.path)
+	require.Equal(t, map[string]int{"seed": 1}, defaultValue)
+}
+
+func TestDocumentUpdateRetriesWhenAnotherWriterCreatesFile(t *testing.T) {
 	setStorageTestConfigDir(t)
 	defaultValue := "default"
 	doc, err := OpenDocument("notes.txt", &testTextCodec{}, &defaultValue)
 	require.NoError(t, err)
+	other, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
+	require.NoError(t, err)
 
-	called := false
-	err = doc.Update(func(*string) error {
-		called = true
+	var inputs []string
+	require.NoError(t, doc.Update(func(data *string) error {
+		inputs = append(inputs, *data)
+		if len(inputs) == 1 {
+			require.NoError(t, other.Create(testValuePtr("created by another writer")))
+		}
+		*data += " plus my change"
 		return nil
-	})
-	require.ErrorIs(t, err, os.ErrNotExist)
-	require.False(t, called)
-	_, err = os.Stat(doc.path)
-	require.ErrorIs(t, err, os.ErrNotExist)
+	}))
+	require.Equal(t, []string{"default", "created by another writer"}, inputs)
+
+	got, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, testValuePtr("created by another writer plus my change"), got)
+	entries, err := os.ReadDir(filepath.Dir(doc.path))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
 }
 
 func TestDocumentUpdateSkipsWriteWhenCallbackFails(t *testing.T) {
@@ -655,9 +708,8 @@ func TestDocumentUpdateReturnsWriteError(t *testing.T) {
 
 func TestDocumentUpdateSerializesConcurrentIncrements(t *testing.T) {
 	setStorageTestConfigDir(t)
-	doc, err := OpenDocument("counter.json", testJSONCodec[int]{}, nil)
+	doc, err := OpenDocument("counter.json", testJSONCodec[int]{}, testValuePtr(0))
 	require.NoError(t, err)
-	require.NoError(t, doc.Write(testValuePtr(0)))
 
 	const workers = 16
 	start := make(chan struct{})
