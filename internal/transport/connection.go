@@ -32,6 +32,8 @@ type Conn interface {
 	CloseWithError(quic.ApplicationErrorCode, string) error
 }
 
+type PeerTrustCheckFunc func(*security.PeerIdentity) error
+
 func exchangePeerIdentity(
 	rw io.ReadWriter,
 	peerId metadata.PeerId,
@@ -41,7 +43,7 @@ func exchangePeerIdentity(
 		return nil, fmt.Errorf("peer identity exchange: local peer ID is empty")
 	}
 
-	_, err := uuid.Parse(peerId)
+	localID, err := uuid.Parse(peerId)
 	if err != nil {
 		return nil, fmt.Errorf("peer identity exchange: invalid local peer ID: %w", err)
 	}
@@ -82,17 +84,17 @@ func exchangePeerIdentity(
 		return nil, fmt.Errorf("peer identity exchange: remote peer ID too long")
 	}
 
-	_, err = uuid.Parse(response.PeerId)
+	remoteID, err := uuid.Parse(remotePeerId)
 	if err != nil {
 		return nil, fmt.Errorf("peer identity exchange: invalid remote peer ID: %w", err)
 	}
 
-	if remotePeerId == peerId {
+	if remoteID == localID {
 		return nil, fmt.Errorf("peer identity exchange: connected to self")
 	}
 
 	leafCert := connectionState.PeerCertificates[0]
-	remoteIdentity, err := security.NewPeerIdentity(remotePeerId, leafCert)
+	remoteIdentity, err := security.NewPeerIdentity(remoteID.String(), leafCert)
 	if err != nil {
 		return nil, fmt.Errorf("construct remote peer identity: %w", err)
 	}

@@ -9,10 +9,10 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -130,9 +130,10 @@ func startSender(p2pNode *node.P2PNode) {
 			for _, record := range p2pNode.GetPeers() {
 				peer := record.Peer
 				fmt.Printf(
-					"| %s: %s | First seen: %s | Last seen: %s |\n",
+					"| %s: %s | ID: %s | First seen: %s | Last seen: %s |\n",
 					peer.Name,
 					peer.Address,
+					peer.Id,
 					record.FirstSeenAt,
 					record.LastSeenAt,
 				)
@@ -153,22 +154,15 @@ func startSender(p2pNode *node.P2PNode) {
 
 		printToTerminal("Enter peer IP:PORT: ")
 		input, _ = reader.ReadString('\n')
-		peerInput := strings.TrimSpace(input)
-		parts := strings.Split(peerInput, ":")
-		ip := parts[0]
-		port, err := strconv.Atoi(parts[1])
+		receiverAddr, err := net.ResolveUDPAddr("udp", strings.TrimSpace(input))
 		if err != nil {
-			fmt.Printf("port parse err: %v\n", err)
+			fmt.Printf("Invalid peer address: %v\n", err)
 			continue
 		}
 
-		receiverAddr, err := node.CreateUDPAddress(ip, port)
-		if err != nil {
-			fmt.Printf("receive upd addres creation err: %v\n", err)
-			continue
-		}
-
-		err = p2pNode.SendFile(receiverAddr, userInput)
+		printToTerminal("Enter expected peer ID: ")
+		input, _ = reader.ReadString('\n')
+		err = p2pNode.SendFile(strings.TrimSpace(input), receiverAddr, userInput)
 		if err != nil {
 			fmt.Printf("send file err: %v\n", err)
 			continue
