@@ -72,7 +72,7 @@ func openDocumentsIn(dir, keyStore string) (*documents, error) {
 
 	privateKey, err := openPrivateKeyStore(dir, keyStore)
 	if err != nil {
-		return nil, fmt.Errorf("configure AIRLINK_KEY_STORE: %w", err)
+		return nil, fmt.Errorf("configure %s: %w", metadata.KeyStoreEnvVar, err)
 	}
 
 	trustedPeers, err := storage.OpenDocumentIn(

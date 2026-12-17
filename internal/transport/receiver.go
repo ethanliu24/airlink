@@ -69,7 +69,7 @@ func (r *receiver) handleConnection(conn Conn, peer *security.PeerIdentity) {
 }
 
 func (r *receiver) authenticatePeer(conn Conn) (*security.PeerIdentity, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), maxHandshakeTimeoutSeconds)
+	ctx, cancel := context.WithTimeout(context.Background(), metadata.MaxHandshakeTimeoutSeconds)
 	defer cancel()
 
 	authStream, err := conn.AcceptStream(ctx)

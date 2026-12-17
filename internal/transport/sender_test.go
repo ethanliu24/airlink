@@ -292,7 +292,7 @@ func TestSend(t *testing.T) {
 		authStream, _, streamState := newSenderAuthStream(
 			t,
 			"remote-peer",
-			protocolVersion+1,
+			metadata.HelloProtocolVersion+1,
 		)
 
 		closeCalled := make(chan struct{}, 1)
@@ -373,7 +373,7 @@ func TestSend(t *testing.T) {
 		authStream, outgoing, authState := newSenderAuthStream(
 			t,
 			remoteID,
-			protocolVersion,
+			metadata.HelloProtocolVersion,
 		)
 
 		transferStream := &mockStream{
@@ -455,7 +455,7 @@ func TestSend(t *testing.T) {
 		require.NoError(t, wire.ReadMessage(outgoing, &hello))
 
 		assert.Equal(t, string(localID), hello.GetPeerId())
-		assert.Equal(t, protocolVersion, hello.GetProtocolVersion())
+		assert.Equal(t, metadata.HelloProtocolVersion, hello.GetProtocolVersion())
 
 		// Verify remote identity was available in the TLS state.
 		assert.NotNil(t, remoteIdentity)
@@ -487,7 +487,7 @@ func TestSend(t *testing.T) {
 		authStream, _, _ := newSenderAuthStream(
 			t,
 			testLocalPeerID,
-			protocolVersion,
+			metadata.HelloProtocolVersion,
 		)
 
 		openAttempted := make(chan struct{}, 1)
@@ -574,7 +574,7 @@ func TestSendChecksPeerBeforeOpeningFileStream(t *testing.T) {
 			t.Parallel()
 
 			identity, state := newSenderTLSState(t)
-			authStream, _, authState := newSenderAuthStream(t, strings.ToUpper(testRemotePeerID), protocolVersion)
+			authStream, _, authState := newSenderAuthStream(t, strings.ToUpper(testRemotePeerID), metadata.HelloProtocolVersion)
 			opened := make(chan struct{}, 1)
 			checks := 0
 			dials := 0

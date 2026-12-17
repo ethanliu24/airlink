@@ -16,7 +16,6 @@ import (
 	"net"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/quic-go/quic-go"
 )
@@ -56,19 +55,19 @@ func CreateUDPAddress(ip string, port int) (*net.UDPAddr, error) {
 
 func getQuicConfig() *quic.Config {
 	return &quic.Config{
-		// InitialStreamReceiveWindow: 1<<20, // 1 MB
-		// MaxStreamReceiveWindow: 6<<20, // 6 MB
-		// InitialConnectionReceiveWindow: 2<<20, // 2 MB
-		// MaxConnectionReceiveWindow: 12<<20, // 12 MB
-		// MaxIncomingStreams: 100, // bidirectional streams
-		// MaxIncomingUniStreams: 100, // unidirectional streams
-		MaxIdleTimeout:  30 * time.Second,
-		KeepAlivePeriod: 15 * time.Second,
+		MaxIdleTimeout:                 metadata.QUICMaxIdleTimeout,
+		KeepAlivePeriod:                metadata.QUICKeepAlivePeriod,
+		InitialStreamReceiveWindow:     metadata.QUICInitialStreamReceiveWindow,
+		MaxStreamReceiveWindow:         metadata.QUICMaxStreamReceiveWindow,
+		InitialConnectionReceiveWindow: metadata.QUICInitialConnectionReceiveWindow,
+		MaxConnectionReceiveWindow:     metadata.QUICMaxConnectionReceiveWindow,
+		MaxIncomingStreams:             metadata.QUICMaxIncomingStreams,
+		MaxIncomingUniStreams:          metadata.QUICMaxIncomingUniStreams,
 	}
 }
 
 func NewP2PNode(addr *net.UDPAddr) (*P2PNode, error) {
-	keyStore := os.Getenv("AIRLINK_KEY_STORE")
+	keyStore := os.Getenv(metadata.KeyStoreEnvVar)
 	docs, err := openDocuments(keyStore)
 	if err != nil {
 		return nil, err
@@ -87,18 +86,18 @@ func NewP2PNodeIn(addr *net.UDPAddr, dir, keyStore string) (*P2PNode, error) {
 }
 
 func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId, displayName string) (discovery.Discovery, error) {
-	uniqueInstanceName := "Airlink-" + string(id)
+	uniqueInstanceName := metadata.MDNSInstancePrefix + string(id)
 
 	info := []string{
-		discovery.MDNSPeerIDTXTKey + "=" + string(id),
-		discovery.MDNSPeerNameTXTKey + "=" + displayName,
-		discovery.MDNSProtocolVersionTXTKey + "=" + discovery.AirlinkProtocolVersion,
+		metadata.MDNSPeerIDTXTKey + "=" + string(id),
+		metadata.MDNSPeerNameTXTKey + "=" + displayName,
+		metadata.MDNSProtocolVersionTXTKey + "=" + metadata.MDNSProtocolVersion,
 	}
 
 	return discovery.NewMDNSDiscovery(
 		uniqueInstanceName,
-		discovery.MDNSServiceName,
-		discovery.MDNSDomainName,
+		metadata.MDNSServiceName,
+		metadata.MDNSDomainName,
 		"", // Let the library determine the host FQDN.
 		addr.Port,
 		[]net.IP{addr.IP}, // Advertise the actual listening IP.
@@ -148,6 +147,7 @@ func newP2PNode(
 	quicTransport := &quic.Transport{Conn: udpConn}
 	transferManager := transfer.NewManager(
 		boundAddr,
+		profile.DisplayName,
 		openReader,
 		appEventManager.EmitEvent,
 		nodeEventManager.EmitEvent,

@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"airlink/internal/transfer/models"
 	"airlink/internal/wire"
 	"fmt"
@@ -1145,8 +1146,8 @@ func TestReceiveData(t *testing.T) {
 			size int
 		}{
 			{name: "empty file", size: 0},
-			{name: "exactly one receive buffer", size: receiveBufferSizeBytes},
-			{name: "one byte larger than receive buffer", size: receiveBufferSizeBytes + 1},
+			{name: "exactly one receive buffer", size: metadata.TransferReceiveBufferBytes},
+			{name: "one byte larger than receive buffer", size: metadata.TransferReceiveBufferBytes + 1},
 		} {
 			t.Run(testCase.name, func(t *testing.T) {
 				t.Parallel()
@@ -1742,6 +1743,7 @@ func TestReceiveRun(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.True(t, response.GetAccepted())
+		assert.Equal(t, uint32(metadata.TransferResponseVersion), response.GetProtocolVersion())
 		assert.Equal(t, request.GetId(), response.GetId())
 	})
 
@@ -1796,6 +1798,7 @@ func TestReceiveRun(t *testing.T) {
 		require.NoError(t, wire.ReadMessage(bytes.NewReader(outgoing.Bytes()), response))
 
 		assert.False(t, response.GetAccepted())
+		assert.Equal(t, uint32(metadata.TransferResponseVersion), response.GetProtocolVersion())
 	})
 
 	t.Run("approval timeout aborts and closes stream", func(t *testing.T) {

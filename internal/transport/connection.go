@@ -11,17 +11,9 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/quic-go/quic-go"
-)
-
-// TODO centralize and figure it out properly
-const (
-	maxHandshakeTimeoutSeconds = 3 * time.Second
-
-	protocolVersion = uint32(1)
 )
 
 type Conn interface {
@@ -55,7 +47,7 @@ func exchangePeerIdentity(
 	// exchange
 	message := &models.PeerHello{
 		PeerId:          string(peerId),
-		ProtocolVersion: protocolVersion,
+		ProtocolVersion: metadata.HelloProtocolVersion,
 	}
 
 	err = wire.WriteMessage(rw, message)
@@ -71,7 +63,7 @@ func exchangePeerIdentity(
 
 	// validate peer
 	version := response.GetProtocolVersion()
-	if version != protocolVersion {
+	if version != metadata.HelloProtocolVersion {
 		return nil, fmt.Errorf("peer identity exchange: unsupported peer protocol version: %d", version)
 	}
 

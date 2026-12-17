@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"airlink/internal/transfer/models"
 	"airlink/internal/wire"
@@ -221,9 +222,10 @@ func TestManagerSend(t *testing.T) {
 
 		nodeEvents := make(chan event.Event, 2)
 		manager := &Manager{
-			transfers: make(map[string]transfer),
-			ctx:       context.Background(),
-			addr:      testAddr(),
+			transfers:  make(map[string]transfer),
+			ctx:        context.Background(),
+			addr:       testAddr(),
+			senderName: "Kitchen PC",
 			openReader: func(gotFilename string) (file.Reader, error) {
 				assert.Equal(t, filename, gotFilename)
 				return reader, nil
@@ -270,6 +272,8 @@ func TestManagerSend(t *testing.T) {
 
 		require.NoError(t, wire.ReadMessage(out, request))
 
+		assert.Equal(t, "Kitchen PC", request.GetSenderName())
+		assert.Equal(t, uint32(metadata.TransferRequestVersion), request.GetProtocolVersion())
 		assert.Equal(t, "report.txt", request.GetFilename())
 		assert.Equal(t, uint64(len(data)), request.GetFileSize())
 		assert.NotEmpty(t, request.GetMime())
@@ -582,7 +586,7 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 			nodeEvents := make(chan event.Event, 2)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			manager := NewManager(testAddr(), newMockReader, func(event.Event) error { return nil },
+			manager := NewManager(testAddr(), testSenderName, newMockReader, func(event.Event) error { return nil },
 				func(e event.Event) error {
 					nodeEvents <- e
 					return nil
@@ -652,7 +656,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			nodeEvents := make(chan event.Event, 2)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			manager := NewManager(testAddr(), newMockReader,
+			manager := NewManager(testAddr(), testSenderName, newMockReader,
 				func(e event.Event) error {
 					appEvents <- e
 					return nil
@@ -749,6 +753,7 @@ func TestNewManager(t *testing.T) {
 
 	mgr := NewManager(
 		mockAddr,
+		testSenderName,
 		newMockReader,
 		func(e event.Event) error {
 			return nil
@@ -763,6 +768,7 @@ func TestNewManager(t *testing.T) {
 	assert.NotNil(t, mgr.transfers)
 	assert.Empty(t, mgr.transfers)
 	assert.Equal(t, mockAddr, mgr.addr)
+	assert.Equal(t, testSenderName, mgr.senderName)
 	assert.Same(t, ctx, mgr.ctx)
 	assert.NotNil(t, mgr.cancel)
 	assert.NotNil(t, mgr.openReader)
@@ -777,6 +783,7 @@ func TestManagerCleanUp(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	manager := NewManager(
 		testAddr(),
+		testSenderName,
 		newMockReader,
 		func(event.Event) error { return nil },
 		func(event.Event) error { return nil },

@@ -130,7 +130,7 @@ func TestExchangePeerIdentity(t *testing.T) {
 
 	response := &models.PeerHello{
 		PeerId:          string(remotePeerID),
-		ProtocolVersion: protocolVersion,
+		ProtocolVersion: metadata.HelloProtocolVersion,
 	}
 
 	remote, sent, err := exchangeWithResponse(
@@ -145,7 +145,7 @@ func TestExchangePeerIdentity(t *testing.T) {
 
 	// Verify outgoing PeerHello.
 	assert.Equal(t, string(localPeerID), sent.GetPeerId())
-	assert.Equal(t, protocolVersion, sent.GetProtocolVersion())
+	assert.Equal(t, metadata.HelloProtocolVersion, sent.GetProtocolVersion())
 
 	// Verify remote PeerIdentity.
 	assert.Equal(t, remotePeerID, remote.PeerID())
@@ -171,27 +171,27 @@ func TestExchangePeerIdentity_InvalidResponse(t *testing.T) {
 		{
 			name:    "empty peer ID",
 			peerID:  "",
-			version: protocolVersion,
+			version: metadata.HelloProtocolVersion,
 		},
 		{
 			name:    "whitespace peer ID",
 			peerID:  " remote-peer ",
-			version: protocolVersion,
+			version: metadata.HelloProtocolVersion,
 		},
 		{
 			name:    "peer ID too long",
 			peerID:  strings.Repeat("a", metadata.MaxPeerIDLength+1),
-			version: protocolVersion,
+			version: metadata.HelloProtocolVersion,
 		},
 		{
 			name:    "unsupported protocol version",
 			peerID:  "remote-peer",
-			version: protocolVersion + 1,
+			version: metadata.HelloProtocolVersion + 1,
 		},
 		{
 			name:    "self connection",
 			peerID:  "local-peer",
-			version: protocolVersion,
+			version: metadata.HelloProtocolVersion,
 		},
 	}
 
@@ -282,7 +282,7 @@ func TestExchangePeerIdentity_InvalidCertificate(t *testing.T) {
 
 	response := &models.PeerHello{
 		PeerId:          testRemotePeerID,
-		ProtocolVersion: protocolVersion,
+		ProtocolVersion: metadata.HelloProtocolVersion,
 	}
 
 	remote, _, err := exchangeWithResponse(

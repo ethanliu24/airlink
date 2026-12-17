@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"context"
 	"errors"
@@ -21,6 +22,7 @@ type Manager struct {
 	cancel    context.CancelFunc
 
 	addr          net.Addr
+	senderName    string
 	openReader    file.OpenReaderFunc
 	emitAppEvent  event.EmitEventFunc
 	emitNodeEvent event.EmitEventFunc
@@ -36,7 +38,7 @@ func (m *Manager) Send(stream TransferStream, filename string) (TransferId, erro
 	}
 
 	ctx, cancel := context.WithCancel(m.ctx)
-	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.emitAppEvent, transferAcceptTimeoutDuration)
+	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.senderName, m.emitAppEvent, metadata.TransferAcceptTimeout)
 	id, err := m.register(transfer)
 
 	if err != nil {
@@ -73,7 +75,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		m.emitAppEvent,
 		ctx,
 		cancel,
-		transferAcceptTimeoutDuration,
+		metadata.TransferAcceptTimeout,
 		!trusted,
 	)
 
@@ -193,6 +195,7 @@ func (m *Manager) CleanUp() {
 
 func NewManager(
 	addr net.Addr,
+	senderName string,
 	openReader file.OpenReaderFunc,
 	emitAppEvent event.EmitEventFunc,
 	emitNodeEvent event.EmitEventFunc,
@@ -205,6 +208,7 @@ func NewManager(
 		ctx:           ctx,
 		cancel:        cancel,
 		addr:          addr,
+		senderName:    senderName,
 		openReader:    openReader,
 		emitAppEvent:  emitAppEvent,
 		emitNodeEvent: emitNodeEvent,

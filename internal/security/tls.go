@@ -1,6 +1,7 @@
 package security
 
 import (
+	"airlink/internal/metadata"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -12,15 +13,13 @@ import (
 	"time"
 )
 
-const alpnProtocol = "airlink" // TODO centralize somewhere
-
 var ErrPeerCertificateMissing = errors.New("peer certificate missing")
 
 func (i *Identity) TLSConfig() *tls.Config {
 	return &tls.Config{
 		Certificates: []tls.Certificate{i.certificate},
 		MinVersion:   tls.VersionTLS13,
-		NextProtos:   []string{alpnProtocol},
+		NextProtos:   []string{metadata.AlpnProtocol},
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 {
 				return ErrPeerCertificateMissing
@@ -57,6 +56,6 @@ func GenerateTestTLSConfig() *tls.Config {
 		Certificates:       []tls.Certificate{tlsCert},
 		MinVersion:         tls.VersionTLS13,
 		InsecureSkipVerify: true,
-		NextProtos:         []string{alpnProtocol},
+		NextProtos:         []string{metadata.AlpnProtocol},
 	}
 }

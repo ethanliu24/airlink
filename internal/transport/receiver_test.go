@@ -293,7 +293,7 @@ func TestReceiverAuthenticatePeer(t *testing.T) {
 		authStream, outgoing, streamState := newReceiverAuthStream(
 			t,
 			string(remoteID),
-			protocolVersion,
+			metadata.HelloProtocolVersion,
 		)
 
 		acceptCalls := 0
@@ -332,7 +332,7 @@ func TestReceiverAuthenticatePeer(t *testing.T) {
 		require.NoError(t, wire.ReadMessage(outgoing, &sentHello))
 
 		assert.Equal(t, string(localID), sentHello.GetPeerId())
-		assert.Equal(t, protocolVersion, sentHello.GetProtocolVersion())
+		assert.Equal(t, metadata.HelloProtocolVersion, sentHello.GetProtocolVersion())
 	})
 
 	t.Run("accept stream error", func(t *testing.T) {
@@ -394,7 +394,7 @@ func TestReceiverAuthenticatePeer(t *testing.T) {
 		authStream, _, streamState := newReceiverAuthStream(
 			t,
 			testRemotePeerID,
-			protocolVersion+1,
+			metadata.HelloProtocolVersion+1,
 		)
 
 		conn := &mockConn{
@@ -424,7 +424,7 @@ func TestReceiverAuthenticatePeer(t *testing.T) {
 		authStream, _, streamState := newReceiverAuthStream(
 			t,
 			testRemotePeerID,
-			protocolVersion,
+			metadata.HelloProtocolVersion,
 		)
 
 		conn := &mockConn{
@@ -632,7 +632,7 @@ func TestReceiverReceive(t *testing.T) {
 		authStream, outgoing, authState := newReceiverAuthStream(
 			t,
 			testRemotePeerID,
-			protocolVersion,
+			metadata.HelloProtocolVersion,
 		)
 
 		stream := &mockStream{}
@@ -747,7 +747,7 @@ func TestReceiverReceive(t *testing.T) {
 		require.NoError(t, wire.ReadMessage(outgoing, &sentHello))
 
 		assert.Equal(t, string(localID), sentHello.GetPeerId())
-		assert.Equal(t, protocolVersion, sentHello.GetProtocolVersion())
+		assert.Equal(t, metadata.HelloProtocolVersion, sentHello.GetProtocolVersion())
 
 		// Avoid leaking the handler goroutine.
 		release()
@@ -775,7 +775,7 @@ func TestReceiverReceive(t *testing.T) {
 		authStream, _, authState := newReceiverAuthStream(
 			t,
 			"remote-peer",
-			protocolVersion+1,
+			metadata.HelloProtocolVersion+1,
 		)
 
 		connectionClosed := make(chan struct{}, 1)
@@ -859,7 +859,7 @@ func TestReceiverChecksPeerBeforeAcceptingFileStream(t *testing.T) {
 			t.Parallel()
 
 			identity, state := newReceiverTLSState(t)
-			authStream, _, authState := newReceiverAuthStream(t, testRemotePeerID, protocolVersion)
+			authStream, _, authState := newReceiverAuthStream(t, testRemotePeerID, metadata.HelloProtocolVersion)
 			fileStream := &mockStream{}
 			fileAccepted := false
 			sent := make(chan transfer.TransferStream, 1)

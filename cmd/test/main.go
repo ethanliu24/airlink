@@ -3,6 +3,7 @@ package main
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"airlink/internal/node"
 	"airlink/internal/transfer"
 	"bufio"
@@ -223,7 +224,7 @@ func main() {
 
 	backend := *identity
 	if backend == "" {
-		backend = os.Getenv("AIRLINK_KEY_STORE")
+		backend = os.Getenv(metadata.KeyStoreEnvVar)
 	}
 
 	if backend == "" {
