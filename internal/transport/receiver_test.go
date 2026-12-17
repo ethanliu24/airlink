@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -76,6 +77,8 @@ func newReceiverTLSState(t *testing.T) (*security.Identity, tls.ConnectionState)
 	}
 }
 
+var discardTransportTestLogger = slog.New(slog.DiscardHandler)
+
 func TestNewReceiver(t *testing.T) {
 	t.Parallel()
 
@@ -85,7 +88,7 @@ func TestNewReceiver(t *testing.T) {
 		return "transfer-123", nil
 	}
 
-	transportReceiver := NewReceiver("test", transport, receive, allowTestPeer)
+	transportReceiver := NewReceiver("test", transport, receive, allowTestPeer, nil)
 	receiver, ok := transportReceiver.(*receiver)
 
 	require.True(t, ok)
@@ -134,6 +137,7 @@ func TestHandleStream(t *testing.T) {
 		called := false
 
 		receiver := &receiver{
+			logger: discardTransportTestLogger,
 			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (transfer.TransferId, error) {
 				assert.Same(t, stream, got)
 				called = true
@@ -168,6 +172,7 @@ func TestHandleConnection(t *testing.T) {
 		}
 
 		receiver := &receiver{
+			logger: discardTransportTestLogger,
 			conns: map[Conn]struct{}{
 				conn: {},
 			},
@@ -204,6 +209,7 @@ func TestHandleConnection(t *testing.T) {
 		}
 
 		receiver := &receiver{
+			logger: discardTransportTestLogger,
 			conns: map[Conn]struct{}{
 				conn: {},
 			},
@@ -251,7 +257,8 @@ func TestHandleConnection(t *testing.T) {
 		}
 
 		receiver := &receiver{
-			conns: make(map[Conn]struct{}),
+			logger: discardTransportTestLogger,
+			conns:  make(map[Conn]struct{}),
 			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (transfer.TransferId, error) {
 				received <- got
 				return "transfer-123", nil
@@ -458,6 +465,7 @@ func TestReceiverListen(t *testing.T) {
 		expectedErr := errors.New("listen failed")
 
 		receiver := &receiver{
+			logger: discardTransportTestLogger,
 			listen: func(*tls.Config, *quic.Config) (Listener, error) {
 				return nil, expectedErr
 			},
@@ -485,6 +493,7 @@ func TestReceiverListen(t *testing.T) {
 		}
 
 		receiver := &receiver{
+			logger: discardTransportTestLogger,
 			listen: func(*tls.Config, *quic.Config) (Listener, error) {
 				return listener, nil
 			},
@@ -526,6 +535,7 @@ func TestReceiverListen(t *testing.T) {
 		}
 
 		receiver := &receiver{
+			logger: discardTransportTestLogger,
 			listen: func(*tls.Config, *quic.Config) (Listener, error) {
 				listenCalls++
 				return listener, nil
@@ -576,6 +586,7 @@ func TestReceiverListen(t *testing.T) {
 		listenCalls := 0
 
 		receiver := &receiver{
+			logger: discardTransportTestLogger,
 			listen: func(*tls.Config, *quic.Config) (Listener, error) {
 				listenCalls++
 
@@ -707,6 +718,7 @@ func TestReceiverReceive(t *testing.T) {
 		}
 
 		receiver := &receiver{
+			logger:         discardTransportTestLogger,
 			id:             localID,
 			conns:          make(map[Conn]struct{}),
 			checkPeerTrust: allowTestPeer,
@@ -815,8 +827,9 @@ func TestReceiverReceive(t *testing.T) {
 		}
 
 		receiver := &receiver{
-			id:    metadata.PeerId("local-peer"),
-			conns: make(map[Conn]struct{}),
+			logger: discardTransportTestLogger,
+			id:     metadata.PeerId("local-peer"),
+			conns:  make(map[Conn]struct{}),
 		}
 
 		receiver.recieve(listener)
@@ -895,8 +908,9 @@ func TestReceiverChecksPeerBeforeAcceptingFileStream(t *testing.T) {
 			}}
 			checks := 0
 			r := &receiver{
-				id:    testLocalPeerID,
-				conns: make(map[Conn]struct{}),
+				logger: discardTransportTestLogger,
+				id:     testLocalPeerID,
+				conns:  make(map[Conn]struct{}),
 				checkPeerTrust: func(peer *security.PeerIdentity) error {
 					checks++
 					assert.Equal(t, testRemotePeerID, peer.PeerID())

@@ -1,11 +1,14 @@
 package event
 
 import (
+	"airlink/internal/logging"
 	"errors"
+	"log/slog"
 	"sync"
 )
 
 type Manager struct {
+	logger  *slog.Logger
 	bus     *bus
 	handler *handler
 
@@ -69,11 +72,12 @@ func (m *Manager) CleanUp() {
 	<-m.done
 }
 
-func NewManager() *Manager {
+func NewManager(logger *slog.Logger) *Manager {
 	bus := newBus()
 	handler := newHandler()
 
 	return &Manager{
+		logger:  logging.Component(logger, "event"),
 		bus:     bus,
 		handler: handler,
 		done:    make(chan struct{}),

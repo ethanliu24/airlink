@@ -61,6 +61,7 @@ func TestNewP2PNodeReturnsMDNSDiscoveryError(t *testing.T) {
 		func(addr *net.UDPAddr, nodeID metadata.PeerId, _ string) (discovery.Discovery, error) {
 			return nil, wantErr
 		},
+		nil,
 	)
 
 	require.ErrorIs(t, err, wantErr)
@@ -89,6 +90,7 @@ func TestP2PNodeStartBeginsDiscoveryAfterListening(t *testing.T) {
 		func(addr *net.UDPAddr, nodeID metadata.PeerId, _ string) (discovery.Discovery, error) {
 			return mdns, nil
 		},
+		nil,
 	)
 	node.receiver = &mockReceiver{
 		listenFunc: func(tlsCfg *tls.Config, quicCfg *quic.Config) error {
@@ -125,6 +127,7 @@ func TestP2PNodeStartDoesNotAdvertiseWhenListeningFails(t *testing.T) {
 				stop: func() error { return nil },
 			}, nil
 		},
+		nil,
 	)
 	require.NoError(t, err)
 
@@ -163,6 +166,7 @@ func TestP2PNodePeerDiscovery(t *testing.T) {
 				},
 			}, nil
 		},
+		nil,
 	)
 
 	require.NoError(t, err)

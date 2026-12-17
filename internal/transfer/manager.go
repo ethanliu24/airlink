@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/logging"
 	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"context"
@@ -16,6 +17,7 @@ import (
 const idGenRetryTimes = 3
 
 type Manager struct {
+	logger    *slog.Logger
 	transfers map[string]transfer
 	mu        sync.Mutex
 	ctx       context.Context
@@ -53,6 +55,8 @@ func (m *Manager) Send(stream TransferStream, filename string) (TransferId, erro
 		result := transfer.run()
 		m.emitTransferCompletedEvent(
 			SendTransferCompletedEvtName,
+			id,
+			"send",
 			&SendTransferCompletedPayload{TransferId: id, Result: result},
 		)
 	}()
@@ -92,6 +96,8 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		result := transfer.run()
 		m.emitTransferCompletedEvent(
 			ReceiveTransferCompletedEvtName,
+			id,
+			"receive",
 			&ReceiveTransferCompletedPayload{TransferId: id, Result: result, Peer: peer},
 		)
 	}()
@@ -178,14 +184,23 @@ func (m *Manager) SubmitDuplicatedDestinationHandling(id TransferId, mode file.W
 	return nil
 }
 
-func (m *Manager) emitTransferCompletedEvent(name string, payload any) {
+func (m *Manager) emitTransferCompletedEvent(name string, id TransferId, direction string, payload any) {
 	completed, err := event.NewEvent(name, payload)
 	if err == nil {
 		err = m.emitNodeEvent(completed)
 	}
 
 	if err != nil && !errors.Is(err, event.ErrManagerClosed) {
-		slog.Warn("could not emit transfer completion event", "event", name, "err", err)
+		logging.Failure(
+			m.logger,
+			slog.LevelError,
+			"Could not publish transfer completion",
+			"emit_completion",
+			"completion_delivery_failed",
+			err,
+			slog.String("transfer_id", id),
+			slog.String("direction", direction),
+		)
 	}
 }
 
@@ -202,8 +217,10 @@ func NewManager(
 	peerIsTrusted CheckPeerIsTrustedFunc,
 	ctx context.Context,
 	cancel context.CancelFunc,
+	logger *slog.Logger,
 ) *Manager {
 	return &Manager{
+		logger:        logging.Component(logger, "transfer"),
 		transfers:     make(map[string]transfer),
 		ctx:           ctx,
 		cancel:        cancel,

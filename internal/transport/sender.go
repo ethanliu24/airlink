@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"airlink/internal/logging"
 	"airlink/internal/metadata"
 	"airlink/internal/transfer"
 	"context"
@@ -23,6 +24,7 @@ type Sender interface {
 type dialFunc func(context.Context, net.Addr, *tls.Config, *quic.Config) (Conn, error)
 
 type sender struct {
+	logger         *slog.Logger
 	id             metadata.PeerId
 	dial           dialFunc
 	mu             sync.Mutex
@@ -30,8 +32,6 @@ type sender struct {
 	send           transfer.SendFunc
 	checkPeerTrust PeerTrustCheckFunc
 }
-
-// TODO remove all slogs in here, maybe replace with node level events for logging
 
 func (s *sender) sendOverStream(stream transfer.TransferStream, filename string) error {
 	_, err := s.send(stream, filename)
@@ -45,18 +45,19 @@ func (s *sender) sendOverStream(stream transfer.TransferStream, filename string)
 func (s *sender) sendFile(conn Conn, filename string) {
 	stream, err := conn.OpenStream()
 	if err != nil {
-		if errors.Is(err, &quic.StreamLimitReachedError{}) {
-			slog.Error("sender stream limit reached", "err", err)
-		} else {
-			slog.Error("sender streamData open failed", "err", err)
+		code := "stream_open_failed"
+		if _, ok := errors.AsType[quic.StreamLimitReachedError](err); ok {
+			code = "stream_limit_reached"
 		}
+
+		logging.Failure(s.logger, slog.LevelWarn, "Could not open data stream", "open_stream", code, err)
 
 		return
 	}
 
 	go func() {
 		if err := s.sendOverStream(stream, filename); err != nil {
-			slog.Error("sender failed to send data", "err", err)
+			logging.Failure(s.logger, slog.LevelWarn, "Could not register send transfer", "send", "transfer_registration_failed", err)
 		}
 	}()
 }
@@ -138,9 +139,11 @@ func NewSender(
 	transport *quic.Transport,
 	send transfer.SendFunc,
 	checkPeerTrust PeerTrustCheckFunc,
+	logger *slog.Logger,
 ) Sender {
 	return &sender{
-		id: id,
+		logger: logging.Component(logger, "sender").With("direction", "send"),
+		id:     id,
 		dial: func(ctx context.Context, addr net.Addr, tlsConf *tls.Config, conf *quic.Config) (Conn, error) {
 			conn, err := transport.Dial(ctx, addr, tlsConf, conf)
 			if err != nil {

@@ -33,7 +33,7 @@ func newTestEvent(t *testing.T, name string) Event {
 func TestNewManager(t *testing.T) {
 	t.Parallel()
 
-	manager := NewManager()
+	manager := NewManager(nil)
 	manager.RegisterEventHandler(func(Event) error { return nil })
 
 	require.NotNil(t, manager)
@@ -49,7 +49,7 @@ func TestEmitEvent(t *testing.T) {
 
 	handled := make(chan Event, 1)
 
-	manager := NewManager()
+	manager := NewManager(nil)
 	manager.RegisterEventHandler(func(event Event) error {
 		handled <- event
 		return nil
@@ -91,7 +91,7 @@ func TestStartListening(t *testing.T) {
 		})
 	}
 
-	manager := NewManager()
+	manager := NewManager(nil)
 	manager.RegisterEventHandler(func(event Event) error {
 		switch event.Name() {
 		case "first.event":
@@ -159,7 +159,7 @@ func TestManagerCleanup(t *testing.T) {
 	handlerStarted := make(chan struct{})
 	releaseHandler := make(chan struct{})
 
-	manager := NewManager()
+	manager := NewManager(nil)
 	manager.RegisterEventHandler(func(Event) error {
 		close(handlerStarted)
 		<-releaseHandler
@@ -207,7 +207,7 @@ func TestManagerCleanup(t *testing.T) {
 func TestManagerCleanupBeforeStart(t *testing.T) {
 	t.Parallel()
 
-	manager := NewManager()
+	manager := NewManager(nil)
 	manager.RegisterEventHandler(func(Event) error { return nil })
 
 	assert.NotPanics(t, func() {
@@ -230,7 +230,7 @@ func TestManagerCleanupBeforeStart(t *testing.T) {
 func TestEmitEventAfterCleanup(t *testing.T) {
 	t.Parallel()
 
-	manager := NewManager()
+	manager := NewManager(nil)
 	manager.RegisterEventHandler(func(Event) error { return nil })
 
 	manager.StartListening()
@@ -251,7 +251,7 @@ func TestConcurrentEmitEventAndCleanup(t *testing.T) {
 		acceptedCount atomic.Int32
 	)
 
-	manager := NewManager()
+	manager := NewManager(nil)
 	manager.RegisterEventHandler(func(Event) error {
 		handledCount.Add(1)
 		return nil
@@ -320,7 +320,7 @@ func TestRegisterEventHandler(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		buf := make(chan int, 1)
-		manager := NewManager()
+		manager := NewManager(nil)
 		manager.RegisterEventHandler(func(Event) error {
 			buf <- 1
 			return nil

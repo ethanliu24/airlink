@@ -197,14 +197,19 @@ func NewMDNSDiscovery(
 		return nil, err
 	}
 
+	// The library can print unfiltered peer data. Scope its output to this instance.
+	discardLogger := log.New(io.Discard, "", 0)
 	return newMDNSDiscovery(
 		service,
 		func(config *mdns.Config) (mdnsServer, error) {
-			config.Logger = log.New(io.Discard, "", 0)
+			config.Logger = discardLogger
 			return mdns.NewServer(config)
 		},
 		func(service string, entries chan *MDNSServiceEntry) error {
-			return mdns.Lookup(service, entries)
+			params := mdns.DefaultParams(service)
+			params.Entries = entries
+			params.Logger = discardLogger
+			return mdns.Query(params)
 		},
 	), nil
 }

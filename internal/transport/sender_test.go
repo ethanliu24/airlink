@@ -113,6 +113,7 @@ func TestNewSender(t *testing.T) {
 		transport,
 		send,
 		allowTestPeer,
+		nil,
 	)
 
 	sender, ok := transportSender.(*sender)
@@ -508,7 +509,8 @@ func TestSend(t *testing.T) {
 		sendCalled := make(chan struct{}, 1)
 
 		sender := &sender{
-			id: metadata.PeerId(testRemotePeerID),
+			logger: discardTransportTestLogger,
+			id:     metadata.PeerId(testRemotePeerID),
 			dial: func(
 				context.Context,
 				net.Addr,
