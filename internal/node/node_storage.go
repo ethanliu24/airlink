@@ -16,9 +16,19 @@ type ProfileDocument struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
+type TrustedPeersDocument struct {
+	Peers map[metadata.PeerId]TrustedPeer `json:"peers"`
+}
+
+type TrustedPeer struct {
+	Fingerprint string    `json:"fingerprint"`
+	TrustedAt   time.Time `json:"trusted_at"`
+}
+
 type documents struct {
-	profile    *storage.Document[ProfileDocument]
-	privateKey privateKeyStore
+	profile      *storage.Document[ProfileDocument]
+	privateKey   privateKeyStore
+	trustedPeers *storage.Document[TrustedPeersDocument]
 }
 
 func openDocuments(keyStore string) (*documents, error) {
@@ -47,8 +57,20 @@ func openDocumentsIn(dir, keyStore string) (*documents, error) {
 		return nil, fmt.Errorf("configure AIRLINK_KEY_STORE: %w", err)
 	}
 
+	trustedPeers, err := storage.OpenDocumentIn(
+		dir,
+		metadata.TrustedPeersDocumentName,
+		&storage.JSONCodec[TrustedPeersDocument]{Version: metadata.TrustedPeersDocumentVersion},
+		&TrustedPeersDocument{Peers: make(map[metadata.PeerId]TrustedPeer)},
+	)
+	
+	if err != nil {
+		return nil, fmt.Errorf("open trusted peers document: %w", err)
+	}
+
 	return &documents{
-		profile:    profile,
-		privateKey: privateKey,
+		profile:      profile,
+		privateKey:   privateKey,
+		trustedPeers: trustedPeers,
 	}, nil
 }

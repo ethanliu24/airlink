@@ -42,7 +42,8 @@ type P2PNode struct {
 	transferManager  *transfer.Manager
 	peerManager      *discovery.PeerManager
 
-	profileDocument *storage.Document[ProfileDocument]
+	profileDocument      *storage.Document[ProfileDocument]
+	trustedPeersDocument *storage.Document[TrustedPeersDocument]
 
 	cancelPeerDiscovery context.CancelFunc
 	discoveryMu         sync.Mutex
@@ -173,7 +174,8 @@ func newP2PNode(
 		transferManager:  transferManager,
 		peerManager:      peerManager,
 
-		profileDocument: documents.profile,
+		profileDocument:      documents.profile,
+		trustedPeersDocument: documents.trustedPeers,
 	}
 
 	if err := nodeEventManager.RegisterEventHandler(node.nodeEventHandler()); err != nil {
