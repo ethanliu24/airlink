@@ -10,6 +10,27 @@ import (
 	"github.com/google/uuid"
 )
 
+type IdentityPart string
+
+const (
+	IdentityProfile    IdentityPart = "profile"
+	IdentityPrivateKey IdentityPart = "private key"
+)
+
+type IncompleteIdentityError struct {
+	Missing IdentityPart
+	Backend string
+	cause   error
+}
+
+func (e *IncompleteIdentityError) Error() string {
+	return fmt.Sprintf("incomplete identity: missing %s", e.Missing)
+}
+
+func (e *IncompleteIdentityError) Unwrap() error {
+	return e.cause
+}
+
 // LoadOrCreateIdentityIn opens a profile without starting networking.
 func LoadOrCreateIdentityIn(dir, keyStore string) (*ProfileDocument, *security.Identity, error) {
 	docs, err := openDocumentsIn(dir, keyStore)
@@ -34,9 +55,17 @@ func (d *documents) loadOrCreateIdentity() (*ProfileDocument, *security.Identity
 	case profileErr == nil && keyErr == nil:
 		return profile, identity, nil
 	case profileErr == nil:
-		return nil, nil, fmt.Errorf("node profile exists without a private key: %w", keyErr)
+		return nil, nil, &IncompleteIdentityError{
+			Missing: IdentityPrivateKey,
+			Backend: d.privateKey.backend(),
+			cause:   keyErr,
+		}
 	case keyErr == nil:
-		return nil, nil, fmt.Errorf("private key exists without a node profile: %w", profileErr)
+		return nil, nil, &IncompleteIdentityError{
+			Missing: IdentityProfile,
+			Backend: d.privateKey.backend(),
+			cause:   profileErr,
+		}
 	}
 
 	profile, err := newProfileDocument()

@@ -74,6 +74,7 @@ func TestIdentityRollbackPreservesChangedProfile(t *testing.T) {
 	}}
 	_, _, err = docs.loadOrCreateIdentity()
 	require.ErrorIs(t, err, saveErr)
+	require.NotErrorAs(t, err, new(*IncompleteIdentityError))
 	require.ErrorContains(t, err, "roll back node profile")
 	got, err := docs.profile.Read()
 	require.NoError(t, err)
@@ -96,6 +97,7 @@ func TestIdentityRollbackWhenKeyringBecomesUnavailable(t *testing.T) {
 	_, _, err := docs.loadOrCreateIdentity()
 	require.ErrorIs(t, err, saveErr)
 	require.ErrorIs(t, err, readErr)
+	require.NotErrorAs(t, err, new(*IncompleteIdentityError))
 	_, err = docs.profile.Read()
 	require.NoError(t, err)
 }
@@ -108,6 +110,12 @@ func TestIncompleteIdentityIsPreserved(t *testing.T) {
 		require.NoError(t, docs.profile.Create(profile))
 		_, _, err = docs.loadOrCreateIdentity()
 		require.ErrorIs(t, err, ErrPrivateKeyNotFound)
+
+		var incomplete *IncompleteIdentityError
+		require.ErrorAs(t, err, &incomplete)
+		require.Equal(t, IdentityPrivateKey, incomplete.Missing)
+		require.Equal(t, "file", incomplete.Backend)
+
 		got, err := docs.profile.Read()
 		require.NoError(t, err)
 		require.Equal(t, profile, got)
@@ -121,12 +129,49 @@ func TestIncompleteIdentityIsPreserved(t *testing.T) {
 		require.NoError(t, docs.privateKey.Save(id))
 		_, _, err = docs.loadOrCreateIdentity()
 		require.ErrorIs(t, err, os.ErrNotExist)
+
+		var incomplete *IncompleteIdentityError
+		require.ErrorAs(t, err, &incomplete)
+		require.Equal(t, IdentityProfile, incomplete.Missing)
+		require.Equal(t, "file", incomplete.Backend)
+
 		got, err := docs.privateKey.Load()
 		require.NoError(t, err)
 		require.Equal(t, id.Fingerprint(), got.Fingerprint())
 		_, err = docs.profile.Read()
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
+}
+
+func TestIdentityBackendSwitchPreservesOriginal(t *testing.T) {
+	if DefaultKeyStore() != "keyring" {
+		t.Skip("keyring backend unavailable on this platform")
+	}
+
+	keyring.MockInit()
+	t.Cleanup(keyring.MockRestore)
+
+	dir := t.TempDir()
+	profile, identity, err := LoadOrCreateIdentityIn(dir, "file")
+	require.NoError(t, err)
+
+	_, _, err = LoadOrCreateIdentityIn(dir, "")
+	require.ErrorIs(t, err, ErrPrivateKeyNotFound)
+
+	var incomplete *IncompleteIdentityError
+	require.ErrorAs(t, err, &incomplete)
+	require.Equal(t, IdentityPrivateKey, incomplete.Missing)
+	require.Equal(t, "keyring", incomplete.Backend)
+
+	keys, err := openPrivateKeyStore(dir, "keyring")
+	require.NoError(t, err)
+	_, err = keys.Load()
+	require.ErrorIs(t, err, ErrPrivateKeyNotFound)
+
+	reopened, restored, err := LoadOrCreateIdentityIn(dir, "file")
+	require.NoError(t, err)
+	require.Equal(t, profile, reopened)
+	require.Equal(t, identity.Fingerprint(), restored.Fingerprint())
 }
 
 func TestIdentityRestartPreservesProfileAndFiles(t *testing.T) {
@@ -258,6 +303,18 @@ func TestIdentityKeyringFailureAndRestart(t *testing.T) {
 	require.Equal(t, id.Fingerprint(), restored.Fingerprint())
 	require.Equal(t, 2, writes)
 	require.NoFileExists(t, filepath.Join(dir, metadata.PrivateKeyDocumentName))
+
+	for _, cause := range []error{locked, os.ErrPermission, os.ErrNotExist} {
+		readErr = cause
+		_, _, err := open().loadOrCreateIdentity()
+		require.ErrorIs(t, err, cause)
+		require.NotErrorAs(t, err, new(*IncompleteIdentityError))
+	}
+
+	require.Equal(t, 2, writes)
+	saved, err := open().profile.Read()
+	require.NoError(t, err)
+	require.Equal(t, profile, saved)
 }
 
 // Both starters must observe empty storage before either can create the profile.
