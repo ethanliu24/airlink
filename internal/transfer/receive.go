@@ -95,12 +95,15 @@ func (r *receive) run() TransferResult {
 		abortDone := make(chan struct{})
 		stopAbort := context.AfterFunc(r.ctx, func() {
 			defer close(abortDone)
-			emitTimeoutEvent(r.emitAppEvent, r.id, "receive timed out")
+
 			r.abortStream()
+			if errors.Is(r.ctx.Err(), context.DeadlineExceeded) {
+				emitTimeoutEvent(r.emitAppEvent, r.id, "receive timed out")
+			}
 		})
 
 		defer func() {
-			if !stopAbort() {
+			if r.ctx.Err() != nil || !stopAbort() {
 				<-abortDone
 			}
 
@@ -199,8 +202,8 @@ func (r *receive) ingestRequst() error {
 	return nil
 }
 
-func (r *receive) requestUserTransferAcceptance(transferId TransferId) error {
-	payload := &RequestTransferAcceptancePayload{TransferId: transferId}
+func (r *receive) requestUserTransferAcceptance(transferId TransferId, done <-chan struct{}) error {
+	payload := &RequestTransferAcceptancePayload{TransferId: transferId, Done: done}
 	event, err := event.NewEvent(RequestTransferAcceptanceEvtName, payload)
 	if err != nil {
 		return err
@@ -221,8 +224,8 @@ func (r *receive) userTransferAcceptanceDecision(decision TransferAcceptDecision
 	})
 }
 
-func (r *receive) requestDownloadDestination(transferId TransferId) error {
-	payload := &RequestDownloadDestinationPayload{TransferId: transferId}
+func (r *receive) requestDownloadDestination(transferId TransferId, done <-chan struct{}) error {
+	payload := &RequestDownloadDestinationPayload{TransferId: transferId, Done: done}
 	event, err := event.NewEvent(RequestDownloadDestinationEvtName, payload)
 	if err != nil {
 		return err
@@ -270,8 +273,11 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 	abortDone := make(chan struct{})
 	stopAbort := context.AfterFunc(approvalCtx, func() {
 		defer close(abortDone)
-		emitTimeoutEvent(r.emitAppEvent, r.id, "receive timed out - did not get acceptance response")
-		r.stream.Abort()
+
+		r.abortStream()
+		if errors.Is(approvalCtx.Err(), context.DeadlineExceeded) {
+			emitTimeoutEvent(r.emitAppEvent, r.id, "receive timed out - did not get acceptance response")
+		}
 	})
 
 	abortStopped := false
@@ -279,7 +285,7 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		if !abortStopped {
 			abortStopped = true
 
-			if !stopAbort() {
+			if approvalCtx.Err() != nil || !stopAbort() {
 				<-abortDone
 			}
 		}
@@ -295,7 +301,7 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 
 	decision := TransferAccept
 	if r.requireAcceptance {
-		if err := r.requestUserTransferAcceptance(r.getId()); err != nil {
+		if err := r.requestUserTransferAcceptance(r.getId(), approvalCtx.Done()); err != nil {
 			return nil, "", err
 		}
 
@@ -313,6 +319,7 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		ProtocolVersion: metadata.TransferResponseVersion,
 		Accepted:        accepted,
 	}
+	
 	if !accepted {
 		if err := stopAbortAndWait(); err != nil {
 			return nil, "", fmt.Errorf("waiting for transfer acceptance: %w", err)
@@ -321,7 +328,7 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		return response, "", nil
 	}
 
-	if err := r.requestDownloadDestination(r.getId()); err != nil {
+	if err := r.requestDownloadDestination(r.getId(), approvalCtx.Done()); err != nil {
 		return nil, "", err
 	}
 
@@ -364,7 +371,7 @@ func (r *receive) requestDuplicatedFileHandling(destination string) error {
 		return fmt.Errorf("requestDuplicatedFileHandling destination path is empty")
 	}
 
-	payload := &ReceiveDuplicateFileNamePayload{TransferId: r.id, DestinationPath: destination}
+	payload := &ReceiveDuplicateFileNamePayload{TransferId: r.id, DestinationPath: destination, Done: r.ctx.Done()}
 	event, err := event.NewEvent(ReceiveDuplicateFileNameEvtName, payload)
 	if err != nil {
 		return err
@@ -489,6 +496,10 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 			commitMode = mode
 		case <-r.ctx.Done():
 			return totalBytesWrote, r.ctx.Err()
+		}
+
+		if err := r.ctx.Err(); err != nil {
+			return totalBytesWrote, err
 		}
 
 		err = writer.Commit(commitMode)

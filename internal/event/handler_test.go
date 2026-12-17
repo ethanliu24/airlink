@@ -14,7 +14,7 @@ func TestHandlerLifecycle(t *testing.T) {
 		t.Parallel()
 
 		t.Run("success", func(t *testing.T) {
-			h := newHandler()
+			h := &handler{}
 			var called bool
 			callback := func(e Event) error {
 				called = true
@@ -24,18 +24,17 @@ func TestHandlerLifecycle(t *testing.T) {
 			err := h.register(callback)
 
 			require.NoError(t, err)
-			assert.True(t, h.registered)
 
 			mockPayload := &testPayload{id: 1}
 			mockEvent, err := NewEvent("test.event", mockPayload)
 			require.NoError(t, err)
 
-			h.handleEvent(mockEvent)
+			require.NoError(t, h.handleEvent(mockEvent))
 			assert.True(t, called)
 		})
 
 		t.Run("fails when handler already registered", func(t *testing.T) {
-			h := newHandler()
+			h := &handler{}
 			callback1 := func(e Event) error { return nil }
 			callback2 := func(e Event) error { return nil }
 

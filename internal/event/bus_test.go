@@ -19,50 +19,51 @@ func TestBusLifecycle(t *testing.T) {
 		mockEvent, err := NewEvent("test.event", mockPayload)
 		require.NoError(t, err)
 
-		go func() {
-			b.addEvent(mockEvent)
-		}()
+		emitted := make(chan error, 1)
+		go func() { emitted <- b.addEvent(mockEvent) }()
 
 		receivedEvent := <-b.Events()
 		require.NotNil(t, receivedEvent)
 		assert.Equal(t, mockEvent.Name(), receivedEvent.Name())
 		assert.Equal(t, mockEvent.Payload(), receivedEvent.Payload())
+		require.NoError(t, <-emitted)
 	})
 
-	t.Run("successfully closes the queue on cleanUp", func(t *testing.T) {
+	t.Run("releases a sender on cleanup", func(t *testing.T) {
 		t.Parallel()
 
 		b := newBus()
-		b.cleanUp()
+		mockEvent := newTestEvent(t, "test.event")
 
-		done := make(chan struct{})
-		var received Event
+		started := make(chan struct{})
+		emitted := make(chan error, 1)
 
 		go func() {
-			received = <-b.Events()
-			close(done)
+			close(started)
+			emitted <- b.addEvent(mockEvent)
 		}()
 
+		<-started
+		b.cleanUp()
+
 		select {
-		case <-done:
-			assert.Nil(t, received)
-		case <-time.After(100 * time.Millisecond):
-			t.Fatal("getEvent blocked indefinitely after cleanUp was called")
+		case err := <-emitted:
+			require.ErrorIs(t, err, ErrManagerClosed)
+		case <-time.After(managerTestTimeout):
+			t.Fatal("sender remained blocked after cleanup")
 		}
 	})
 
-	t.Run("panics when trying to add an event after cleanUp", func(t *testing.T) {
+	t.Run("rejects events after cleanup", func(t *testing.T) {
 		t.Parallel()
 
 		b := newBus()
 		b.cleanUp()
 
 		mockPayload := &testPayload{id: 100}
-		mockEvent, err := NewEvent("test.panic", mockPayload)
+		mockEvent, err := NewEvent("test.event", mockPayload)
 		require.NoError(t, err)
 
-		assert.Panics(t, func() {
-			b.addEvent(mockEvent)
-		})
+		require.ErrorIs(t, b.addEvent(mockEvent), ErrManagerClosed)
 	})
 }

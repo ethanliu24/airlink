@@ -700,7 +700,10 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			if !tc.trusted {
 				approval := waitForReceiveEvent(t, appEvents)
 				require.Equal(t, RequestTransferAcceptanceEvtName, approval.Name())
-				assert.Equal(t, &RequestTransferAcceptancePayload{TransferId: id}, approval.Payload())
+				payload, ok := approval.Payload().(*RequestTransferAcceptancePayload)
+				require.True(t, ok)
+				assert.Equal(t, id, payload.TransferId)
+				require.NotNil(t, payload.Done)
 				assert.Empty(t, nodeEvents)
 				require.NoError(t, manager.SubmitTransferAcceptDecision(id, tc.decision))
 			}
@@ -712,7 +715,10 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			if tc.accepted {
 				destinationEvent := waitForReceiveEvent(t, appEvents)
 				require.Equal(t, RequestDownloadDestinationEvtName, destinationEvent.Name())
-				assert.Equal(t, &RequestDownloadDestinationPayload{TransferId: id}, destinationEvent.Payload())
+				payload, ok := destinationEvent.Payload().(*RequestDownloadDestinationPayload)
+				require.True(t, ok)
+				assert.Equal(t, id, payload.TransferId)
+				require.NotNil(t, payload.Done)
 				assert.Empty(t, nodeEvents)
 				require.NoError(t, manager.SubmitDownloadDestination(id, destination))
 			}
@@ -720,7 +726,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				duplicateEvent := waitForReceiveEvent(t, appEvents)
 				require.Equal(t, ReceiveDuplicateFileNameEvtName, duplicateEvent.Name())
 				assert.Equal(t, &ReceiveDuplicateFileNamePayload{
-					TransferId: id, DestinationPath: destination,
+					TransferId: id, DestinationPath: destination, Done: started.(*receive).ctx.Done(),
 				}, duplicateEvent.Payload())
 				data, err := os.ReadFile(destination)
 				require.NoError(t, err)
