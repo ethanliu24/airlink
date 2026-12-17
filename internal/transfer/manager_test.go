@@ -422,7 +422,7 @@ func TestManagerReceive(t *testing.T) {
 			},
 		}
 
-		gotID, err := manager.Receive(stream)
+		gotID, err := manager.Receive(stream, nil)
 
 		require.NoError(t, err)
 		assert.Equal(t, TransferId(id), gotID)
@@ -480,7 +480,7 @@ func TestManagerReceive(t *testing.T) {
 			},
 		}
 
-		id, err := manager.Receive(stream)
+		id, err := manager.Receive(stream, nil)
 
 		require.ErrorIs(t, err, expectedErr)
 		assert.Empty(t, id)
