@@ -1,6 +1,7 @@
 package security
 
 import (
+	"airlink/internal/metadata"
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -57,9 +58,9 @@ func TestGenerateIdentity(t *testing.T) {
 		t.Fatal("expected positive certificate serial number")
 	}
 
-	if leaf.Subject.CommonName != subjectName {
+	if leaf.Subject.CommonName != metadata.SecuritySubjectName {
 		t.Errorf("expected subject name %q, got %q",
-			subjectName, leaf.Subject.CommonName)
+		metadata.SecuritySubjectName, leaf.Subject.CommonName)
 	}
 
 	// Check public key matches private key.

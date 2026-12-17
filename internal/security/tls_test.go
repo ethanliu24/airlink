@@ -1,6 +1,7 @@
 package security
 
 import (
+	"airlink/internal/metadata"
 	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
@@ -32,9 +33,8 @@ func TestIdentityTLSConfig(t *testing.T) {
 	}
 
 	// Check ALPN.
-	if len(config.NextProtos) != 1 || config.NextProtos[0] != alpnProtocol {
-		t.Errorf("expected ALPN %q, got %v",
-			alpnProtocol, config.NextProtos)
+	if len(config.NextProtos) != 1 || config.NextProtos[0] != metadata.AlpnProtocol {
+		t.Errorf("expected ALPN %q, got %v", metadata.AlpnProtocol, config.NextProtos)
 	}
 
 	// Ensure certificate verification hasn't been disabled.
@@ -75,9 +75,9 @@ func TestIdentityTLSConfig(t *testing.T) {
 		t.Fatalf("failed to parse TLS certificate: %v", err)
 	}
 
-	if leaf.Subject.CommonName != subjectName {
+	if leaf.Subject.CommonName != metadata.SecuritySubjectName {
 		t.Errorf("expected subject %q, got %q",
-			subjectName, leaf.Subject.CommonName)
+		metadata.SecuritySubjectName, leaf.Subject.CommonName)
 	}
 
 	// Verify the certificate fingerprint matches the identity.

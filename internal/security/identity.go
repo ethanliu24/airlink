@@ -1,6 +1,7 @@
 package security
 
 import (
+	"airlink/internal/metadata"
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -16,8 +17,6 @@ import (
 )
 
 const (
-	subjectName = "Airlink Node" // TODO centralize this somewhere
-
 	serialLimitBits       = 128
 	x509CertNotBefore     = -5 * time.Minute
 	x509CertNotAfterYear  = 1
@@ -90,7 +89,7 @@ func newIdentity(privateKey *ecdsa.PrivateKey) (*Identity, error) {
 	template := &x509.Certificate{
 		SerialNumber: serialNumber,
 		Subject: pkix.Name{
-			CommonName: subjectName,
+			CommonName: metadata.SecuritySubjectName,
 		},
 		NotBefore: now.Add(x509CertNotBefore),
 		NotAfter: now.AddDate(
