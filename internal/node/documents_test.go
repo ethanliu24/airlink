@@ -1,14 +1,17 @@
 package node
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"airlink/internal/file"
 	"airlink/internal/metadata"
 	"airlink/internal/storage"
 
+	"github.com/adrg/xdg"
 	"github.com/stretchr/testify/require"
 )
 
@@ -169,6 +172,56 @@ func TestTrustedPeersDocumentPreservesUnreadableData(t *testing.T) {
 			require.Equal(t, tc.raw, string(raw))
 		})
 	}
+}
+
+func TestSettingsDocumentRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, metadata.SettingsDocumentName)
+	docs, err := openDocumentsIn(dir, "file")
+	require.NoError(t, err)
+	require.NoFileExists(t, path)
+
+	settings, err := docs.settings.Read()
+	require.NoError(t, err)
+	require.Equal(t, &SettingsDocument{
+		AutoAcceptTrustedPeers:    true,
+		DefaultDownloadLocation:   xdg.UserDirs.Download,
+		DownloadToDefaultLocation: true,
+		DuplicateFileAction:       file.WriteCommitRaise,
+		VisibleOnNetwork:          true,
+	}, settings)
+	require.FileExists(t, path)
+	require.False(t, docs.profile.Exists())
+	require.False(t, docs.trustedPeers.Exists())
+
+	custom := &SettingsDocument{
+		DefaultDownloadLocation: filepath.Join(dir, "downloads"),
+		DuplicateFileAction:     file.WriteCommitReplace,
+	}
+	require.NoError(t, docs.settings.Write(custom))
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var stored map[string]any
+	require.NoError(t, json.Unmarshal(raw, &stored))
+	require.Equal(t, map[string]any{
+		"version": float64(metadata.SettingsDocumentVersion),
+		"data": map[string]any{
+			"auto_accept_trusted_peers":    false,
+			"default_download_location":    custom.DefaultDownloadLocation,
+			"download_to_default_location": false,
+			"duplicate_file_action":        string(file.WriteCommitReplace),
+			"visible_on_network":           false,
+		},
+	}, stored)
+
+	reopened, err := openDocumentsIn(dir, "file")
+	require.NoError(t, err)
+	got, err := reopened.settings.Read()
+	require.NoError(t, err)
+	require.Equal(t, custom, got)
 }
 
 func TestOpenDocumentsRejectsUnknownKeyStore(t *testing.T) {

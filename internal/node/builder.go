@@ -47,6 +47,7 @@ type P2PNode struct {
 
 	profileDocument      *storage.Document[ProfileDocument]
 	trustedPeersDocument *storage.Document[TrustedPeersDocument]
+	settingsDocument     *storage.Document[SettingsDocument]
 
 	lifecycleMu         sync.Mutex
 	discoveryOps        sync.Mutex
@@ -190,6 +191,7 @@ func newP2PNode(
 		transfer.SendTransferCompletedEvtName,
 		transfer.ReceiveTransferCompletedEvtName,
 	)
+
 	appEventManager := event.NewManager(
 		runtimeCtx,
 		logger.With("manager_role", "app"),
@@ -240,8 +242,10 @@ func newP2PNode(
 
 		profileDocument:      documents.profile,
 		trustedPeersDocument: documents.trustedPeers,
-		cancelRuntime:        cancelRuntime,
-		trustWarnings:        make(map[NodeId]time.Time),
+		settingsDocument:     documents.settings,
+
+		cancelRuntime: cancelRuntime,
+		trustWarnings: make(map[NodeId]time.Time),
 	}
 
 	node.receiver = transport.NewReceiver(
