@@ -2,8 +2,6 @@ package node
 
 import (
 	"airlink/internal/event"
-	"airlink/internal/file"
-	"airlink/internal/logging"
 	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"airlink/internal/transfer"
@@ -11,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"maps"
 	"os"
 	"time"
@@ -91,54 +88,6 @@ func transferOutcome(accepted bool, err error) (transfer.TransferOutcome, string
 	}
 }
 
-func (n *P2PNode) publishTransferFinished(finished *transfer.TransferFinishedPayload, cause error) error {
-	fields := []slog.Attr{
-		slog.String("transfer_id", finished.TransferId),
-		slog.String("direction", string(finished.Direction)),
-		slog.String("outcome", string(finished.Outcome)),
-	}
-
-	if finished.WarningCode != "" {
-		fields = append(fields, slog.String("warning_code", finished.WarningCode))
-	}
-
-	if finished.Outcome == transfer.TransferFailed || finished.Outcome == transfer.TransferTimedOut || finished.WarningCode != "" {
-		logging.Failure(n.logger, slog.LevelWarn, "Transfer finished", "finish_transfer", finished.Code, cause, fields...)
-	} else {
-		fields = append(fields, slog.String("op", "finish_transfer"), slog.String("code", finished.Code))
-		n.logger.LogAttrs(context.Background(), slog.LevelInfo, "Transfer finished", fields...)
-	}
-
-	outcomeEvent, err := event.NewEvent(transfer.TransferFinishedEvtName, finished)
-	if err != nil {
-		return fmt.Errorf("create transfer outcome: %w", err)
-	}
-
-	if err := n.appEventManager.EmitEvent(outcomeEvent); err != nil {
-		if errors.Is(err, event.ErrManagerClosed) {
-			return nil
-		}
-
-		return fmt.Errorf("publish transfer outcome: %w", err)
-	}
-
-	if finished.Outcome == transfer.TransferTimedOut {
-		timeoutEvent, err := event.NewEvent(transfer.TransferTimedOutEvtName, &transfer.TransferTimedOutPayload{
-			TransferId: finished.TransferId,
-			Message:    string(finished.Direction) + " transfer timed out",
-		})
-		if err != nil {
-			return fmt.Errorf("create transfer timeout advisory: %w", err)
-		}
-
-		if err := n.appEventManager.EmitEvent(timeoutEvent); err != nil && !errors.Is(err, event.ErrManagerClosed) {
-			return fmt.Errorf("publish transfer timeout advisory: %w", err)
-		}
-	}
-
-	return nil
-}
-
 func (n *P2PNode) saveTransferTrust(peer *security.PeerIdentity) error {
 	if peer == nil || peer.PeerID() == "" {
 		return errors.New("missing peer identity")
@@ -176,26 +125,4 @@ func (n *P2PNode) saveTransferTrust(peer *security.PeerIdentity) error {
 	}
 
 	return err
-}
-
-// RegisterEventHandler registers a callback that must return promptly.
-// The callback must not synchronously call Cleanup.
-func (n *P2PNode) RegisterEventHandler(handler event.EventHandlerFunc) error {
-	return n.appEventManager.RegisterEventHandler(handler)
-}
-
-func (n *P2PNode) SubmitTransferAcceptDecision(id transfer.TransferId, decision transfer.TransferAcceptDecision) error {
-	return n.transferManager.SubmitTransferAcceptDecision(id, decision)
-}
-
-func (n *P2PNode) SubmitDownloadDestination(id transfer.TransferId, destination string) error {
-	return n.transferManager.SubmitDownloadDestination(id, destination)
-}
-
-func (n *P2PNode) SubmitDuplicatedDestinationHandling(id transfer.TransferId, mode file.WriterCommitMode) error {
-	return n.transferManager.SubmitDuplicatedDestinationHandling(id, mode)
-}
-
-func (n *P2PNode) CancelReceive(id transfer.TransferId) error {
-	return n.transferManager.CancelReceive(id)
 }
