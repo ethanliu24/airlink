@@ -151,6 +151,7 @@ func newP2PNode(
 
 	peerManager, err := discovery.NewPeerManager(profile.NodeId, mdnsDiscovery)
 	if err != nil {
+		cancel()
 		udpConn.Close()
 		return nil, err
 	}
