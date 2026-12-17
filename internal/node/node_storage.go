@@ -1,49 +1,93 @@
 package node
 
 import (
+	"airlink/internal/security"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
-	"time"
-
-	"airlink/internal/metadata"
-	"airlink/internal/security"
-	"airlink/internal/storage"
 
 	"github.com/google/uuid"
 )
 
-type ProfileDocument struct {
-	NodeId      NodeId    `json:"node_id"`
-	DisplayName string    `json:"display_name"`
-	CreatedAt   time.Time `json:"created_at"`
+// LoadOrCreateIdentityIn opens a profile without starting networking.
+func LoadOrCreateIdentityIn(dir, keyStore string) (*ProfileDocument, *security.Identity, error) {
+	docs, err := openDocumentsIn(dir, keyStore)
+	if err != nil {
+		return nil, nil, err
+	}
+	return docs.loadOrCreateIdentity()
 }
 
-type TrustedPeersDocument struct {
-	Peers map[metadata.PeerId]TrustedPeer `json:"peers"`
+func (d *documents) loadOrCreateIdentity() (*ProfileDocument, *security.Identity, error) {
+	profile, profileErr := d.profile.Read()
+	if profileErr != nil && !errors.Is(profileErr, os.ErrNotExist) {
+		return nil, nil, fmt.Errorf("read node profile: %w", profileErr)
+	}
+
+	identity, keyErr := d.privateKey.Load()
+	if keyErr != nil && !errors.Is(keyErr, ErrPrivateKeyNotFound) {
+		return nil, nil, fmt.Errorf("load private key: %w", keyErr)
+	}
+
+	switch {
+	case profileErr == nil && keyErr == nil:
+		return profile, identity, nil
+	case profileErr == nil:
+		return nil, nil, fmt.Errorf("node profile exists without a private key: %w", keyErr)
+	case keyErr == nil:
+		return nil, nil, fmt.Errorf("private key exists without a node profile: %w", profileErr)
+	}
+
+	profile, err := newProfileDocument()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	identity, err = security.GenerateIdentity()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// Only the process that creates the profile may save a key or roll back.
+	if err := d.profile.Create(profile); err != nil {
+		return nil, nil, fmt.Errorf("create node profile: %w", err)
+	}
+
+	if err := d.privateKey.Save(identity); err != nil {
+		return nil, nil, errors.Join(fmt.Errorf("save private key: %w", err), d.rollbackProfile(profile, identity))
+	}
+
+	return profile, identity, nil
 }
 
-type TrustedPeer struct {
-	Fingerprint string    `json:"fingerprint"`
-	TrustedAt   time.Time `json:"trusted_at"`
+func (d *documents) rollbackProfile(profile *ProfileDocument, identity *security.Identity) error {
+	// Verification or cleanup can fail after the key was committed.
+	saved, err := d.privateKey.Load()
+	if err != nil && !errors.Is(err, ErrPrivateKeyNotFound) {
+		return fmt.Errorf("kept profile because key state is unknown: %w", err)
+	}
+	if err == nil && saved.Fingerprint() == identity.Fingerprint() {
+		return nil
+	}
+	if err := d.profile.DeleteIf(func(current *ProfileDocument) bool {
+		return *current == *profile
+	}); err != nil {
+		return fmt.Errorf("roll back node profile: %w", err)
+	}
+	return nil
 }
 
-type documents struct {
-	profile      *storage.Document[ProfileDocument]
-	privateKey   privateKeyStore
-	trustedPeers *storage.Document[TrustedPeersDocument]
-}
-
-func (d *documents) checkPeerTrust(peer *security.PeerIdentity) error {
+func (d *documents) checkPeerTrust(peer *security.PeerIdentity) (bool, error) {
 	trusted, err := d.trustedPeers.Read()
 	if err != nil {
-		return fmt.Errorf("read trusted peers: %w", err)
+		return false, fmt.Errorf("read trusted peers: %w", err)
 	}
 
 	id := peer.PeerID()
 	fingerprint := peer.Fingerprint()
 	encodedFingerprint := hex.EncodeToString(fingerprint[:])
+	matched := false
 	for savedID, saved := range trusted.Peers {
 		if savedID != id {
 			// Earlier versions could save a UUID using its original spelling.
@@ -53,52 +97,10 @@ func (d *documents) checkPeerTrust(peer *security.PeerIdentity) error {
 			}
 		}
 		if saved.Fingerprint != encodedFingerprint {
-			return fmt.Errorf("fingerprint changed for trusted peer %q", id)
+			return false, fmt.Errorf("fingerprint changed for trusted peer %q", id)
 		}
-	}
-	return nil
-}
-
-func openDocuments(keyStore string) (*documents, error) {
-	configDir, err := os.UserConfigDir()
-	if err != nil {
-		return nil, fmt.Errorf("resolve user config directory: %w", err)
+		matched = true
 	}
 
-	return openDocumentsIn(filepath.Join(configDir, metadata.StorageDirectoryName), keyStore)
-}
-
-func openDocumentsIn(dir, keyStore string) (*documents, error) {
-	profile, err := storage.OpenDocumentIn(
-		dir,
-		metadata.IdentityDocumentName,
-		&storage.JSONCodec[ProfileDocument]{Version: metadata.IdentityDocumentVersion},
-		nil,
-	)
-
-	if err != nil {
-		return nil, err
-	}
-
-	privateKey, err := openPrivateKeyStore(dir, keyStore)
-	if err != nil {
-		return nil, fmt.Errorf("configure AIRLINK_KEY_STORE: %w", err)
-	}
-
-	trustedPeers, err := storage.OpenDocumentIn(
-		dir,
-		metadata.TrustedPeersDocumentName,
-		&storage.JSONCodec[TrustedPeersDocument]{Version: metadata.TrustedPeersDocumentVersion},
-		&TrustedPeersDocument{Peers: make(map[metadata.PeerId]TrustedPeer)},
-	)
-
-	if err != nil {
-		return nil, fmt.Errorf("open trusted peers document: %w", err)
-	}
-
-	return &documents{
-		profile:      profile,
-		privateKey:   privateKey,
-		trustedPeers: trustedPeers,
-	}, nil
+	return matched, nil
 }

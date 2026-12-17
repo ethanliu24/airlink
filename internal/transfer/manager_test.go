@@ -396,6 +396,8 @@ func TestManagerSend(t *testing.T) {
 func TestManagerReceive(t *testing.T) {
 	t.Parallel()
 
+	untrusted := func(*security.PeerIdentity) (bool, error) { return false, nil }
+
 	t.Run("successful registration starts transfer", func(t *testing.T) {
 		t.Parallel()
 
@@ -432,8 +434,9 @@ func TestManagerReceive(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: make(map[string]transfer),
-			ctx:       context.Background(),
+			transfers:     make(map[string]transfer),
+			ctx:           context.Background(),
+			peerIsTrusted: untrusted,
 			generateID: func() (string, error) {
 				return id, nil
 			},
@@ -506,8 +509,9 @@ func TestManagerReceive(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: make(map[string]transfer),
-			ctx:       context.Background(),
+			transfers:     make(map[string]transfer),
+			ctx:           context.Background(),
+			peerIsTrusted: untrusted,
 			generateID: func() (string, error) {
 				return "", expectedErr
 			},
@@ -526,6 +530,33 @@ func TestManagerReceive(t *testing.T) {
 		manager.mu.Lock()
 		assert.Empty(t, manager.transfers)
 		manager.mu.Unlock()
+	})
+
+	t.Run("trust error aborts before starting the transfer", func(t *testing.T) {
+		t.Parallel()
+
+		trustErr := errors.New("read trusted peers failed")
+		aborted, closed := false, false
+		stream := &mockStream{
+			readFunc: func([]byte) (int, error) {
+				t.Error("read an unverified stream")
+				return 0, io.EOF
+			},
+			abortFunc: func() { aborted = true },
+			closeFunc: func() error { closed = true; return nil },
+		}
+		manager := &Manager{
+			peerIsTrusted: func(*security.PeerIdentity) (bool, error) { return true, trustErr },
+			generateID: func() (string, error) {
+				t.Fatal("registered an unverified transfer")
+				return "", nil
+			},
+		}
+		id, err := manager.Receive(stream, nil)
+		require.ErrorIs(t, err, trustErr)
+		assert.Empty(t, id)
+		assert.True(t, aborted)
+		assert.True(t, closed)
 	})
 }
 
@@ -555,7 +586,7 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 				func(e event.Event) error {
 					nodeEvents <- e
 					return nil
-				}, ctx, cancel)
+				}, nil, ctx, cancel)
 
 			id, err := manager.Send(stream, "test.txt")
 			require.NoError(t, err)
@@ -590,15 +621,20 @@ func TestManagerReceiveCompletion(t *testing.T) {
 
 	const fileData = "hello world"
 	for _, tc := range []struct {
-		name     string
-		decision TransferAcceptDecision
-		accepted bool
-		data     string
+		name      string
+		decision  TransferAcceptDecision
+		accepted  bool
+		data      string
+		trusted   bool
+		duplicate bool
 	}{
 		{name: "accept once", decision: TransferAccept, accepted: true, data: fileData},
 		{name: "accept and trust", decision: TransferAcceptAndTrust, accepted: true, data: fileData},
-		{name: "decline", decision: TransferDecline, data: fileData},
+		{name: "unknown peer prompts for approval", decision: TransferDecline, data: fileData},
 		{name: "accept and trust with truncated file", decision: TransferAcceptAndTrust, accepted: true, data: "hello"},
+		{name: "auto-accepted trusted peer", decision: TransferAccept, accepted: true, data: fileData, trusted: true},
+		{name: "auto-accepted duplicate still prompts", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicate: true},
+		{name: "auto-accepted truncated file fails", decision: TransferAccept, accepted: true, data: "hello", trusted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -629,25 +665,45 @@ func TestManagerReceiveCompletion(t *testing.T) {
 					}
 					nodeEvents <- e
 					return nil
+				},
+				func(got *security.PeerIdentity) (bool, error) {
+					assert.Same(t, peer, got)
+					return tc.trusted, nil
 				}, ctx, cancel)
-
 			id, err := manager.Receive(stream, peer)
 			require.NoError(t, err)
 			started, ok := manager.getTransfer(id)
 			require.True(t, ok)
 
-			approval := waitForReceiveEvent(t, appEvents)
-			assert.Equal(t, RequestTransferAcceptanceEvtName, approval.Name())
-			assert.Equal(t, &RequestTransferAcceptancePayload{TransferId: id}, approval.Payload())
-			assert.Empty(t, nodeEvents)
-			require.NoError(t, manager.SubmitTransferAcceptDecision(id, tc.decision))
+			if !tc.trusted {
+				approval := waitForReceiveEvent(t, appEvents)
+				require.Equal(t, RequestTransferAcceptanceEvtName, approval.Name())
+				assert.Equal(t, &RequestTransferAcceptancePayload{TransferId: id}, approval.Payload())
+				assert.Empty(t, nodeEvents)
+				require.NoError(t, manager.SubmitTransferAcceptDecision(id, tc.decision))
+			}
 
 			destination := filepath.Join(t.TempDir(), "received.txt")
+			if tc.duplicate {
+				require.NoError(t, os.WriteFile(destination, []byte("existing"), 0600))
+			}
 			if tc.accepted {
 				destinationEvent := waitForReceiveEvent(t, appEvents)
-				assert.Equal(t, RequestDownloadDestinationEvtName, destinationEvent.Name())
+				require.Equal(t, RequestDownloadDestinationEvtName, destinationEvent.Name())
+				assert.Equal(t, &RequestDownloadDestinationPayload{TransferId: id}, destinationEvent.Payload())
 				assert.Empty(t, nodeEvents)
 				require.NoError(t, manager.SubmitDownloadDestination(id, destination))
+			}
+			if tc.duplicate {
+				duplicateEvent := waitForReceiveEvent(t, appEvents)
+				require.Equal(t, ReceiveDuplicateFileNameEvtName, duplicateEvent.Name())
+				assert.Equal(t, &ReceiveDuplicateFileNamePayload{
+					TransferId: id, DestinationPath: destination,
+				}, duplicateEvent.Payload())
+				data, err := os.ReadFile(destination)
+				require.NoError(t, err)
+				require.Equal(t, "existing", string(data))
+				require.NoError(t, manager.SubmitDuplicatedDestinationHandling(id, file.WriteCommitReplace))
 			}
 
 			waitForManagerChannel(t, started.(*receive).ctx.Done(), "receive worker")
@@ -698,6 +754,7 @@ func TestNewManager(t *testing.T) {
 			return nil
 		},
 		func(event.Event) error { return nil },
+		nil,
 		ctx,
 		cancel,
 	)
@@ -723,6 +780,7 @@ func TestManagerCleanUp(t *testing.T) {
 		newMockReader,
 		func(event.Event) error { return nil },
 		func(event.Event) error { return nil },
+		nil,
 		ctx,
 		cancel,
 	)

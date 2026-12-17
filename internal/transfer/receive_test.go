@@ -161,6 +161,7 @@ func newReceiveTestTransfer(
 		context.Background(),
 		func() {},
 		receiveStateTestTimeout,
+		true,
 	)
 }
 
@@ -171,7 +172,7 @@ func newReceiveTestTransferWithContext(
 	cancel context.CancelFunc,
 	timeout time.Duration,
 ) *receive {
-	return newReceiveTransfer(stream, file.OpenWriter, emitEvent, ctx, cancel, timeout)
+	return newReceiveTransfer(stream, file.OpenWriter, emitEvent, ctx, cancel, timeout, true)
 }
 
 func newValidReceiveRequest() *models.TransferRequest {

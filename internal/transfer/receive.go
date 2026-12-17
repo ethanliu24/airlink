@@ -45,6 +45,7 @@ type receive struct {
 	cancel                 context.CancelFunc
 	streamAbortOnce        sync.Once
 	approvalWaitTimeoutDur time.Duration
+	requireAcceptance      bool
 	destinationPath        string
 	consumed               bool
 
@@ -61,7 +62,7 @@ type ReceiveResult struct {
 	Request         *models.TransferRequest
 	Response        *models.TransferResponse
 	AcceptDecision  TransferAcceptDecision
-	DestinationPath string                 // abs path
+	DestinationPath string // abs path
 	Err             error
 }
 
@@ -295,19 +296,17 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		return nil, "", fmt.Errorf("waiting for transfer approval: %w", err)
 	}
 
-	err := r.requestUserTransferAcceptance(r.getId())
-	if err != nil {
-		return nil, "", err
-	}
+	decision := TransferAccept
+	if r.requireAcceptance {
+		if err := r.requestUserTransferAcceptance(r.getId()); err != nil {
+			return nil, "", err
+		}
 
-	var decision TransferAcceptDecision
-	select {
-	case decision = <-r.acceptTransferDecision:
-	case <-approvalCtx.Done():
-		return nil, "", fmt.Errorf(
-			"waiting for transfer acceptance: %w",
-			approvalCtx.Err(),
-		)
+		select {
+		case decision = <-r.acceptTransferDecision:
+		case <-approvalCtx.Done():
+			return nil, "", fmt.Errorf("waiting for transfer acceptance: %w", approvalCtx.Err())
+		}
 	}
 
 	r.decision = decision
@@ -324,8 +323,7 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		}, "", nil
 	}
 
-	err = r.requestDownloadDestination(r.getId())
-	if err != nil {
+	if err := r.requestDownloadDestination(r.getId()); err != nil {
 		return nil, "", err
 	}
 
@@ -517,6 +515,7 @@ func newReceiveTransfer(
 	ctx context.Context,
 	cancel context.CancelFunc,
 	approvalWaitTimeoutDur time.Duration,
+	requireAcceptance bool,
 ) *receive {
 	return &receive{
 		id:                     "",
@@ -525,6 +524,7 @@ func newReceiveTransfer(
 		ctx:                    ctx,
 		cancel:                 cancel,
 		approvalWaitTimeoutDur: approvalWaitTimeoutDur,
+		requireAcceptance:      requireAcceptance,
 		openWriter:             openWriter,
 		stream:                 stream,
 		consumed:               false,

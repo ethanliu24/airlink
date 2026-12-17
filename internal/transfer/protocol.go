@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"airlink/internal/event"
+	"airlink/internal/security"
 	"io"
 	"time"
 
@@ -33,6 +34,12 @@ type transfer interface {
 	run() TransferResult
 	abortStream()
 }
+
+type ReceiveFunc func(TransferStream, *security.PeerIdentity) (TransferId, error)
+
+type SendFunc func(TransferStream, string) (TransferId, error)
+
+type CheckPeerIsTrustedFunc func(*security.PeerIdentity) (bool, error)
 
 type TransferAcceptDecision int
 

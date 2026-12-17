@@ -1,14 +1,20 @@
 package node
 
 import (
+	"airlink/internal/discovery"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"crypto/tls"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/quic-go/quic-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -138,4 +144,100 @@ func TestNewP2PNodeInternal(t *testing.T) {
 		require.Same(t, docs.trustedPeers, node.trustedPeersDocument)
 		require.False(t, node.trustedPeersDocument.Exists())
 	})
+}
+
+func TestNewP2PNodeStoresAndAdvertisesIdentity(t *testing.T) {
+	addr, err := CreateUDPAddress(nodeTestIP, 1234)
+	require.NoError(t, err)
+
+	var receivedID metadata.PeerId
+	var receivedName string
+
+	p2pNode, err := newP2PNode(
+		addr,
+		testDocuments(t),
+		mockListen,
+		mockOpenReader,
+		func(_ *net.UDPAddr, nodeID metadata.PeerId, name string) (discovery.Discovery, error) {
+			receivedID = nodeID
+			receivedName = name
+
+			return &mockMDNSDiscovery{
+				start: func() error { return nil },
+				stop:  func() error { return nil },
+			}, nil
+		},
+	)
+
+	require.NoError(t, err)
+	t.Cleanup(p2pNode.Cleanup)
+
+	assert.NotEmpty(t, p2pNode.NodeID())
+	assert.Equal(t, p2pNode.NodeID(), receivedID)
+	profile, err := p2pNode.profileDocument.Read()
+	require.NoError(t, err)
+	require.Equal(t, receivedID, profile.NodeId)
+	id, err := uuid.Parse(profile.NodeId)
+	require.NoError(t, err)
+	require.Equal(t, uuid.Version(7), id.Version())
+	require.False(t, profile.CreatedAt.IsZero())
+	wantName, err := defaultDisplayName()
+	require.NoError(t, err)
+	require.NotEmpty(t, wantName)
+	require.Equal(t, wantName, profile.DisplayName)
+	require.Equal(t, profile.DisplayName, receivedName)
+}
+
+func TestNewP2PNodeRestoresIdentity(t *testing.T) {
+	addr1, err := CreateUDPAddress(nodeTestIP, 1111)
+	require.NoError(t, err)
+
+	addr2, err := CreateUDPAddress(nodeTestIP, 2222)
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	docs := testDocumentsIn(t, dir)
+	node1, err := newP2PNode(addr1, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery)
+	require.NoError(t, err)
+	node1.Cleanup()
+	docs = testDocumentsIn(t, dir)
+
+	node2, err := newP2PNode(addr2, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery)
+	require.NoError(t, err)
+	t.Cleanup(node2.Cleanup)
+
+	assert.Equal(t, node1.NodeID(), node2.NodeID())
+	assert.Equal(t, node1.identity.Fingerprint(), node2.identity.Fingerprint())
+	saved, err := docs.profile.Read()
+	require.NoError(t, err)
+	require.Equal(t, node2.NodeID(), saved.NodeId)
+}
+
+func TestIdentityRejectsCorruptStorageBeforeListening(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, contents, want string
+	}{
+		{"broken JSON", metadata.IdentityDocumentName, "{", "read node profile"},
+		{"unknown version", metadata.IdentityDocumentName, `{"version":99,"data":{}}`, "read node profile"},
+		{"broken PEM", metadata.PrivateKeyDocumentName, "broken", "load private key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, tc.file)
+			require.NoError(t, os.WriteFile(path, []byte(tc.contents), 0600))
+			listen := func(string, *net.UDPAddr) (*net.UDPConn, error) {
+				t.Fatal("started listening with invalid storage")
+				return nil, nil
+			}
+			n, err := newP2PNode(&net.UDPAddr{}, testDocumentsIn(t, dir), listen, mockOpenReader, newNoopMDNSDiscovery)
+			require.ErrorContains(t, err, tc.want)
+			require.Nil(t, n)
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.True(t, string(got) == tc.contents)
+			entries, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			require.Len(t, entries, 1)
+		})
+	}
 }
