@@ -100,7 +100,7 @@ func (c *promptConsole) enqueue(request promptRequest) error {
 			return nil
 		}
 
-		_ = c.notify(terminalNotice{message: "Too many pending prompts. An incoming transfer was declined or canceled."})
+		_ = c.notify(terminalNotice{message: "Too many pending transfer prompts."})
 		return errors.Join(errPromptQueueFull, request.cancel())
 	}
 }
@@ -180,17 +180,44 @@ func (c *promptConsole) eventHandler(n *node.P2PNode) event.EventHandlerFunc {
 				cancel: func() error { return n.CancelReceive(payload.TransferId) },
 			})
 
-		case transfer.TransferTimedOutEvtName:
-			payload, ok := e.Payload().(*transfer.TransferTimedOutPayload)
+		case transfer.TransferFinishedEvtName:
+			payload, ok := e.Payload().(*transfer.TransferFinishedPayload)
 			if !ok || payload == nil {
-				return errors.New("invalid transfer timeout payload")
+				return errors.New("invalid transfer outcome payload")
 			}
 
-			return c.notify(terminalNotice{message: fmt.Sprintf("Transfer %s timed out.", payload.TransferId)})
+			return c.showTransferOutcome(payload)
+		case transfer.TransferTimedOutEvtName:
+			return nil
 		default:
 			return errors.New("unrecognized app event")
 		}
 	}
+}
+
+func (c *promptConsole) showTransferOutcome(payload *transfer.TransferFinishedPayload) error {
+	var status string
+	switch payload.Outcome {
+	case transfer.TransferSucceeded:
+		status = "completed"
+	case transfer.TransferDeclined:
+		status = "was declined"
+	case transfer.TransferCanceled:
+		status = "was canceled"
+	case transfer.TransferTimedOut:
+		status = "timed out"
+	case transfer.TransferFailed:
+		status = "failed"
+	default:
+		return errors.New("unrecognized transfer outcome")
+	}
+
+	message := fmt.Sprintf("Transfer %s (%s) %s.", payload.TransferId, payload.Direction, status)
+	if payload.WarningCode == transfer.TrustSaveFailedWarningCode {
+		message += " Could not save peer trust. You may be asked again."
+	}
+
+	return c.notify(terminalNotice{message: message, command: true})
 }
 
 func promptExpired(done <-chan struct{}) bool {

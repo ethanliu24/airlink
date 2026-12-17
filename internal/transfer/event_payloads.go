@@ -33,6 +33,35 @@ type ReceiveDuplicateFileNamePayload struct {
 	Done            <-chan struct{}
 }
 
+const TransferFinishedEvtName = moduleEventPrefix + "." + "finished"
+
+type TransferDirection string
+
+const (
+	TransferSend    TransferDirection = "send"
+	TransferReceive TransferDirection = "receive"
+)
+
+type TransferOutcome string
+
+const (
+	TransferSucceeded TransferOutcome = "succeeded"
+	TransferDeclined  TransferOutcome = "declined"
+	TransferCanceled  TransferOutcome = "canceled"
+	TransferTimedOut  TransferOutcome = "timed_out"
+	TransferFailed    TransferOutcome = "failed"
+)
+
+const TrustSaveFailedWarningCode = "trust_save_failed"
+
+type TransferFinishedPayload struct {
+	TransferId  TransferId
+	Direction   TransferDirection
+	Outcome     TransferOutcome
+	Code        string
+	WarningCode string
+}
+
 const SendTransferCompletedEvtName = moduleEventPrefix + "." + "SendTransferCompleted"
 
 type SendTransferCompletedPayload struct {

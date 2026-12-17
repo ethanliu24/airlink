@@ -195,6 +195,7 @@ func newP2PNode(
 		transfer.RequestTransferAcceptanceEvtName,
 		transfer.RequestDownloadDestinationEvtName,
 		transfer.ReceiveDuplicateFileNameEvtName,
+		transfer.TransferFinishedEvtName,
 		transfer.TransferTimedOutEvtName,
 	)
 

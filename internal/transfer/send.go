@@ -1,12 +1,12 @@
 package transfer
 
 import (
-	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
 	"airlink/internal/transfer/models"
 	"airlink/internal/wire"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -46,7 +46,6 @@ type send struct {
 	streamAbortOnce sync.Once
 	ctx             context.Context
 
-	emitAppEvent         event.EmitEventFunc
 	senderAddr           net.Addr
 	senderName           string
 	acceptWaitTimeoutDur time.Duration
@@ -93,12 +92,12 @@ func (s *send) run() TransferResult {
 		abortDone := make(chan struct{})
 		stopAbort := context.AfterFunc(s.ctx, func() {
 			defer close(abortDone)
-			emitTimeoutEvent(s.emitAppEvent, s.id, "sender timed out")
+
 			s.abortStream()
 		})
 
 		defer func() {
-			if !stopAbort() {
+			if s.ctx.Err() != nil || !stopAbort() {
 				<-abortDone
 			}
 
@@ -148,12 +147,7 @@ outer:
 		case sendSending:
 			err := s.sendData()
 			if err != nil {
-				if ctxErr := s.ctx.Err(); ctxErr != nil {
-					sendErr = ctxErr
-				} else {
-					sendErr = err
-				}
-
+				sendErr = err
 				s.state = sendError
 				continue outer
 			}
@@ -166,6 +160,10 @@ outer:
 			s.state = sendError
 			continue outer
 		}
+	}
+
+	if cause := s.ctx.Err(); sendErr != nil && cause != nil && !errors.Is(sendErr, cause) {
+		sendErr = errors.Join(sendErr, cause)
 	}
 
 	return &SendResult{
@@ -276,18 +274,18 @@ func (s *send) recieveTransferResponse() error {
 	abortDone := make(chan struct{})
 	stopAbort := context.AfterFunc(approvalCtx, func() {
 		defer close(abortDone)
-		emitTimeoutEvent(s.emitAppEvent, s.id, "sender timed out - did not receive response")
-		s.stream.Abort()
+
+		s.abortStream()
 	})
 
 	err := wire.ReadMessage(s.stream, s.response)
 
-	if !stopAbort() {
+	if approvalCtx.Err() != nil || !stopAbort() {
 		<-abortDone
 	}
 
-	if approvalCtx.Err() != nil {
-		return fmt.Errorf("waiting for transfer approval: %w", approvalCtx.Err())
+	if cause := approvalCtx.Err(); cause != nil {
+		return fmt.Errorf("waiting for transfer approval: %w", cause)
 	}
 
 	return err
@@ -319,7 +317,6 @@ func newSendTransfer(
 	stream TransferStream,
 	senderAddr net.Addr,
 	senderName string,
-	emitAppEvent event.EmitEventFunc,
 	acceptWaitTimeoutDur time.Duration,
 ) *send {
 	return &send{
@@ -328,7 +325,6 @@ func newSendTransfer(
 		reader:               reader,
 		stream:               stream,
 		ctx:                  ctx,
-		emitAppEvent:         emitAppEvent,
 		senderAddr:           senderAddr,
 		senderName:           senderName,
 		acceptWaitTimeoutDur: acceptWaitTimeoutDur,

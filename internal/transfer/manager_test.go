@@ -246,15 +246,6 @@ func TestManagerSend(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, id, string(gotID))
 
-		manager.mu.Lock()
-		registeredTransfer, exists := manager.transfers[id]
-		manager.mu.Unlock()
-
-		require.True(t, exists)
-
-		require.IsType(t, &send{}, registeredTransfer)
-		waitForManagerChannel(t, registeredTransfer.(*send).ctx.Done(), "send worker")
-
 		completed := waitForReceiveEvent(t, nodeEvents)
 		assert.Equal(t, SendTransferCompletedEvtName, completed.Name())
 		assert.Equal(t, &SendTransferCompletedPayload{
@@ -262,6 +253,8 @@ func TestManagerSend(t *testing.T) {
 			Result:     &SendResult{Accepted: true},
 		}, completed.Payload())
 		assert.Empty(t, nodeEvents)
+		_, registered := manager.getTransfer(id)
+		require.False(t, registered)
 
 		waitForManagerChannel(t, readerClosed, "reader")
 		waitForManagerChannel(t, streamClosed, "stream")
@@ -497,18 +490,8 @@ func TestManagerReceive(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, TransferId(id), gotID)
 
-		manager.mu.Lock()
-		registeredTransfer, exists := manager.transfers[id]
-		manager.mu.Unlock()
-
-		require.True(t, exists)
-
-		_, isReceive := registeredTransfer.(*receive)
-		assert.True(t, isReceive)
-
 		waitForManagerChannel(t, readStarted, "transfer read")
 		waitForManagerChannel(t, streamClosed, "stream")
-		waitForManagerChannel(t, registeredTransfer.(*receive).ctx.Done(), "receive worker")
 
 		assert.EqualValues(t, 1, streamCloseCount.Load())
 		completed := waitForReceiveEvent(t, nodeEvents)
@@ -522,6 +505,8 @@ func TestManagerReceive(t *testing.T) {
 		assert.ErrorIs(t, result.Err, readErr)
 		assert.Nil(t, result.Response)
 		assert.Empty(t, nodeEvents)
+		_, registered := manager.getTransfer(id)
+		require.False(t, registered)
 	})
 
 	t.Run("registration error closes stream", func(t *testing.T) {
@@ -646,11 +631,10 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 			id, err := manager.Send(context.Background(), stream, "test.txt")
 			require.NoError(t, err)
 
-			started, ok := manager.getTransfer(id)
-			require.True(t, ok)
-			sent := started.(*send)
-			waitForManagerChannel(t, sent.ctx.Done(), "send worker")
 			completed := waitForReceiveEvent(t, nodeEvents)
+			_, registered := manager.getTransfer(id)
+			require.False(t, registered)
+
 			assert.Equal(t, SendTransferCompletedEvtName, completed.Name())
 			payload, ok := completed.Payload().(*SendTransferCompletedPayload)
 			require.True(t, ok)
@@ -681,14 +665,15 @@ func TestManagerReceiveCompletion(t *testing.T) {
 		accepted  bool
 		data      string
 		trusted   bool
-		duplicate bool
+		duplicate file.WriterCommitMode
 	}{
 		{name: "accept once", decision: TransferAccept, accepted: true, data: fileData},
 		{name: "accept and trust", decision: TransferAcceptAndTrust, accepted: true, data: fileData},
 		{name: "unknown peer prompts for approval", decision: TransferDecline, data: fileData},
 		{name: "accept and trust with truncated file", decision: TransferAcceptAndTrust, accepted: true, data: "hello"},
 		{name: "auto-accepted trusted peer", decision: TransferAccept, accepted: true, data: fileData, trusted: true},
-		{name: "auto-accepted duplicate still prompts", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicate: true},
+		{name: "replace duplicate", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicate: file.WriteCommitReplace},
+		{name: "abort duplicate", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicate: file.WriteCommitAbort},
 		{name: "auto-accepted truncated file fails", decision: TransferAccept, accepted: true, data: "hello", trusted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -751,7 +736,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			}
 
 			destination := filepath.Join(t.TempDir(), "received.txt")
-			if tc.duplicate {
+			if tc.duplicate != "" {
 				require.NoError(t, os.WriteFile(destination, []byte("existing"), 0600))
 			}
 			if tc.accepted {
@@ -764,7 +749,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				assert.Empty(t, nodeEvents)
 				require.NoError(t, manager.SubmitDownloadDestination(id, destination))
 			}
-			if tc.duplicate {
+			if tc.duplicate != "" {
 				duplicateEvent := waitForReceiveEvent(t, appEvents)
 				require.Equal(t, ReceiveDuplicateFileNameEvtName, duplicateEvent.Name())
 				assert.Equal(t, &ReceiveDuplicateFileNamePayload{
@@ -773,11 +758,13 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				data, err := os.ReadFile(destination)
 				require.NoError(t, err)
 				require.Equal(t, "existing", string(data))
-				require.NoError(t, manager.SubmitDuplicatedDestinationHandling(id, file.WriteCommitReplace))
+				require.NoError(t, manager.SubmitDuplicatedDestinationHandling(id, tc.duplicate))
 			}
 
 			waitForManagerChannel(t, started.(*receive).ctx.Done(), "receive worker")
 			completed := waitForReceiveEvent(t, nodeEvents)
+			_, registered := manager.getTransfer(id)
+			require.False(t, registered)
 			assert.Equal(t, ReceiveTransferCompletedEvtName, completed.Name())
 			payload, ok := completed.Payload().(*ReceiveTransferCompletedPayload)
 			require.True(t, ok)
@@ -794,14 +781,20 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			} else {
 				assert.Empty(t, result.DestinationPath)
 			}
-			if tc.accepted && tc.data == fileData {
+			if tc.duplicate == file.WriteCommitAbort {
+				data, err := os.ReadFile(destination)
+				require.NoError(t, err)
+				assert.Equal(t, "existing", string(data))
+			} else if tc.accepted && tc.data == fileData {
 				data, err := os.ReadFile(destination)
 				require.NoError(t, err)
 				assert.Equal(t, fileData, string(data))
 			} else {
 				assert.NoFileExists(t, destination)
 			}
-			if tc.accepted && tc.data != fileData {
+			if tc.duplicate == file.WriteCommitAbort {
+				assert.ErrorIs(t, result.Err, context.Canceled)
+			} else if tc.accepted && tc.data != fileData {
 				assert.ErrorContains(t, result.Err, "file size mismatch")
 			} else {
 				assert.NoError(t, result.Err)

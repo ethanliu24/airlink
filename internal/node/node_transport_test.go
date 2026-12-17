@@ -116,6 +116,7 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	case <-time.After(nodeTestTimeout):
 		t.Fatal("unknown peer did not trigger a manual acceptance prompt")
 	}
+	require.Equal(t, transfer.TransferDeclined, nextTransferOutcome(t, receiveEvents).Outcome)
 
 	pin(receiver, sender)
 	_, err = sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath)
@@ -134,6 +135,7 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 		data, err := os.ReadFile(destination)
 		return err == nil && string(data) == "hello"
 	}, nodeTestTimeout, time.Millisecond)
+	require.Equal(t, transfer.TransferSucceeded, nextTransferOutcome(t, receiveEvents).Outcome)
 
 	removed, err := receiver.ForgetPeer(sender.nodeId)
 	require.NoError(t, err)
@@ -149,6 +151,7 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	case <-time.After(nodeTestTimeout):
 		t.Fatal("forgotten peer did not trigger a fresh approval prompt")
 	}
+	require.Equal(t, transfer.TransferDeclined, nextTransferOutcome(t, receiveEvents).Outcome)
 
 	require.NoError(t, sender.trustedPeersDocument.Write(&TrustedPeersDocument{
 		Peers: map[metadata.PeerId]TrustedPeer{
@@ -272,11 +275,20 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 	t.Parallel()
 
 	requests := make(chan event.Event, 4)
+	received := make(chan event.Event, 2)
 	receiver := newLoopbackTestNode(t, func(e event.Event) error {
-		requests <- e
+		if e.Name() == transfer.TransferFinishedEvtName {
+			received <- e
+		} else {
+			requests <- e
+		}
 		return nil
 	})
-	sender := newLoopbackTestNode(t, func(event.Event) error { return nil })
+	sent := make(chan event.Event, 2)
+	sender := newLoopbackTestNode(t, func(e event.Event) error {
+		sent <- e
+		return nil
+	})
 
 	path := filepath.Join(t.TempDir(), "source.txt")
 	require.NoError(t, os.WriteFile(path, []byte("hello"), 0600))
@@ -336,4 +348,50 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 			t.Fatal("receiver did not request a download destination")
 		}
 	}
+
+	for range 2 {
+		finished := nextTransferOutcome(t, sent)
+		require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
+		require.Equal(t, transfer.TransferSend, finished.Direction)
+		require.Contains(t, ids, finished.TransferId)
+		delete(ids, finished.TransferId)
+
+		finished = nextTransferOutcome(t, received)
+		require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
+		require.Equal(t, transfer.TransferReceive, finished.Direction)
+	}
+
+	sender.appEventManager.CleanUp()
+	receiver.appEventManager.CleanUp()
+	require.Empty(t, sent)
+	require.Empty(t, received)
+}
+
+func TestCanceledReceivePublishesOutcomeWithoutTimeoutAdvisory(t *testing.T) {
+	t.Parallel()
+
+	events := make(chan event.Event, 4)
+	receiver := newLoopbackTestNode(t, func(e event.Event) error {
+		events <- e
+		return nil
+	})
+	sender := newLoopbackTestNode(t, func(event.Event) error { return nil })
+
+	path := filepath.Join(t.TempDir(), "source.txt")
+	require.NoError(t, os.WriteFile(path, []byte("hello"), 0600))
+	_, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), path)
+	require.NoError(t, err)
+
+	request := nextAppEvent(t, events)
+	require.Equal(t, transfer.RequestTransferAcceptanceEvtName, request.Name())
+	approval := request.Payload().(*transfer.RequestTransferAcceptancePayload)
+	require.NoError(t, receiver.CancelReceive(approval.TransferId))
+
+	finished := nextTransferOutcome(t, events)
+	require.Equal(t, approval.TransferId, finished.TransferId)
+	require.Equal(t, transfer.TransferCanceled, finished.Outcome)
+	require.Error(t, receiver.CancelReceive(approval.TransferId))
+
+	receiver.appEventManager.CleanUp()
+	require.Empty(t, events)
 }

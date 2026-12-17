@@ -724,7 +724,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 		})
 	}
 
-	t.Run("times out and emits an event while waiting for acceptance", func(t *testing.T) {
+	t.Run("times out while waiting for acceptance", func(t *testing.T) {
 		t.Parallel()
 
 		events := make(chan event.Event, 1)
@@ -742,17 +742,6 @@ func TestReceiveProcessResponse(t *testing.T) {
 		transfer.id = "transfer-123"
 		transfer.state = receiveProcessingRequest
 		transfer.request = newValidReceiveRequest()
-
-		eventCh := make(chan event.Event, 1)
-		originalEmitEvent := transfer.emitAppEvent
-		transfer.emitAppEvent = func(e event.Event) error {
-			for len(eventCh) > 0 {
-				<-eventCh
-			}
-
-			eventCh <- e
-			return originalEmitEvent(e)
-		}
 
 		type responseResult struct {
 			response        *models.TransferResponse
@@ -773,9 +762,6 @@ func TestReceiveProcessResponse(t *testing.T) {
 		gotEvent := waitForReceiveEvent(t, events)
 		assert.Equal(t, RequestTransferAcceptanceEvtName, gotEvent.Name())
 
-		gotEvent = waitForReceiveEvent(t, events)
-		assert.Equal(t, TransferTimedOutEvtName, gotEvent.Name())
-
 		var result responseResult
 		select {
 		case result = <-resultCh:
@@ -790,7 +776,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 		assert.Equal(t, 1, getAbortCount())
 	})
 
-	t.Run("times out and emits event while waiting for destination", func(t *testing.T) {
+	t.Run("times out while waiting for destination", func(t *testing.T) {
 		t.Parallel()
 
 		events := make(chan event.Event, 2)
@@ -809,17 +795,6 @@ func TestReceiveProcessResponse(t *testing.T) {
 		transfer.state = receiveProcessingRequest
 		transfer.request = newValidReceiveRequest()
 
-		eventCh := make(chan event.Event, 1)
-		originalEmitEvent := transfer.emitAppEvent
-		transfer.emitAppEvent = func(e event.Event) error {
-			for len(eventCh) > 0 {
-				<-eventCh
-			}
-
-			eventCh <- e
-			return originalEmitEvent(e)
-		}
-
 		resultCh := make(chan error, 1)
 		go func() {
 			_, _, err := transfer.processResponse()
@@ -833,9 +808,6 @@ func TestReceiveProcessResponse(t *testing.T) {
 		gotEvent = waitForReceiveEvent(t, events)
 		assert.Equal(t, RequestDownloadDestinationEvtName, gotEvent.Name())
 
-		gotEvent = waitForReceiveEvent(t, events)
-		require.Equal(t, TransferTimedOutEvtName, gotEvent.Name())
-
 		var err error
 		select {
 		case err = <-resultCh:
@@ -846,6 +818,52 @@ func TestReceiveProcessResponse(t *testing.T) {
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		waitForReceiveChannel(t, aborted, "stream abort")
 		assert.Equal(t, 1, getAbortCount())
+	})
+
+	t.Run("cancellation aborts while decision event delivery is blocked", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		stream, _, _, aborted, _ := newReceiveTestStreamWithAbort(nil, nil)
+		delivering := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		defer unblock()
+
+		transfer := newReceiveTestTransferWithContext(
+			stream,
+			func(event.Event) error {
+				close(delivering)
+				<-release
+				return nil
+			},
+			ctx,
+			cancel,
+			receiveStateTestTimeout,
+		)
+		transfer.setId("transfer-123")
+		transfer.state = receiveProcessingRequest
+
+		result := make(chan error, 1)
+		go func() {
+			_, _, err := transfer.processResponse()
+			result <- err
+		}()
+
+		waitForReceiveChannel(t, delivering, "decision event delivery")
+		cancel()
+		waitForReceiveChannel(t, aborted, "stream abort")
+		unblock()
+
+		select {
+		case err := <-result:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(receiveStateTestTimeout):
+			t.Fatal("receive did not finish after event delivery resumed")
+		}
 	})
 
 	t.Run("parent cancellation interrupts approval wait", func(t *testing.T) {

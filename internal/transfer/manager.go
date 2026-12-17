@@ -45,7 +45,7 @@ func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename
 	}
 
 	ctx, cancel := context.WithCancel(m.ctx)
-	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.senderName, m.emitAppEvent, metadata.TransferAcceptTimeout)
+	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.senderName, metadata.TransferAcceptTimeout)
 	id, err := m.register(setupCtx, transfer)
 
 	if err != nil {
@@ -56,8 +56,10 @@ func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename
 	}
 
 	go func() {
-		defer cancel()
 		result := transfer.run()
+		m.unregister(id)
+		cancel()
+
 		m.emitTransferCompletedEvent(
 			SendTransferCompletedEvtName,
 			id,
@@ -97,8 +99,10 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 	}
 
 	go func() {
-		defer cancel()
 		result := transfer.run()
+		m.unregister(id)
+		cancel()
+
 		m.emitTransferCompletedEvent(
 			ReceiveTransferCompletedEvtName,
 			id,
@@ -152,6 +156,13 @@ func (m *Manager) getTransfer(id TransferId) (transfer, bool) {
 
 	transfer, ok := m.transfers[id]
 	return transfer, ok
+}
+
+func (m *Manager) unregister(id TransferId) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	delete(m.transfers, id)
 }
 
 func (m *Manager) getReceiveTransfer(id TransferId, callsite string) (*receive, error) {
