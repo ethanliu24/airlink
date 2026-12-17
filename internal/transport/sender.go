@@ -73,7 +73,7 @@ func (s *sender) Send(
 		return fmt.Errorf("invalid expected peer ID %q: %w", expectedPeerID, err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), maxHandshakeTimeoutSeconds)
+	ctx, cancel := context.WithTimeout(context.Background(), metadata.MaxHandshakeTimeoutSeconds)
 	defer cancel()
 
 	addr := receiverAddr.String()

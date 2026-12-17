@@ -1,5 +1,5 @@
 package metadata
 
-const TransferRequestVersion = 1
+const TransferRequestVersion = uint32(1)
 
-const TransferResponseVersion = 1
+const TransferResponseVersion = uint32(1)
