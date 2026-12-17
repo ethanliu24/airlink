@@ -9,8 +9,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const transferAcceptTimeoutDuration = 5 * time.Minute
-
 type TransferId = string
 
 type TransferStream interface {

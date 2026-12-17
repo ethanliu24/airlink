@@ -866,7 +866,7 @@ func TestSendData(t *testing.T) {
 
 		data := bytes.Repeat(
 			[]byte{0x00, 0x01, 0xFE, 0xFF},
-			fileReadChunkSizeBytes/4+10,
+			metadata.TransferSendBufferBytes/4+10,
 		)
 		reader := newSendTestReader("binary.dat", data)
 		stream, state := newSendTestStream()

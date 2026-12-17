@@ -1146,8 +1146,8 @@ func TestReceiveData(t *testing.T) {
 			size int
 		}{
 			{name: "empty file", size: 0},
-			{name: "exactly one receive buffer", size: receiveBufferSizeBytes},
-			{name: "one byte larger than receive buffer", size: receiveBufferSizeBytes + 1},
+			{name: "exactly one receive buffer", size: metadata.TransferReceiveBufferBytes},
+			{name: "one byte larger than receive buffer", size: metadata.TransferReceiveBufferBytes + 1},
 		} {
 			t.Run(testCase.name, func(t *testing.T) {
 				t.Parallel()

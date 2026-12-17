@@ -27,10 +27,6 @@ const (
 	receiveError             receiveState = "error"
 )
 
-const (
-	receiveBufferSizeBytes = 1024 * 64
-)
-
 type receive struct {
 	id        TransferId
 	setIdOnce sync.Once
@@ -414,7 +410,7 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 
 	totalBytesRead := 0
 	totalBytesWrote := 0
-	buf := make([]byte, receiveBufferSizeBytes)
+	buf := make([]byte, metadata.TransferReceiveBufferBytes)
 
 	for {
 		bytesRead, readErr := r.stream.Read(buf)

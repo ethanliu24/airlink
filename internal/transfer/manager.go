@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"context"
 	"errors"
@@ -37,7 +38,7 @@ func (m *Manager) Send(stream TransferStream, filename string) (TransferId, erro
 	}
 
 	ctx, cancel := context.WithCancel(m.ctx)
-	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.senderName, m.emitAppEvent, transferAcceptTimeoutDuration)
+	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.senderName, m.emitAppEvent, metadata.TransferAcceptTimeout)
 	id, err := m.register(transfer)
 
 	if err != nil {
@@ -74,7 +75,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		m.emitAppEvent,
 		ctx,
 		cancel,
-		transferAcceptTimeoutDuration,
+		metadata.TransferAcceptTimeout,
 		!trusted,
 	)
 

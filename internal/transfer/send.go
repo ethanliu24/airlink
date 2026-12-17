@@ -31,10 +31,7 @@ const (
 	sendError           sendState = "error"
 )
 
-const (
-	mimeDetectionBufferSizeBytes = 512
-	fileReadChunkSizeBytes       = 1024 * 64
-)
+const mimeDetectionBufferSizeBytes = 512
 
 type send struct {
 	id        TransferId
@@ -305,7 +302,7 @@ func (s *send) sendData() error {
 		)
 	}
 
-	buf := make([]byte, fileReadChunkSizeBytes)
+	buf := make([]byte, metadata.TransferSendBufferBytes)
 
 	_, err := io.CopyBuffer(s.stream, s.reader, buf)
 	if err != nil {
