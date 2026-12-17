@@ -77,7 +77,8 @@ func (n *P2PNode) nodeEventHandler() event.EventHandlerFunc {
 	}
 }
 
-// For app level events
+// RegisterEventHandler registers a callback that must return promptly.
+// The callback must not synchronously call Cleanup.
 func (n *P2PNode) RegisterEventHandler(handler event.EventHandlerFunc) error {
 	return n.appEventManager.RegisterEventHandler(handler)
 }
@@ -92,4 +93,8 @@ func (n *P2PNode) SubmitDownloadDestination(id transfer.TransferId, destination 
 
 func (n *P2PNode) SubmitDuplicatedDestinationHandling(id transfer.TransferId, mode file.WriterCommitMode) error {
 	return n.transferManager.SubmitDuplicatedDestinationHandling(id, mode)
+}
+
+func (n *P2PNode) CancelReceive(id transfer.TransferId) error {
+	return n.transferManager.CancelReceive(id)
 }

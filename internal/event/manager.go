@@ -8,32 +8,34 @@ import (
 )
 
 type Manager struct {
-	logger  *slog.Logger
-	bus     *bus
-	handler *handler
+	logger      *slog.Logger
+	bus         *bus
+	handler     *handler
+	knownEvents map[string]struct{}
 
 	startOnce sync.Once
-	stopOnce  sync.Once
 	done      chan struct{}
-
-	mu     sync.RWMutex
-	closed bool
 }
 
 var ErrManagerClosed = errors.New("event manager is closed")
 
 type EmitEventFunc func(Event) error
 
+// EmitEvent waits for the listener to accept the event for dispatch.
 func (m *Manager) EmitEvent(event Event) error {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	if m.closed {
+	if m.bus.isClosed() {
 		return ErrManagerClosed
 	}
 
-	m.bus.addEvent(event)
-	return nil
+	if m.handler.callback() == nil {
+		return ErrHandlerNotRegistered
+	}
+
+	if event == nil {
+		return errors.New("event is nil")
+	}
+
+	return m.bus.addEvent(event)
 }
 
 func (m *Manager) RegisterEventHandler(handler EventHandlerFunc) error {
@@ -43,11 +45,22 @@ func (m *Manager) RegisterEventHandler(handler EventHandlerFunc) error {
 func (m *Manager) listen() {
 	defer close(m.done)
 
-	for event := range m.bus.Events() {
-		// Should not hand this to a go routine for sequential event handling and avoid unbounded events
-		m.handler.handleEvent(event)
-	}
+	for !m.bus.isClosed() {
+		select {
+		case <-m.bus.closing:
+			return
+		case event := <-m.bus.Events():
+			if err := m.handler.handleEvent(event); err != nil {
+				name := event.Name()
+				if _, known := m.knownEvents[name]; !known {
+					name = "unknown"
+				}
 
+				logging.Failure(m.logger, slog.LevelError, "Event handler failed",
+					"dispatch", "event_handler_failed", err, slog.String("event", name))
+			}
+		}
+	}
 }
 
 func (m *Manager) StartListening() {
@@ -57,30 +70,26 @@ func (m *Manager) StartListening() {
 }
 
 func (m *Manager) CleanUp() {
-	// avoids deadlock in the case of initializing a manager then calling clean up right away
-	// StartListening's logic will only execute once
-	m.StartListening()
+	m.bus.cleanUp()
 
-	m.stopOnce.Do(func() {
-		m.mu.Lock()
-		defer m.mu.Unlock()
-
-		m.closed = true
-		m.bus.cleanUp()
+	m.startOnce.Do(func() {
+		close(m.done)
 	})
 
 	<-m.done
 }
 
-func NewManager(logger *slog.Logger) *Manager {
-	bus := newBus()
-	handler := newHandler()
+func NewManager(logger *slog.Logger, eventNames ...string) *Manager {
+	knownEvents := make(map[string]struct{}, len(eventNames))
+	for _, name := range eventNames {
+		knownEvents[name] = struct{}{}
+	}
 
 	return &Manager{
-		logger:  logging.Component(logger, "event"),
-		bus:     bus,
-		handler: handler,
-		done:    make(chan struct{}),
-		closed:  false,
+		logger:      logging.Component(logger, "event"),
+		bus:         newBus(),
+		handler:     &handler{},
+		knownEvents: knownEvents,
+		done:        make(chan struct{}),
 	}
 }

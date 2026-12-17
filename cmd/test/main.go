@@ -1,181 +1,22 @@
 package main
 
 import (
-	"airlink/internal/event"
-	"airlink/internal/file"
 	"airlink/internal/metadata"
 	"airlink/internal/node"
-	"airlink/internal/transfer"
-	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
-	"runtime"
-	"strings"
-	"time"
 )
 
 const LOCAL_IP string = "127.0.0.1"
 const PORT_1 int = 1111
 const PORT_2 int = 2222
-
-func printToTerminal(format string, a ...any) {
-	// Determine the system-specific standard console device
-	ttyDevice := "/dev/tty"
-	if runtime.GOOS == "windows" {
-		ttyDevice = "CON"
-	}
-
-	// Open the terminal device for writing
-	f, err := os.OpenFile(ttyDevice, os.O_WRONLY, 0)
-	if err != nil {
-		// Fallback to stderr if opening the specific TTY device fails
-		fmt.Fprintf(os.Stderr, format, a...)
-		return
-	}
-	defer f.Close()
-
-	fmt.Fprintf(f, format, a...)
-}
-
-func eventHandler(node *node.P2PNode) event.EventHandlerFunc {
-	return func(e event.Event) error {
-		switch e.Name() {
-		case transfer.RequestTransferAcceptanceEvtName:
-			payload := e.Payload().(*transfer.RequestTransferAcceptancePayload)
-			scanner := bufio.NewScanner(os.Stdin)
-
-			printToTerminal("Accept transfer? [y]es, [n]o, accept and [t]rust: ")
-			if scanner.Scan() {
-				input := strings.TrimSpace(scanner.Text())
-
-				decision := transfer.TransferDecline
-				switch strings.ToLower(input) {
-				case "y", "yes", "1":
-					decision = transfer.TransferAccept
-				case "t", "trust":
-					decision = transfer.TransferAcceptAndTrust
-				}
-
-				err := node.SubmitTransferAcceptDecision(payload.TransferId, decision)
-				if err != nil {
-					return err
-				}
-			}
-		case transfer.RequestDownloadDestinationEvtName:
-			payload := e.Payload().(*transfer.RequestDownloadDestinationPayload)
-			scanner := bufio.NewScanner(os.Stdin)
-
-			printToTerminal("Enter destination: ")
-			if scanner.Scan() {
-				input := strings.TrimSpace(scanner.Text())
-
-				destination, err := filepath.Abs(input)
-				if err != nil {
-					return err
-				}
-
-				err = node.SubmitDownloadDestination(payload.TransferId, destination)
-				if err != nil {
-					return err
-				}
-			}
-		case transfer.ReceiveDuplicateFileNameEvtName:
-			payload := e.Payload().(*transfer.ReceiveDuplicateFileNamePayload)
-			scanner := bufio.NewScanner(os.Stdin)
-
-			printToTerminal(
-				"Destination already exists - resolve? [%s/%s/%s] ",
-				file.WriteCommitRaise,
-				file.WriteCommitReplace,
-				file.WriteCommitAbort,
-			)
-
-			if scanner.Scan() {
-				input := strings.TrimSpace(scanner.Text())
-
-				mode, err := file.ParseWriteCommitMode(input)
-				if err != nil {
-					return err
-				}
-
-				err = node.SubmitDuplicatedDestinationHandling(payload.TransferId, mode)
-				if err != nil {
-					return err
-				}
-			}
-		case transfer.TransferTimedOutEvtName:
-			payload := e.Payload().(*transfer.TransferTimedOutPayload)
-			printToTerminal("Transfer timed out - message: %s, id: %s\n", payload.Message, payload.TransferId)
-		default:
-			return fmt.Errorf("unrecognized event name for node: %s", e.Name())
-		}
-
-		return nil
-	}
-}
-
-func startSender(p2pNode *node.P2PNode) {
-	p2pNode.StartPeerDiscovery(1 * time.Second)
-	defer p2pNode.StopPeerDiscovery()
-
-	go func() {
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
-
-		fmt.Println("Peers: ")
-		for range ticker.C {
-			for _, record := range p2pNode.GetPeers() {
-				peer := record.Peer
-				fmt.Printf(
-					"| %s: %s | ID: %s | First seen: %s | Last seen: %s |\n",
-					peer.Name,
-					peer.Address,
-					peer.Id,
-					record.FirstSeenAt,
-					record.LastSeenAt,
-				)
-			}
-		}
-	}()
-
-	for {
-		printToTerminal("Enter file path: ")
-		reader := bufio.NewReader(os.Stdin)
-		input, _ := reader.ReadString('\n')
-		userInput := strings.TrimSpace(input)
-
-		switch userInput {
-		case "q", "quit", "exit":
-			os.Exit(0)
-		}
-
-		printToTerminal("Enter peer IP:PORT: ")
-		input, _ = reader.ReadString('\n')
-		receiverAddr, err := net.ResolveUDPAddr("udp", strings.TrimSpace(input))
-		if err != nil {
-			fmt.Printf("Invalid peer address: %v\n", err)
-			continue
-		}
-
-		printToTerminal("Enter expected peer ID: ")
-		input, _ = reader.ReadString('\n')
-		err = p2pNode.SendFile(strings.TrimSpace(input), receiverAddr, userInput)
-		if err != nil {
-			fmt.Printf("send file err: %v\n", err)
-			continue
-		}
-	}
-}
-
-func startReceiver() {
-	select {}
-}
 
 func checkIdentity(dir, backend string) error {
 	fmt.Printf("Backend: %s\nProfile directory: %s\n", backend, dir)
@@ -291,7 +132,16 @@ func run() error {
 
 	defer node.Cleanup()
 
-	err = node.RegisterEventHandler(eventHandler(node))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	out := openPromptOutput()
+	if out != os.Stderr {
+		defer out.Close()
+	}
+
+	console := newPromptConsole(out, os.Stdout)
+	err = node.RegisterEventHandler(console.eventHandler(node))
 	if err != nil {
 		return fmt.Errorf("node event handler registration failed: %w", err)
 	}
@@ -302,11 +152,7 @@ func run() error {
 	}
 
 	fmt.Printf("%s listening on %s\nProfile directory: %s\nNode ID: %s\n", role, listeningAddr, dir, node.NodeID())
-	if *isSender {
-		startSender(node)
-	} else {
-		startReceiver()
-	}
+	console.run(ctx, os.Stdin, node, *isSender)
 
 	return nil
 }

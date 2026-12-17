@@ -8,12 +8,14 @@ const RequestTransferAcceptanceEvtName = moduleEventPrefix + "." + "requestTrans
 
 type RequestTransferAcceptancePayload struct {
 	TransferId TransferId
+	Done       <-chan struct{}
 }
 
 const RequestDownloadDestinationEvtName = moduleEventPrefix + "." + "requestDownloadDestination"
 
 type RequestDownloadDestinationPayload struct {
 	TransferId TransferId
+	Done       <-chan struct{}
 }
 
 const TransferTimedOutEvtName = moduleEventPrefix + "." + "timedOut"
@@ -28,6 +30,7 @@ const ReceiveDuplicateFileNameEvtName = moduleEventPrefix + "." + "duplicateFile
 type ReceiveDuplicateFileNamePayload struct {
 	TransferId      TransferId
 	DestinationPath string
+	Done            <-chan struct{}
 }
 
 const SendTransferCompletedEvtName = moduleEventPrefix + "." + "SendTransferCompleted"

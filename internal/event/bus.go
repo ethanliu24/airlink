@@ -1,24 +1,48 @@
 package event
 
+import "sync"
+
 type bus struct {
-	queue chan Event
+	queue    chan Event
+	closing  chan struct{}
+	stopOnce sync.Once
 }
 
-func (b *bus) addEvent(event Event) {
-	b.queue <- event
+func (b *bus) isClosed() bool {
+	select {
+	case <-b.closing:
+		return true
+	default:
+		return false
+	}
 }
 
-func (b *bus) Events() chan Event {
+func (b *bus) addEvent(event Event) error {
+	if b.isClosed() {
+		return ErrManagerClosed
+	}
+
+	select {
+	case b.queue <- event:
+		return nil
+	case <-b.closing:
+		return ErrManagerClosed
+	}
+}
+
+func (b *bus) Events() <-chan Event {
 	return b.queue
 }
 
 func (b *bus) cleanUp() {
-	close(b.queue)
+	b.stopOnce.Do(func() {
+		close(b.closing)
+	})
 }
 
-// TODO Add size cap for safety, need to modify addEvent with select statement for non blocking
 func newBus() *bus {
 	return &bus{
-		queue: make(chan Event),
+		queue:   make(chan Event),
+		closing: make(chan struct{}),
 	}
 }

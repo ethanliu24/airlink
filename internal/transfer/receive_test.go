@@ -402,7 +402,7 @@ func TestReceiveRequestUserTransferAcceptance(t *testing.T) {
 
 		id := TransferId("transfer-123")
 
-		err := transfer.requestUserTransferAcceptance(id)
+		err := transfer.requestUserTransferAcceptance(id, nil)
 
 		require.NoError(t, err)
 		require.NotNil(t, emitted)
@@ -425,7 +425,7 @@ func TestReceiveRequestUserTransferAcceptance(t *testing.T) {
 			return expectedErr
 		}
 
-		err := transfer.requestUserTransferAcceptance("transfer-123")
+		err := transfer.requestUserTransferAcceptance("transfer-123", nil)
 
 		require.ErrorIs(t, err, expectedErr)
 	})
@@ -492,7 +492,7 @@ func TestReceiveRequestDownloadDestination(t *testing.T) {
 
 		id := TransferId("transfer-123")
 
-		err := transfer.requestDownloadDestination(id)
+		err := transfer.requestDownloadDestination(id, nil)
 
 		require.NoError(t, err)
 		require.NotNil(t, emitted)
@@ -515,7 +515,7 @@ func TestReceiveRequestDownloadDestination(t *testing.T) {
 			return expectedErr
 		}
 
-		err := transfer.requestDownloadDestination("transfer-123")
+		err := transfer.requestDownloadDestination("transfer-123", nil)
 
 		require.ErrorIs(t, err, expectedErr)
 	})
@@ -889,6 +889,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 
 		waitForReceiveChannel(t, aborted, "stream abort")
 		assert.Equal(t, 1, getAbortCount())
+		assert.Empty(t, events)
 	})
 
 	t.Run("parent cancellation interrupts destination wait", func(t *testing.T) {
@@ -936,6 +937,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 
 		waitForReceiveChannel(t, aborted, "stream abort")
 		assert.Equal(t, 1, getAbortCount())
+		assert.Empty(t, events)
 	})
 
 	t.Run("invalid state", func(t *testing.T) {

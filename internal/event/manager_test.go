@@ -1,7 +1,11 @@
 package event
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -329,9 +333,177 @@ func TestRegisterEventHandler(t *testing.T) {
 		event, err := NewEvent("test", &testEventPayload{})
 		require.NoError(t, err)
 
-		err = manager.handler.handle(event)
+		err = manager.handler.handleEvent(event)
 
 		require.NoError(t, err)
 		assert.Equal(t, 1, <-buf)
 	})
+}
+
+func TestFailedHandlerDoesNotStopDispatch(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil)).With("manager_role", "app")
+	manager := NewManager(logger, "known.failure")
+	delivered := make(chan struct{})
+
+	require.NoError(t, manager.RegisterEventHandler(func(e Event) error {
+		if e.Name() == "next" {
+			close(delivered)
+			return nil
+		}
+
+		return errors.New("private handler error")
+	}))
+
+	manager.StartListening()
+	defer manager.CleanUp()
+
+	require.NoError(t, manager.EmitEvent(newTestEvent(t, "known.failure")))
+	require.NoError(t, manager.EmitEvent(newTestEvent(t, "private event name")))
+	require.NoError(t, manager.EmitEvent(newTestEvent(t, "next")))
+
+	select {
+	case <-delivered:
+	case <-time.After(managerTestTimeout):
+		t.Fatal("subsequent event was not handled")
+	}
+
+	manager.CleanUp()
+
+	decoder := json.NewDecoder(&output)
+	for _, name := range []string{"known.failure", "unknown"} {
+		var record map[string]any
+		require.NoError(t, decoder.Decode(&record))
+		assert.Equal(t, "ERROR", record["level"])
+		assert.Equal(t, "app", record["manager_role"])
+		assert.Equal(t, "event", record["component"])
+		assert.Equal(t, "dispatch", record["op"])
+		assert.Equal(t, "event_handler_failed", record["code"])
+		assert.Equal(t, name, record["event"])
+		assert.NotContains(t, record, "err")
+	}
+
+	require.ErrorIs(t, decoder.Decode(new(any)), io.EOF)
+}
+
+func TestManagerRegistrationDuringDispatch(t *testing.T) {
+	t.Parallel()
+
+	manager := NewManager(nil)
+	manager.StartListening()
+	defer manager.CleanUp()
+
+	message := newTestEvent(t, "test")
+	require.ErrorIs(t, manager.EmitEvent(message), ErrHandlerNotRegistered)
+	require.Error(t, manager.RegisterEventHandler(nil))
+
+	handled := make(chan struct{})
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	emitted := make(chan error, 1)
+
+	for range 2 {
+		go func() {
+			<-start
+			results <- manager.RegisterEventHandler(func(Event) error {
+				select {
+				case <-handled:
+				default:
+					close(handled)
+				}
+				return nil
+			})
+		}()
+	}
+
+	go func() {
+		<-start
+		emitted <- manager.EmitEvent(message)
+	}()
+
+	close(start)
+
+	var registered int
+	for range 2 {
+		select {
+		case err := <-results:
+			if err == nil {
+				registered++
+			}
+		case <-time.After(managerTestTimeout):
+			t.Fatal("registration did not finish")
+		}
+	}
+
+	require.Equal(t, 1, registered)
+	select {
+	case err := <-emitted:
+		if errors.Is(err, ErrHandlerNotRegistered) {
+			require.NoError(t, manager.EmitEvent(message))
+		} else {
+			require.NoError(t, err)
+		}
+	case <-time.After(managerTestTimeout):
+		t.Fatal("emission did not finish")
+	}
+
+	select {
+	case <-handled:
+	case <-time.After(managerTestTimeout):
+		t.Fatal("registered callback did not run")
+	}
+}
+
+func TestCleanupReleasesEmitterBeforeActiveHandlerReturns(t *testing.T) {
+	t.Parallel()
+
+	manager := NewManager(nil)
+	handlerStarted := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+
+	require.NoError(t, manager.RegisterEventHandler(func(Event) error {
+		close(handlerStarted)
+		<-release
+		return nil
+	}))
+
+	manager.StartListening()
+	message := newTestEvent(t, "test")
+	require.NoError(t, manager.EmitEvent(message))
+
+	select {
+	case <-handlerStarted:
+	case <-time.After(managerTestTimeout):
+		t.Fatal("handler did not start")
+	}
+
+	publishing := make(chan struct{})
+	emitted := make(chan error, 1)
+	go func() {
+		close(publishing)
+		emitted <- manager.EmitEvent(message)
+	}()
+
+	<-publishing
+	cleaned := make(chan struct{})
+	go func() {
+		manager.CleanUp()
+		close(cleaned)
+	}()
+
+	select {
+	case err := <-emitted:
+		require.ErrorIs(t, err, ErrManagerClosed)
+	case <-time.After(managerTestTimeout):
+		t.Fatal("shutdown did not release the emitter")
+	}
+
+	select {
+	case <-cleaned:
+		t.Fatal("cleanup returned before the active handler")
+	default:
+	}
 }

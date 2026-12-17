@@ -184,6 +184,17 @@ func (m *Manager) SubmitDuplicatedDestinationHandling(id TransferId, mode file.W
 	return nil
 }
 
+func (m *Manager) CancelReceive(id TransferId) error {
+	transfer, err := m.getReceiveTransfer(id, "CancelReceive")
+	if err != nil {
+		return err
+	}
+
+	transfer.cancel()
+
+	return nil
+}
+
 func (m *Manager) emitTransferCompletedEvent(name string, id TransferId, direction string, payload any) {
 	completed, err := event.NewEvent(name, payload)
 	if err == nil {
