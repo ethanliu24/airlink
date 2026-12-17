@@ -148,6 +148,7 @@ func newP2PNode(
 	quicTransport := &quic.Transport{Conn: udpConn}
 	transferManager := transfer.NewManager(
 		boundAddr,
+		profile.DisplayName,
 		openReader,
 		appEventManager.EmitEvent,
 		nodeEventManager.EmitEvent,

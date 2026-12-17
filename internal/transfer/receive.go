@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"airlink/internal/transfer/models"
 	"airlink/internal/wire"
 	"context"
@@ -311,16 +312,17 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 
 	r.decision = decision
 	accepted := decision == TransferAccept || decision == TransferAcceptAndTrust
+	response := &models.TransferResponse{
+		Id:              r.request.Id,
+		ProtocolVersion: metadata.TransferResponseVersion,
+		Accepted:        accepted,
+	}
 	if !accepted {
 		if err := stopAbortAndWait(); err != nil {
 			return nil, "", fmt.Errorf("waiting for transfer acceptance: %w", err)
 		}
 
-		return &models.TransferResponse{
-			Id:           r.request.Id,
-			Accepted:     false,
-			RejectReason: nil,
-		}, "", nil
+		return response, "", nil
 	}
 
 	if err := r.requestDownloadDestination(r.getId()); err != nil {
@@ -341,11 +343,7 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		return nil, "", fmt.Errorf("waiting for download destination: %w", err)
 	}
 
-	return &models.TransferResponse{
-		Id:           r.request.Id,
-		Accepted:     accepted,
-		RejectReason: nil,
-	}, destination, nil
+	return response, destination, nil
 }
 
 func (r *receive) sendResponse() error {

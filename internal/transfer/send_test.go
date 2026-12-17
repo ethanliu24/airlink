@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"airlink/internal/transfer/models"
 	"airlink/internal/wire"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const testSenderName = "Studio Mac"
 const testAcceptWaitTimeout = 100 * time.Millisecond
 
 var errSendTestStreamAborted = errors.New("send test stream aborted")
@@ -344,6 +346,7 @@ func newTestSender(reader file.Reader) *send {
 		reader,
 		stream,
 		sendTestAddr(),
+		testSenderName,
 		emitEvent,
 		testAcceptWaitTimeout,
 	)
@@ -364,6 +367,7 @@ func newTestSenderWithStream(
 		reader,
 		stream,
 		sendTestAddr(),
+		testSenderName,
 		emitEvent,
 		timeout,
 	)
@@ -518,9 +522,9 @@ func TestInitRequest(t *testing.T) {
 		assert.Equal(t, "image/png", request.GetMime())
 		assert.Equal(t, "192.0.2.10", request.GetSenderIp())
 
-		assert.Equal(t, senderName, request.GetSenderName())
-		assert.Equal(t, clientName, request.GetClientName())
-		assert.Equal(t, clientVersion, request.GetClientVersion())
+		assert.Equal(t, testSenderName, request.GetSenderName())
+		assert.Equal(t, metadata.AppName, request.GetClientName())
+		assert.Equal(t, metadata.NodeVersion, request.GetClientVersion())
 
 		require.NotNil(t, request.GetModifiedAt())
 		assert.Equal(t, reader.stat.ModTime(), request.GetModifiedAt().AsTime())
@@ -584,6 +588,7 @@ func TestInitRequest(t *testing.T) {
 			reader,
 			stream,
 			invalidAddr,
+			testSenderName,
 			emitEvent,
 			testAcceptWaitTimeout,
 		)

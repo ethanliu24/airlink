@@ -9,12 +9,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const (
-	transferAcceptTimeoutDuration = 5 * time.Minute
-	senderName                    = "Bob"     // TODO handle this more properly
-	clientName                    = "airlink" // TODO handle this more properly
-	clientVersion                 = "0.0.1"   // TODO handle this more properly
-)
+const transferAcceptTimeoutDuration = 5 * time.Minute
 
 type TransferId = string
 

@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"airlink/internal/transfer/models"
 	"airlink/internal/wire"
 	"context"
@@ -50,6 +51,7 @@ type send struct {
 
 	emitAppEvent         event.EmitEventFunc
 	senderAddr           net.Addr
+	senderName           string
 	acceptWaitTimeoutDur time.Duration
 	consumed             bool
 }
@@ -206,17 +208,18 @@ func (s *send) initRequest() (*models.TransferRequest, error) {
 	}
 
 	return &models.TransferRequest{
-		Id:            uuid.String(),
-		Filename:      stat.Name(),
-		Extension:     filepath.Ext(stat.Name()),
-		FileSize:      uint64(stat.Size()),
-		CreatedAt:     timestamppb.New(stat.ModTime()), // omit CreatedAt until you implement platform-specific retrieval
-		ModifiedAt:    timestamppb.New(stat.ModTime()),
-		Mime:          mimeType,
-		SenderIp:      host,
-		SenderName:    senderName,
-		ClientName:    clientName,
-		ClientVersion: clientVersion,
+		Id:              uuid.String(),
+		ProtocolVersion: metadata.TransferRequestVersion,
+		Filename:        stat.Name(),
+		Extension:       filepath.Ext(stat.Name()),
+		FileSize:        uint64(stat.Size()),
+		CreatedAt:       timestamppb.New(stat.ModTime()), // omit CreatedAt until you implement platform-specific retrieval
+		ModifiedAt:      timestamppb.New(stat.ModTime()),
+		Mime:            mimeType,
+		SenderIp:        host,
+		SenderName:      s.senderName,
+		ClientName:      metadata.AppName,
+		ClientVersion:   metadata.NodeVersion,
 	}, nil
 }
 
@@ -318,6 +321,7 @@ func newSendTransfer(
 	reader file.Reader,
 	stream TransferStream,
 	senderAddr net.Addr,
+	senderName string,
 	emitAppEvent event.EmitEventFunc,
 	acceptWaitTimeoutDur time.Duration,
 ) *send {
@@ -329,6 +333,7 @@ func newSendTransfer(
 		ctx:                  ctx,
 		emitAppEvent:         emitAppEvent,
 		senderAddr:           senderAddr,
+		senderName:           senderName,
 		acceptWaitTimeoutDur: acceptWaitTimeoutDur,
 		consumed:             false,
 	}
