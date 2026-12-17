@@ -127,13 +127,15 @@ func TestNewP2PNodeInternal(t *testing.T) {
 		addr, err := CreateUDPAddress(nodeTestIP, 1234)
 		require.NoError(t, err)
 
-		node, err := newP2PNode(addr, testDocuments(t), mockListen, mockOpenReader, newNoopMDNSDiscovery)
+		docs, err := openDocumentsIn(t.TempDir(), "file")
 		require.NoError(t, err)
+		node, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery)
+		require.NoError(t, err)
+		t.Cleanup(node.Cleanup)
 
 		assert.Equal(t, fmt.Sprintf("%s:1234", nodeTestIP), node.addr.String())
-
-		t.Cleanup(func() {
-			node.Cleanup()
-		})
+		require.NotNil(t, node.trustedPeersDocument)
+		require.Same(t, docs.trustedPeers, node.trustedPeersDocument)
+		require.False(t, node.trustedPeersDocument.Exists())
 	})
 }
