@@ -132,13 +132,19 @@ func (m *Manager) getReceiveTransfer(id TransferId, callsite string) (*receive, 
 	return transfer, nil
 }
 
-func (m *Manager) SubmitTransferAcceptDecision(id TransferId, accepted bool) error {
+func (m *Manager) SubmitTransferAcceptDecision(id TransferId, decision TransferAcceptDecision) error {
+	switch decision {
+	case TransferDecline, TransferAccept, TransferAcceptAndTrust:
+	default:
+		return fmt.Errorf("invalid transfer acceptance decision: %d", decision)
+	}
+
 	transfer, err := m.getReceiveTransfer(id, "SubmitTransferAcceptDecision")
 	if err != nil {
 		return err
 	}
 
-	transfer.userTransferAcceptanceDecision(accepted)
+	transfer.userTransferAcceptanceDecision(decision)
 	return nil
 }
 

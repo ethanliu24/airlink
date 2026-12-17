@@ -591,12 +591,14 @@ func TestManagerReceiveCompletion(t *testing.T) {
 	const fileData = "hello world"
 	for _, tc := range []struct {
 		name     string
+		decision TransferAcceptDecision
 		accepted bool
 		data     string
 	}{
-		{name: "committed file", accepted: true, data: fileData},
-		{name: "rejected", accepted: false, data: fileData},
-		{name: "truncated file", accepted: true, data: "hello"},
+		{name: "accept once", decision: TransferAccept, accepted: true, data: fileData},
+		{name: "accept and trust", decision: TransferAcceptAndTrust, accepted: true, data: fileData},
+		{name: "decline", decision: TransferDecline, data: fileData},
+		{name: "accept and trust with truncated file", decision: TransferAcceptAndTrust, accepted: true, data: "hello"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -638,7 +640,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			assert.Equal(t, RequestTransferAcceptanceEvtName, approval.Name())
 			assert.Equal(t, &RequestTransferAcceptancePayload{TransferId: id}, approval.Payload())
 			assert.Empty(t, nodeEvents)
-			require.NoError(t, manager.SubmitTransferAcceptDecision(id, tc.accepted))
+			require.NoError(t, manager.SubmitTransferAcceptDecision(id, tc.decision))
 
 			destination := filepath.Join(t.TempDir(), "received.txt")
 			if tc.accepted {
@@ -657,6 +659,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			assert.Same(t, peer, payload.Peer)
 			result, ok := payload.Result.(*ReceiveResult)
 			require.True(t, ok)
+			assert.Equal(t, tc.decision, result.AcceptDecision)
 			assert.Equal(t, request.GetId(), result.Request.GetId())
 			require.NotNil(t, result.Response)
 			assert.Equal(t, tc.accepted, result.Response.GetAccepted())
@@ -774,7 +777,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		t.Parallel()
 
 		receiveTransfer := &receive{
-			acceptTransfer: make(chan bool, 1),
+			acceptTransferDecision: make(chan TransferAcceptDecision, 1),
 		}
 
 		manager := &Manager{
@@ -783,16 +786,16 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 			},
 		}
 
-		err := manager.SubmitTransferAcceptDecision(id, true)
+		err := manager.SubmitTransferAcceptDecision(id, TransferAccept)
 
 		require.NoError(t, err)
 
-		accepted, ok := <-receiveTransfer.acceptTransfer
+		decision, ok := <-receiveTransfer.acceptTransferDecision
 
 		require.True(t, ok)
-		assert.True(t, accepted)
+		assert.Equal(t, TransferAccept, decision)
 
-		_, ok = <-receiveTransfer.acceptTransfer
+		_, ok = <-receiveTransfer.acceptTransferDecision
 		assert.False(t, ok, "acceptance channel should be closed")
 	})
 
@@ -800,7 +803,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		t.Parallel()
 
 		receiveTransfer := &receive{
-			acceptTransfer: make(chan bool, 1),
+			acceptTransferDecision: make(chan TransferAcceptDecision, 1),
 		}
 
 		manager := &Manager{
@@ -809,14 +812,14 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 			},
 		}
 
-		err := manager.SubmitTransferAcceptDecision(id, false)
+		err := manager.SubmitTransferAcceptDecision(id, TransferDecline)
 
 		require.NoError(t, err)
 
-		accepted, ok := <-receiveTransfer.acceptTransfer
+		decision, ok := <-receiveTransfer.acceptTransferDecision
 
 		require.True(t, ok)
-		assert.False(t, accepted)
+		assert.Equal(t, TransferDecline, decision)
 	})
 
 	t.Run("transfer does not exist", func(t *testing.T) {
@@ -826,7 +829,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 			transfers: make(map[string]transfer),
 		}
 
-		err := manager.SubmitTransferAcceptDecision(id, true)
+		err := manager.SubmitTransferAcceptDecision(id, TransferAccept)
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "receive transfer does not exist")
@@ -841,7 +844,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 			},
 		}
 
-		err := manager.SubmitTransferAcceptDecision(id, true)
+		err := manager.SubmitTransferAcceptDecision(id, TransferAccept)
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "transfer is not a receive transfer")
@@ -851,7 +854,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		t.Parallel()
 
 		receiveTransfer := &receive{
-			acceptTransfer: make(chan bool, 1),
+			acceptTransferDecision: make(chan TransferAcceptDecision, 1),
 		}
 
 		manager := &Manager{
@@ -860,13 +863,34 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 			},
 		}
 
-		require.NoError(t, manager.SubmitTransferAcceptDecision(id, false))
-		require.NoError(t, manager.SubmitTransferAcceptDecision(id, true))
+		require.NoError(t, manager.SubmitTransferAcceptDecision(id, TransferDecline))
+		require.NoError(t, manager.SubmitTransferAcceptDecision(id, TransferAccept))
 
-		accepted, ok := <-receiveTransfer.acceptTransfer
+		decision, ok := <-receiveTransfer.acceptTransferDecision
 
 		require.True(t, ok)
-		assert.False(t, accepted)
+		assert.Equal(t, TransferDecline, decision)
+	})
+
+	t.Run("invalid decisions leave the receiver waiting for a valid decision", func(t *testing.T) {
+		t.Parallel()
+
+		receiveTransfer := &receive{
+			acceptTransferDecision: make(chan TransferAcceptDecision, 1),
+		}
+		manager := &Manager{transfers: map[string]transfer{id: receiveTransfer}}
+
+		for _, invalid := range []TransferAcceptDecision{-1, TransferAcceptAndTrust + 1} {
+			require.ErrorContains(t, manager.SubmitTransferAcceptDecision(id, invalid), "invalid transfer acceptance decision")
+		}
+		require.Empty(t, receiveTransfer.acceptTransferDecision)
+
+		require.NoError(t, manager.SubmitTransferAcceptDecision(id, TransferAcceptAndTrust))
+		decision, ok := <-receiveTransfer.acceptTransferDecision
+		require.True(t, ok)
+		assert.Equal(t, TransferAcceptAndTrust, decision)
+		_, ok = <-receiveTransfer.acceptTransferDecision
+		assert.False(t, ok, "acceptance channel should be closed")
 	})
 }
 
