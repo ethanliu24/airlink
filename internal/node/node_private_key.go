@@ -58,7 +58,7 @@ func openPrivateKeyStore(dir, backend string) (privateKeyStore, error) {
 		// The lookup must work before a node UUID exists.
 		return &keyringStore{
 			dir:     dir,
-			account: fmt.Sprintf("identity-%x", sha256.Sum256([]byte(dir))),
+			account: fmt.Sprintf("%s%x", metadata.KeyringAccountPrefix, sha256.Sum256([]byte(dir))),
 			get:     keyring.Get,
 			set:     keyring.Set,
 		}, nil
@@ -102,8 +102,6 @@ func (s *pemStore) Save(identity *security.Identity) error {
 	return s.doc.Create(&pem.Block{Type: privateKeyBlock, Bytes: der})
 }
 
-const keyringService = "Airlink"
-
 type keyringStore struct {
 	dir, account string
 	get          func(service, account string) (string, error)
@@ -111,7 +109,7 @@ type keyringStore struct {
 }
 
 func (s *keyringStore) Load() (*security.Identity, error) {
-	value, err := s.get(keyringService, s.account)
+	value, err := s.get(metadata.KeyringService, s.account)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil, ErrPrivateKeyNotFound
 	}
@@ -138,7 +136,7 @@ func (s *keyringStore) Save(identity *security.Identity) (err error) {
 	if err := os.MkdirAll(s.dir, 0700); err != nil {
 		return err
 	}
-	lock := filepath.Join(s.dir, "private_key.lock")
+	lock := filepath.Join(s.dir, metadata.PrivateKeyLockName)
 	if err := os.Mkdir(lock, 0700); err != nil {
 		if errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("identity key creation locked at %q", lock)
@@ -149,7 +147,7 @@ func (s *keyringStore) Save(identity *security.Identity) (err error) {
 		err = errors.Join(err, os.Remove(lock))
 	}()
 
-	_, err = s.get(keyringService, s.account)
+	_, err = s.get(metadata.KeyringService, s.account)
 	if err == nil {
 		return os.ErrExist
 	}
@@ -158,11 +156,11 @@ func (s *keyringStore) Save(identity *security.Identity) (err error) {
 	}
 
 	value := base64.StdEncoding.EncodeToString(der)
-	if err := s.set(keyringService, s.account, value); err != nil {
+	if err := s.set(metadata.KeyringService, s.account, value); err != nil {
 		return fmt.Errorf("save identity key to keyring: %w", err)
 	}
 	// A dismissed native prompt may leave the entry unwritten.
-	saved, err := s.get(keyringService, s.account)
+	saved, err := s.get(metadata.KeyringService, s.account)
 	if err != nil {
 		return fmt.Errorf("verify saved keyring identity: %w", err)
 	}

@@ -68,7 +68,7 @@ func getQuicConfig() *quic.Config {
 }
 
 func NewP2PNode(addr *net.UDPAddr) (*P2PNode, error) {
-	keyStore := os.Getenv("AIRLINK_KEY_STORE")
+	keyStore := os.Getenv(metadata.KeyStoreEnvVar)
 	docs, err := openDocuments(keyStore)
 	if err != nil {
 		return nil, err
@@ -87,18 +87,18 @@ func NewP2PNodeIn(addr *net.UDPAddr, dir, keyStore string) (*P2PNode, error) {
 }
 
 func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId, displayName string) (discovery.Discovery, error) {
-	uniqueInstanceName := "Airlink-" + string(id)
+	uniqueInstanceName := metadata.MDNSInstancePrefix + string(id)
 
 	info := []string{
-		discovery.MDNSPeerIDTXTKey + "=" + string(id),
-		discovery.MDNSPeerNameTXTKey + "=" + displayName,
-		discovery.MDNSProtocolVersionTXTKey + "=" + discovery.AirlinkProtocolVersion,
+		metadata.MDNSPeerIDTXTKey + "=" + string(id),
+		metadata.MDNSPeerNameTXTKey + "=" + displayName,
+		metadata.MDNSProtocolVersionTXTKey + "=" + metadata.MDNSProtocolVersion,
 	}
 
 	return discovery.NewMDNSDiscovery(
 		uniqueInstanceName,
-		discovery.MDNSServiceName,
-		discovery.MDNSDomainName,
+		metadata.MDNSServiceName,
+		metadata.MDNSDomainName,
 		"", // Let the library determine the host FQDN.
 		addr.Port,
 		[]net.IP{addr.IP}, // Advertise the actual listening IP.

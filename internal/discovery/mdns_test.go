@@ -23,9 +23,9 @@ func (s *mockMDNSServer) Shutdown() error {
 
 func validMDNSInfo(id string) []string {
 	return []string{
-		MDNSPeerIDTXTKey + "=" + id,
-		MDNSPeerNameTXTKey + "=SomeDevice",
-		MDNSProtocolVersionTXTKey + "=" + AirlinkProtocolVersion,
+		metadata.MDNSPeerIDTXTKey + "=" + id,
+		metadata.MDNSPeerNameTXTKey + "=SomeDevice",
+		metadata.MDNSProtocolVersionTXTKey + "=" + metadata.MDNSProtocolVersion,
 	}
 }
 
@@ -94,7 +94,7 @@ func TestMDNSDiscoveryDiscoverConvertsEntriesToPeers(t *testing.T) {
 		&mdns.MDNSService{},
 		nil,
 		func(service string, entries chan *MDNSServiceEntry) error {
-			assert.Equal(t, MDNSServiceName, service)
+			assert.Equal(t, metadata.MDNSServiceName, service)
 
 			entries <- &MDNSServiceEntry{
 				Name:       "Airlink-peer-123._airlink._udp.local.",
@@ -211,7 +211,7 @@ func TestMDNSDiscoveryDiscoverFiltersEntriesByService(t *testing.T) {
 		&mdns.MDNSService{},
 		nil,
 		func(service string, entries chan *MDNSServiceEntry) error {
-			assert.Equal(t, MDNSServiceName, service)
+			assert.Equal(t, metadata.MDNSServiceName, service)
 
 			entries <- nil
 
@@ -308,7 +308,7 @@ func TestMDNSEntryToPeerRejectsMissingOrInvalidMetadata(t *testing.T) {
 				AddrV4: net.ParseIP("192.0.2.10"),
 				Port:   1111,
 				InfoFields: []string{
-					MDNSProtocolVersionTXTKey + "=" + AirlinkProtocolVersion,
+					metadata.MDNSProtocolVersionTXTKey + "=" + metadata.MDNSProtocolVersion,
 				},
 			},
 		},
@@ -328,8 +328,8 @@ func TestMDNSEntryToPeerRejectsMissingOrInvalidMetadata(t *testing.T) {
 				AddrV4: net.ParseIP("192.0.2.10"),
 				Port:   1111,
 				InfoFields: []string{
-					MDNSPeerIDTXTKey + "=peer-123",
-					MDNSProtocolVersionTXTKey + "=999",
+					metadata.MDNSPeerIDTXTKey + "=peer-123",
+					metadata.MDNSProtocolVersionTXTKey + "=999",
 				},
 			},
 		},

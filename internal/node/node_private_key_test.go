@@ -88,7 +88,7 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 					require.Zero(t, info.Mode().Perm()&0077)
 				}
 			} else {
-				value, err := keyring.Get("Airlink", store.(*keyringStore).account)
+				value, err := keyring.Get(metadata.KeyringService, store.(*keyringStore).account)
 				require.NoError(t, err)
 				require.True(t, value == base64.StdEncoding.EncodeToString(der))
 				separate, err := openPrivateKeyStore(t.TempDir(), "keyring")
@@ -168,7 +168,7 @@ func TestKeyringFailures(t *testing.T) {
 			}
 			require.ErrorIs(t, store.Save(identity), test.saveErr)
 			require.NoFileExists(t, filepath.Join(dir, metadata.PrivateKeyDocumentName))
-			require.NoDirExists(t, filepath.Join(dir, "private_key.lock"))
+			require.NoDirExists(t, filepath.Join(dir, metadata.PrivateKeyLockName))
 		})
 	}
 }
@@ -187,5 +187,5 @@ func TestKeyringSaveExcludesOtherWritersAndChecksResult(t *testing.T) {
 		},
 	}
 	require.ErrorIs(t, store.Save(identity), keyring.ErrNotFound)
-	require.NoDirExists(t, filepath.Join(dir, "private_key.lock"))
+	require.NoDirExists(t, filepath.Join(dir, metadata.PrivateKeyLockName))
 }

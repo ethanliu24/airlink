@@ -17,17 +17,6 @@ var (
 	ErrMDNSDiscoveryStarted = errors.New("mdns discovery is already started")
 )
 
-const (
-	MDNSServiceName           = "_airlink._udp"
-	MDNSDomainName            = "local."
-	MDNSPeerIDTXTKey          = "airlink-id"
-	MDNSProtocolVersionTXTKey = "airlink-mdns-version"
-	MDNSPeerNameTXTKey        = "airlink-name"
-	AirlinkProtocolVersion    = "1" // TODO unify this version thing somewhere
-
-	mdnsEntriesBufferSize = 64 // TODO make this configurable and changable during runtime
-)
-
 type DiscoverMDNSFunc func(*net.UDPAddr, metadata.PeerId, string) (Discovery, error)
 
 type mdnsServer interface {
@@ -87,11 +76,11 @@ func (d *MDNSDiscovery) Stop() error {
 }
 
 func (d *MDNSDiscovery) Discover() ([]Peer, error) {
-	entries := make(chan *MDNSServiceEntry, mdnsEntriesBufferSize)
+	entries := make(chan *MDNSServiceEntry, metadata.MDNSEntriesDefaultBufferSize)
 	lookupDone := make(chan error, 1)
 
 	go func() {
-		err := d.lookup(MDNSServiceName, entries)
+		err := d.lookup(metadata.MDNSServiceName, entries)
 		close(entries)
 		lookupDone <- err
 	}()
@@ -140,9 +129,9 @@ func isAirlinkServiceEntry(name string) bool {
 	)
 
 	serviceSuffix := "." +
-		strings.TrimSuffix(strings.ToLower(MDNSServiceName), ".") +
+		strings.TrimSuffix(strings.ToLower(metadata.MDNSServiceName), ".") +
 		"." +
-		strings.TrimSuffix(strings.ToLower(MDNSDomainName), ".")
+		strings.TrimSuffix(strings.ToLower(metadata.MDNSDomainName), ".")
 
 	return strings.HasSuffix(name, serviceSuffix)
 }
@@ -152,18 +141,18 @@ func mdnsEntryToPeer(entry *MDNSServiceEntry) (*Peer, bool) {
 		return nil, false
 	}
 
-	name, ok := mdnsTXTValue(entry.InfoFields, MDNSPeerNameTXTKey)
+	name, ok := mdnsTXTValue(entry.InfoFields, metadata.MDNSPeerNameTXTKey)
 	if !ok || strings.TrimSpace(name) == "" {
 		return nil, false
 	}
 
-	id, ok := mdnsTXTValue(entry.InfoFields, MDNSPeerIDTXTKey)
+	id, ok := mdnsTXTValue(entry.InfoFields, metadata.MDNSPeerIDTXTKey)
 	if !ok || strings.TrimSpace(id) == "" {
 		return nil, false
 	}
 
-	version, ok := mdnsTXTValue(entry.InfoFields, MDNSProtocolVersionTXTKey)
-	if !ok || version != AirlinkProtocolVersion {
+	version, ok := mdnsTXTValue(entry.InfoFields, metadata.MDNSProtocolVersionTXTKey)
+	if !ok || version != metadata.MDNSProtocolVersion {
 		return nil, false
 	}
 
