@@ -127,6 +127,24 @@ func (d *Document[T]) Update(updateCb DocumentUpdateFunc[T]) error {
 	return nil
 }
 
+// DeleteIf removes an existing document only if its contents still match.
+// The mutex serializes operations through this handle only.
+func (d *Document[T]) DeleteIf(matches func(*T) bool) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	current, err := d.read(false)
+	if err != nil {
+		return err
+	}
+
+	if !matches(current) {
+		return fmt.Errorf("refusing to delete changed storage document %q", d.path)
+	}
+
+	return os.Remove(d.path)
+}
+
 func (d *Document[T]) Exists() bool {
 	info, err := os.Stat(d.path)
 	return err == nil && info.Mode().IsRegular()
