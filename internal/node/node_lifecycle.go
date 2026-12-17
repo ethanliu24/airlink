@@ -1,7 +1,8 @@
 package node
 
 func (n *P2PNode) Start() error {
-	n.eventManager.StartListening()
+	n.appEventManager.StartListening()
+	n.nodeEventManager.StartListening()
 
 	err := n.listen()
 	if err != nil {
@@ -20,7 +21,8 @@ func (n *P2PNode) Start() error {
 func (n *P2PNode) Cleanup() {
 	// TODO log errors or smth
 	n.peerManager.Stop()
-	n.eventManager.CleanUp()
+	n.nodeEventManager.CleanUp()
+	n.appEventManager.CleanUp()
 	n.transferManager.CleanUp()
 	n.receiver.CleanUp()
 	n.sender.CleanUp()

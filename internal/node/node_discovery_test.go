@@ -131,8 +131,7 @@ func TestP2PNodeStartDoesNotAdvertiseWhenListeningFails(t *testing.T) {
 	require.Error(t, node.Start())
 	assert.False(t, started)
 
-	node.eventManager.CleanUp()
-	node.transferManager.CleanUp()
+	node.Cleanup()
 }
 
 func TestP2PNodePeerDiscovery(t *testing.T) {
