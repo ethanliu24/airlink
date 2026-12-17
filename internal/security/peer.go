@@ -9,11 +9,11 @@ import (
 )
 
 type PeerIdentity struct {
-	peerID      string
+	peerID      metadata.PeerId
 	fingerprint [32]byte
 }
 
-func (p PeerIdentity) PeerID() string {
+func (p PeerIdentity) PeerID() metadata.PeerId {
 	return p.peerID
 }
 
