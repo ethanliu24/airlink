@@ -145,7 +145,7 @@ func run(args []string) int {
 	}
 
 	dir := filepath.Join(root, role, backend)
-	p2pNode, err := node.NewP2PNodeWithOptions(listeningAddr, node.NodeOptions{
+	p2pNode, err := node.NewP2PNode(listeningAddr, node.NodeOptions{
 		ProfileDir: dir,
 		KeyStore:   backend,
 		Logger:     logger,

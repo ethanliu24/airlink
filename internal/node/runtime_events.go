@@ -4,7 +4,10 @@ import (
 	"airlink/internal/event"
 	"airlink/internal/logging"
 	"airlink/internal/security"
+	"airlink/internal/transfer"
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 )
@@ -88,4 +91,58 @@ func (n *P2PNode) emitRuntimeEvent(name string, payload any) {
 		logging.Failure(n.logger, slog.LevelError, "Could not publish runtime event",
 			"emit_runtime_event", "runtime_event_delivery_failed", err, slog.String("event", name))
 	}
+}
+
+// RegisterEventHandler registers a callback that must return promptly.
+// The callback must not synchronously call Cleanup.
+func (n *P2PNode) RegisterEventHandler(handler event.EventHandlerFunc) error {
+	return n.appEventManager.RegisterEventHandler(handler)
+}
+
+func (n *P2PNode) publishTransferFinished(finished *transfer.TransferFinishedPayload, cause error) error {
+	fields := []slog.Attr{
+		slog.String("transfer_id", finished.TransferId),
+		slog.String("direction", string(finished.Direction)),
+		slog.String("outcome", string(finished.Outcome)),
+	}
+
+	if finished.WarningCode != "" {
+		fields = append(fields, slog.String("warning_code", finished.WarningCode))
+	}
+
+	if finished.Outcome == transfer.TransferFailed || finished.Outcome == transfer.TransferTimedOut || finished.WarningCode != "" {
+		logging.Failure(n.logger, slog.LevelWarn, "Transfer finished", "finish_transfer", finished.Code, cause, fields...)
+	} else {
+		fields = append(fields, slog.String("op", "finish_transfer"), slog.String("code", finished.Code))
+		n.logger.LogAttrs(context.Background(), slog.LevelInfo, "Transfer finished", fields...)
+	}
+
+	outcomeEvent, err := event.NewEvent(transfer.TransferFinishedEvtName, finished)
+	if err != nil {
+		return fmt.Errorf("create transfer outcome: %w", err)
+	}
+
+	if err := n.appEventManager.EmitEvent(outcomeEvent); err != nil {
+		if errors.Is(err, event.ErrManagerClosed) {
+			return nil
+		}
+
+		return fmt.Errorf("publish transfer outcome: %w", err)
+	}
+
+	if finished.Outcome == transfer.TransferTimedOut {
+		timeoutEvent, err := event.NewEvent(transfer.TransferTimedOutEvtName, &transfer.TransferTimedOutPayload{
+			TransferId: finished.TransferId,
+			Message:    string(finished.Direction) + " transfer timed out",
+		})
+		if err != nil {
+			return fmt.Errorf("create transfer timeout advisory: %w", err)
+		}
+
+		if err := n.appEventManager.EmitEvent(timeoutEvent); err != nil && !errors.Is(err, event.ErrManagerClosed) {
+			return fmt.Errorf("publish transfer timeout advisory: %w", err)
+		}
+	}
+
+	return nil
 }

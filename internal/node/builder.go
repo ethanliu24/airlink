@@ -61,6 +61,17 @@ type P2PNode struct {
 	trustWarnings       map[NodeId]time.Time
 }
 
+type NodeOptions struct {
+	// ProfileDir is an absolute path. Empty uses the user configuration directory.
+	ProfileDir string
+
+	// KeyStore selects "file" or "keyring". With the default profile directory,
+	// an empty value consults AIRLINK_KEY_STORE before using the platform default.
+	KeyStore string
+
+	Logger *slog.Logger
+}
+
 func CreateUDPAddress(ip string, port int) (*net.UDPAddr, error) {
 	addr := net.JoinHostPort(ip, fmt.Sprintf("%d", port))
 	return net.ResolveUDPAddr("udp", addr)
@@ -79,31 +90,7 @@ func getQuicConfig() *quic.Config {
 	}
 }
 
-func NewP2PNode(addr *net.UDPAddr) (*P2PNode, error) {
-	return NewP2PNodeWithOptions(addr, NodeOptions{})
-}
-
-// NewP2PNodeIn starts construction with an explicit profile directory.
-func NewP2PNodeIn(addr *net.UDPAddr, dir, keyStore string) (*P2PNode, error) {
-	docs, err := openDocumentsIn(dir, keyStore)
-	if err != nil {
-		return nil, err
-	}
-	return newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newMDNSDiscovery, nil)
-}
-
-type NodeOptions struct {
-	// ProfileDir is an absolute path. Empty uses the user configuration directory.
-	ProfileDir string
-
-	// KeyStore selects "file" or "keyring". With the default profile directory,
-	// an empty value consults AIRLINK_KEY_STORE before using the platform default.
-	KeyStore string
-
-	Logger *slog.Logger
-}
-
-func NewP2PNodeWithOptions(addr *net.UDPAddr, options NodeOptions) (*P2PNode, error) {
+func NewP2PNode(addr *net.UDPAddr, options NodeOptions) (*P2PNode, error) {
 	var docs *documents
 	var err error
 
@@ -256,8 +243,17 @@ func newP2PNode(
 		cancelRuntime:        cancelRuntime,
 		trustWarnings:        make(map[NodeId]time.Time),
 	}
-	node.receiver = transport.NewReceiver(runtimeCtx, profile.NodeId, quicTransport, transferManager.Receive, verifyPeerTrust,
-		node.receivingUnavailable, node.peerTrustChanged, logger)
+
+	node.receiver = transport.NewReceiver(
+		runtimeCtx,
+		profile.NodeId,
+		quicTransport,
+		transferManager.Receive,
+		verifyPeerTrust,
+		node.receivingUnavailable,
+		node.peerTrustChanged,
+		logger,
+	)
 
 	if err := nodeEventManager.RegisterEventHandler(node.nodeEventHandler()); err != nil {
 		cancel()
@@ -266,6 +262,5 @@ func newP2PNode(
 	}
 
 	built = true
-
 	return node, nil
 }

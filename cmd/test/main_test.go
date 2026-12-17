@@ -85,7 +85,7 @@ func TestWriteIdentityRecovery(t *testing.T) {
 			require.NoError(t, os.Remove(filepath.Join(dir, tc.missing)))
 
 			if tc.missing == metadata.PrivateKeyDocumentName {
-				_, err = node.NewP2PNodeWithOptions(&net.UDPAddr{}, node.NodeOptions{
+				_, err = node.NewP2PNode(&net.UDPAddr{}, node.NodeOptions{
 					ProfileDir: dir,
 					KeyStore:   "file",
 					Logger:     slog.New(slog.DiscardHandler),
