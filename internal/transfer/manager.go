@@ -18,10 +18,10 @@ type Manager struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 
-	addr       net.Addr
-	openReader file.OpenReaderFunc
-	emitEvent  event.EmitEventFunc
-	generateID generateIdTransferFunc
+	addr         net.Addr
+	openReader   file.OpenReaderFunc
+	emitAppEvent event.EmitEventFunc
+	generateID   generateIdTransferFunc
 }
 
 func (m *Manager) Send(stream TransferStream, filename string) (TransferId, error) {
@@ -32,7 +32,7 @@ func (m *Manager) Send(stream TransferStream, filename string) (TransferId, erro
 	}
 
 	ctx, cancel := context.WithCancel(m.ctx)
-	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.emitEvent, transferAcceptTimeoutDuration)
+	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.emitAppEvent, transferAcceptTimeoutDuration)
 	id, err := m.register(transfer)
 
 	if err != nil {
@@ -55,7 +55,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 	transfer := newReceiveTransfer(
 		stream,
 		file.OpenWriter,
-		m.emitEvent,
+		m.emitAppEvent,
 		ctx,
 		cancel,
 		transferAcceptTimeoutDuration,
@@ -157,17 +157,17 @@ func (m *Manager) CleanUp() {
 func NewManager(
 	addr net.Addr,
 	openReader file.OpenReaderFunc,
-	emitEvent event.EmitEventFunc,
+	emitAppEvent event.EmitEventFunc,
 	ctx context.Context,
 	cancel context.CancelFunc,
 ) *Manager {
 	return &Manager{
-		transfers:  make(map[string]transfer),
-		ctx:        ctx,
-		cancel:     cancel,
-		addr:       addr,
-		openReader: openReader,
-		emitEvent:  emitEvent,
-		generateID: generateTransferId,
+		transfers:    make(map[string]transfer),
+		ctx:          ctx,
+		cancel:       cancel,
+		addr:         addr,
+		openReader:   openReader,
+		emitAppEvent: emitAppEvent,
+		generateID:   generateTransferId,
 	}
 }

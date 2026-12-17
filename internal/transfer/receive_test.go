@@ -264,7 +264,7 @@ func TestNewReceiveTransfer(t *testing.T) {
 	assert.NotNil(t, transfer.selectedDestination)
 	assert.Equal(t, 1, cap(transfer.selectedDestination))
 	assert.False(t, transfer.consumed)
-	assert.NotNil(t, transfer.emitEvent)
+	assert.NotNil(t, transfer.emitAppEvent)
 	assert.NotNil(t, transfer.ctx)
 	assert.NotNil(t, transfer.cancel)
 	assert.Equal(t, receiveStateTestTimeout, transfer.approvalWaitTimeoutDur)
@@ -393,7 +393,7 @@ func TestReceiveRequestUserTransferAcceptance(t *testing.T) {
 		var emitted event.Event
 
 		transfer := newReceiveTestTransfer(nil)
-		transfer.emitEvent = func(got event.Event) error {
+		transfer.emitAppEvent = func(got event.Event) error {
 			emitted = got
 			return nil
 		}
@@ -419,7 +419,7 @@ func TestReceiveRequestUserTransferAcceptance(t *testing.T) {
 		expectedErr := errors.New("event publishing failed")
 
 		transfer := newReceiveTestTransfer(nil)
-		transfer.emitEvent = func(event.Event) error {
+		transfer.emitAppEvent = func(event.Event) error {
 			return expectedErr
 		}
 
@@ -483,7 +483,7 @@ func TestReceiveRequestDownloadDestination(t *testing.T) {
 		var emitted event.Event
 
 		transfer := newReceiveTestTransfer(nil)
-		transfer.emitEvent = func(got event.Event) error {
+		transfer.emitAppEvent = func(got event.Event) error {
 			emitted = got
 			return nil
 		}
@@ -509,7 +509,7 @@ func TestReceiveRequestDownloadDestination(t *testing.T) {
 		expectedErr := errors.New("destination event publishing failed")
 
 		transfer := newReceiveTestTransfer(nil)
-		transfer.emitEvent = func(event.Event) error {
+		transfer.emitAppEvent = func(event.Event) error {
 			return expectedErr
 		}
 
@@ -643,7 +643,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 			transfer.id = "transfer-123"
 			transfer.state = receiveProcessingRequest
 			transfer.request = newValidReceiveRequest()
-			transfer.emitEvent = func(got event.Event) error {
+			transfer.emitAppEvent = func(got event.Event) error {
 				events <- got
 				return nil
 			}
@@ -738,8 +738,8 @@ func TestReceiveProcessResponse(t *testing.T) {
 		transfer.request = newValidReceiveRequest()
 
 		eventCh := make(chan event.Event, 1)
-		originalEmitEvent := transfer.emitEvent
-		transfer.emitEvent = func(e event.Event) error {
+		originalEmitEvent := transfer.emitAppEvent
+		transfer.emitAppEvent = func(e event.Event) error {
 			for len(eventCh) > 0 {
 				<-eventCh
 			}
@@ -804,8 +804,8 @@ func TestReceiveProcessResponse(t *testing.T) {
 		transfer.request = newValidReceiveRequest()
 
 		eventCh := make(chan event.Event, 1)
-		originalEmitEvent := transfer.emitEvent
-		transfer.emitEvent = func(e event.Event) error {
+		originalEmitEvent := transfer.emitAppEvent
+		transfer.emitAppEvent = func(e event.Event) error {
 			for len(eventCh) > 0 {
 				<-eventCh
 			}
@@ -955,7 +955,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 		transfer.id = "transfer-123"
 		transfer.state = receiveProcessingRequest
 		transfer.request = newValidReceiveRequest()
-		transfer.emitEvent = func(event.Event) error {
+		transfer.emitAppEvent = func(event.Event) error {
 			return expectedErr
 		}
 
@@ -978,7 +978,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 		transfer.id = "transfer-123"
 		transfer.state = receiveProcessingRequest
 		transfer.request = newValidReceiveRequest()
-		transfer.emitEvent = func(e event.Event) error {
+		transfer.emitAppEvent = func(e event.Event) error {
 			callCount++
 
 			if callCount == 2 {

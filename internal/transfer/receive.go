@@ -47,7 +47,7 @@ type receive struct {
 	destinationPath        string
 	consumed               bool
 
-	emitEvent                event.EmitEventFunc
+	emitAppEvent             event.EmitEventFunc
 	acceptTransfer           chan bool
 	acceptOnce               sync.Once
 	selectedDestination      chan string
@@ -95,7 +95,7 @@ func (r *receive) run() TransferResult {
 		abortDone := make(chan struct{})
 		stopAbort := context.AfterFunc(r.ctx, func() {
 			defer close(abortDone)
-			emitTimeoutEvent(r.emitEvent, r.id, "receive timed out")
+			emitTimeoutEvent(r.emitAppEvent, r.id, "receive timed out")
 			r.abortStream()
 		})
 
@@ -205,7 +205,7 @@ func (r *receive) requestUserTransferAcceptance(transferId TransferId) error {
 		return err
 	}
 
-	err = r.emitEvent(event)
+	err = r.emitAppEvent(event)
 	if err != nil {
 		return err
 	}
@@ -227,7 +227,7 @@ func (r *receive) requestDownloadDestination(transferId TransferId) error {
 		return err
 	}
 
-	err = r.emitEvent(event)
+	err = r.emitAppEvent(event)
 	if err != nil {
 		return err
 	}
@@ -269,7 +269,7 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 	abortDone := make(chan struct{})
 	stopAbort := context.AfterFunc(approvalCtx, func() {
 		defer close(abortDone)
-		emitTimeoutEvent(r.emitEvent, r.id, "receive timed out - did not get acceptance response")
+		emitTimeoutEvent(r.emitAppEvent, r.id, "receive timed out - did not get acceptance response")
 		r.stream.Abort()
 	})
 
@@ -373,7 +373,7 @@ func (r *receive) requestDuplicatedFileHandling(destination string) error {
 		return err
 	}
 
-	err = r.emitEvent(event)
+	err = r.emitAppEvent(event)
 	if err != nil {
 		return err
 	}
@@ -508,7 +508,7 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 func newReceiveTransfer(
 	stream TransferStream,
 	openWriter file.OpenWriterFunc,
-	emitEvent event.EmitEventFunc,
+	emitAppEvent event.EmitEventFunc,
 	ctx context.Context,
 	cancel context.CancelFunc,
 	approvalWaitTimeoutDur time.Duration,
@@ -526,6 +526,6 @@ func newReceiveTransfer(
 		acceptTransfer:         make(chan bool, 1),
 		selectedDestination:    make(chan string, 1),
 		handleDupDestination:   make(chan file.WriterCommitMode, 1),
-		emitEvent:              emitEvent,
+		emitAppEvent:           emitAppEvent,
 	}
 }

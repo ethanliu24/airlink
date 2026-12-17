@@ -782,7 +782,7 @@ func TestRecieveTransferResponse(t *testing.T) {
 		sender.state = sendWaitingResponse
 
 		eventCh := make(chan event.Event, 1)
-		sender.emitEvent = func(e event.Event) error {
+		sender.emitAppEvent = func(e event.Event) error {
 			eventCh <- e
 			return nil
 		}

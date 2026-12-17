@@ -518,7 +518,7 @@ func TestNewManager(t *testing.T) {
 	assert.Same(t, ctx, mgr.ctx)
 	assert.NotNil(t, mgr.cancel)
 	assert.NotNil(t, mgr.openReader)
-	assert.NotNil(t, mgr.emitEvent)
+	assert.NotNil(t, mgr.emitAppEvent)
 	assert.NotNil(t, mgr.generateID)
 }
 
