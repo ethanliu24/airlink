@@ -97,9 +97,6 @@ func (r *receive) run() TransferResult {
 			defer close(abortDone)
 
 			r.abortStream()
-			if errors.Is(r.ctx.Err(), context.DeadlineExceeded) {
-				emitTimeoutEvent(r.emitAppEvent, r.id, "receive timed out")
-			}
 		})
 
 		defer func() {
@@ -152,12 +149,7 @@ outer:
 		case receiveReceiving:
 			_, err := r.receiveData()
 			if err != nil {
-				if ctxErr := r.ctx.Err(); ctxErr != nil {
-					receiveErr = ctxErr
-				} else {
-					receiveErr = err
-				}
-
+				receiveErr = err
 				r.state = receiveError
 				continue outer
 			}
@@ -170,6 +162,10 @@ outer:
 			r.state = receiveError
 			continue outer
 		}
+	}
+
+	if cause := r.ctx.Err(); receiveErr != nil && cause != nil && !errors.Is(receiveErr, cause) {
+		receiveErr = errors.Join(receiveErr, cause)
 	}
 
 	return &ReceiveResult{
@@ -275,9 +271,6 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		defer close(abortDone)
 
 		r.abortStream()
-		if errors.Is(approvalCtx.Err(), context.DeadlineExceeded) {
-			emitTimeoutEvent(r.emitAppEvent, r.id, "receive timed out - did not get acceptance response")
-		}
 	})
 
 	abortStopped := false
@@ -319,7 +312,7 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		ProtocolVersion: metadata.TransferResponseVersion,
 		Accepted:        accepted,
 	}
-	
+
 	if !accepted {
 		if err := stopAbortAndWait(); err != nil {
 			return nil, "", fmt.Errorf("waiting for transfer acceptance: %w", err)
@@ -500,6 +493,10 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 
 		if err := r.ctx.Err(); err != nil {
 			return totalBytesWrote, err
+		}
+
+		if commitMode == file.WriteCommitAbort {
+			return totalBytesWrote, context.Canceled
 		}
 
 		err = writer.Commit(commitMode)

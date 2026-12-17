@@ -2,14 +2,20 @@ package node
 
 import (
 	"airlink/internal/event"
+	"airlink/internal/logging"
 	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"airlink/internal/transfer"
 	"airlink/internal/transfer/models"
+	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +47,44 @@ func newReceiveCompletedEvent(t *testing.T, peer *security.PeerIdentity, result 
 	return completed
 }
 
+func collectAppEvents(t *testing.T, n *P2PNode) <-chan event.Event {
+	t.Helper()
+
+	events := make(chan event.Event, 8)
+	require.NoError(t, n.RegisterEventHandler(func(e event.Event) error {
+		events <- e
+		return nil
+	}))
+	n.appEventManager.StartListening()
+	t.Cleanup(n.appEventManager.CleanUp)
+
+	return events
+}
+
+func nextAppEvent(t *testing.T, events <-chan event.Event) event.Event {
+	t.Helper()
+
+	select {
+	case e := <-events:
+		return e
+	case <-time.After(nodeTestTimeout):
+		t.Fatal("timed out waiting for app event")
+		return nil
+	}
+}
+
+func nextTransferOutcome(t *testing.T, events <-chan event.Event) *transfer.TransferFinishedPayload {
+	t.Helper()
+
+	e := nextAppEvent(t, events)
+	require.Equal(t, transfer.TransferFinishedEvtName, e.Name())
+	finished, ok := e.Payload().(*transfer.TransferFinishedPayload)
+	require.True(t, ok)
+	require.NotNil(t, finished)
+
+	return finished
+}
+
 func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	t.Parallel()
 
@@ -52,6 +96,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	node, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
 	require.NoError(t, err)
 	t.Cleanup(node.Cleanup)
+	appEvents := collectAppEvents(t, node)
 	node.nodeEventManager.StartListening()
 
 	result := &transfer.ReceiveResult{
@@ -62,7 +107,9 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	completed := newReceiveCompletedEvent(t, peer, result)
 	require.False(t, docs.trustedPeers.Exists())
 	require.NoError(t, node.nodeEventManager.EmitEvent(completed))
-	require.Eventually(t, docs.trustedPeers.Exists, nodeTestTimeout, time.Millisecond)
+	finished := nextTransferOutcome(t, appEvents)
+	require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
+	require.Empty(t, finished.WarningCode)
 
 	reopened, err := openDocumentsIn(dir, "file")
 	require.NoError(t, err)
@@ -76,6 +123,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	handler := node.nodeEventHandler()
 	secondPeer := newTestPeerIdentity(t, "desktop")
 	require.NoError(t, handler(newReceiveCompletedEvent(t, secondPeer, result)))
+	require.Empty(t, nextTransferOutcome(t, appEvents).WarningCode)
 	got, err := reopened.trustedPeers.Read()
 	require.NoError(t, err)
 	require.Len(t, got.Peers, 2)
@@ -87,8 +135,14 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.NoError(t, handler(completed))
+	require.Empty(t, nextTransferOutcome(t, appEvents).WarningCode)
+
 	changedPeer := newTestPeerIdentity(t, peer.PeerID())
-	require.ErrorContains(t, handler(newReceiveCompletedEvent(t, changedPeer, result)), "fingerprint changed")
+	require.NoError(t, handler(newReceiveCompletedEvent(t, changedPeer, result)))
+	finished = nextTransferOutcome(t, appEvents)
+	require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
+	require.Equal(t, transfer.TrustSaveFailedWarningCode, finished.WarningCode)
+
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
@@ -113,8 +167,14 @@ func TestNodeEventSkipsTrustForOtherReceiveOutcomes(t *testing.T) {
 			t.Parallel()
 			docs, err := openDocumentsIn(t.TempDir(), "file")
 			require.NoError(t, err)
-			node := &P2PNode{trustedPeersDocument: docs.trustedPeers}
+			node := &P2PNode{
+				logger:               slog.New(slog.DiscardHandler),
+				appEventManager:      event.NewManager(nil),
+				trustedPeersDocument: docs.trustedPeers,
+			}
+			appEvents := collectAppEvents(t, node)
 			require.NoError(t, node.nodeEventHandler()(newReceiveCompletedEvent(t, peer, tc.result)))
+			require.Empty(t, nextTransferOutcome(t, appEvents).WarningCode)
 			require.False(t, docs.trustedPeers.Exists())
 		})
 	}
@@ -126,24 +186,133 @@ func TestNodeEventTrustErrors(t *testing.T) {
 	dir := t.TempDir()
 	docs, err := openDocumentsIn(dir, "file")
 	require.NoError(t, err)
-	node := &P2PNode{trustedPeersDocument: docs.trustedPeers}
+	node := &P2PNode{
+		logger:               slog.New(slog.DiscardHandler),
+		appEventManager:      event.NewManager(nil),
+		trustedPeersDocument: docs.trustedPeers,
+	}
+	appEvents := collectAppEvents(t, node)
 	handler := node.nodeEventHandler()
 	result := &transfer.ReceiveResult{
 		Response:       &models.TransferResponse{Accepted: true},
 		AcceptDecision: transfer.TransferAcceptAndTrust,
 	}
-	require.ErrorContains(t, handler(newReceiveCompletedEvent(t, nil, result)), "missing peer identity")
+	require.NoError(t, handler(newReceiveCompletedEvent(t, nil, result)))
+	require.Equal(t, transfer.TrustSaveFailedWarningCode, nextTransferOutcome(t, appEvents).WarningCode)
+
 	require.ErrorContains(t, handler(newReceiveCompletedEvent(t, nil, &transfer.SendResult{})), "invalid receive completion result")
+	require.Empty(t, appEvents)
 	require.False(t, docs.trustedPeers.Exists())
 
 	path := filepath.Join(dir, metadata.TrustedPeersDocumentName)
 	const corrupt = "invalid JSON"
 	require.NoError(t, os.WriteFile(path, []byte(corrupt), 0600))
 	peer := newTestPeerIdentity(t, "laptop")
-	require.ErrorContains(t, handler(newReceiveCompletedEvent(t, peer, result)), "decode JSON document")
+	require.NoError(t, handler(newReceiveCompletedEvent(t, peer, result)))
+	finished := nextTransferOutcome(t, appEvents)
+	require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
+	require.Equal(t, transfer.TrustSaveFailedWarningCode, finished.WarningCode)
+
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, corrupt, string(raw))
+}
+
+func TestNodeTransferOutcomes(t *testing.T) {
+	t.Parallel()
+
+	const privateCause = "private remote error or filename"
+	failure := errors.New(privateCause)
+	accepted := &models.TransferResponse{Accepted: true}
+	declined := &models.TransferResponse{}
+
+	for _, tc := range []struct {
+		name    string
+		result  transfer.TransferResult
+		outcome transfer.TransferOutcome
+		code    string
+		level   string
+	}{
+		{"send success", &transfer.SendResult{Accepted: true}, transfer.TransferSucceeded, "transfer_succeeded", "INFO"},
+		{"send declined", &transfer.SendResult{}, transfer.TransferDeclined, "transfer_declined", "INFO"},
+		{"send error before approval", &transfer.SendResult{Err: failure}, transfer.TransferFailed, "transfer_failed", "WARN"},
+		{"send error after approval", &transfer.SendResult{Accepted: true, Err: failure}, transfer.TransferFailed, "transfer_failed", "WARN"},
+		{"send timeout", &transfer.SendResult{Err: errors.Join(failure, context.DeadlineExceeded)}, transfer.TransferTimedOut, "transfer_timed_out", "WARN"},
+		{"receive success", &transfer.ReceiveResult{Response: accepted}, transfer.TransferSucceeded, "transfer_succeeded", "INFO"},
+		{"receive declined", &transfer.ReceiveResult{Response: declined}, transfer.TransferDeclined, "transfer_declined", "INFO"},
+		{"receive missing response", &transfer.ReceiveResult{}, transfer.TransferFailed, "transfer_failed", "WARN"},
+		{"receive canceled", &transfer.ReceiveResult{Err: errors.Join(failure, context.Canceled)}, transfer.TransferCanceled, "transfer_canceled", "INFO"},
+		{"receive timeout", &transfer.ReceiveResult{Err: context.DeadlineExceeded}, transfer.TransferTimedOut, "transfer_timed_out", "WARN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var capture diagnosticCapture
+			logger := logging.Component(slog.New(slog.NewJSONHandler(&capture, nil)), "node")
+			n := &P2PNode{logger: logger, appEventManager: event.NewManager(nil)}
+			appEvents := collectAppEvents(t, n)
+
+			direction := transfer.TransferReceive
+			internalName := transfer.ReceiveTransferCompletedEvtName
+			var internalPayload any = &transfer.ReceiveTransferCompletedPayload{TransferId: "transfer-123", Result: tc.result}
+			if _, ok := tc.result.(*transfer.SendResult); ok {
+				direction = transfer.TransferSend
+				internalName = transfer.SendTransferCompletedEvtName
+				internalPayload = &transfer.SendTransferCompletedPayload{TransferId: "transfer-123", Result: tc.result}
+			}
+
+			completed, err := event.NewEvent(internalName, internalPayload)
+			require.NoError(t, err)
+			require.NoError(t, n.nodeEventHandler()(completed))
+
+			finished := nextTransferOutcome(t, appEvents)
+			require.Equal(t, &transfer.TransferFinishedPayload{
+				TransferId: "transfer-123",
+				Direction:  direction,
+				Outcome:    tc.outcome,
+				Code:       tc.code,
+			}, finished)
+
+			if tc.outcome == transfer.TransferTimedOut {
+				advisory := nextAppEvent(t, appEvents)
+				require.Equal(t, transfer.TransferTimedOutEvtName, advisory.Name())
+				require.Equal(t, finished.TransferId, advisory.Payload().(*transfer.TransferTimedOutPayload).TransferId)
+			}
+
+			n.appEventManager.CleanUp()
+			require.Empty(t, appEvents)
+
+			output := capture.snapshot()
+			require.NotContains(t, output, privateCause)
+			decoder := json.NewDecoder(strings.NewReader(output))
+			var summary map[string]any
+			require.NoError(t, decoder.Decode(&summary))
+			assert.Equal(t, tc.level, summary["level"])
+			assert.Equal(t, "node", summary["component"])
+			assert.Equal(t, "finish_transfer", summary["op"])
+			assert.Equal(t, tc.code, summary["code"])
+			assert.Equal(t, string(tc.outcome), summary["outcome"])
+			assert.Equal(t, string(direction), summary["direction"])
+			assert.Equal(t, finished.TransferId, summary["transfer_id"])
+			require.ErrorIs(t, decoder.Decode(new(any)), io.EOF)
+		})
+	}
+}
+
+func TestNodeReportsTransferOutcomeDeliveryFailure(t *testing.T) {
+	t.Parallel()
+
+	n := &P2PNode{logger: slog.New(slog.DiscardHandler), appEventManager: event.NewManager(nil)}
+	t.Cleanup(n.appEventManager.CleanUp)
+	completed, err := event.NewEvent(transfer.SendTransferCompletedEvtName, &transfer.SendTransferCompletedPayload{
+		TransferId: "transfer-123",
+		Result:     &transfer.SendResult{Accepted: true},
+	})
+	require.NoError(t, err)
+
+	err = n.nodeEventHandler()(completed)
+	require.ErrorIs(t, err, event.ErrHandlerNotRegistered)
+	require.ErrorContains(t, err, "publish transfer outcome")
 }
 
 func TestNodeEventManagerLifecycle(t *testing.T) {

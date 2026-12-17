@@ -2,6 +2,7 @@ package main
 
 import (
 	"airlink/internal/event"
+	"airlink/internal/transfer"
 	"context"
 	"io"
 	"strings"
@@ -12,6 +13,31 @@ import (
 )
 
 const promptTestTimeout = 2 * time.Second
+
+func TestConsoleShowsOnlyFinalTransferOutcome(t *testing.T) {
+	console := newPromptConsole(io.Discard, io.Discard)
+	handle := console.eventHandler(nil)
+
+	timeout, err := event.NewEvent(transfer.TransferTimedOutEvtName, &transfer.TransferTimedOutPayload{
+		TransferId: "test-timeout",
+	})
+	require.NoError(t, err)
+	require.NoError(t, handle(timeout))
+	require.Empty(t, console.notices)
+
+	for _, result := range []*transfer.TransferFinishedPayload{
+		{TransferId: "test-timeout", Direction: transfer.TransferSend, Outcome: transfer.TransferTimedOut},
+		{TransferId: "test-trust", Direction: transfer.TransferReceive, Outcome: transfer.TransferSucceeded, WarningCode: transfer.TrustSaveFailedWarningCode},
+	} {
+		finished, err := event.NewEvent(transfer.TransferFinishedEvtName, result)
+		require.NoError(t, err)
+		require.NoError(t, handle(finished))
+	}
+
+	require.Len(t, console.notices, 2)
+	require.Equal(t, "Transfer test-timeout (send) timed out.", (<-console.notices).message)
+	require.Equal(t, "Transfer test-trust (receive) completed. Could not save peer trust. You may be asked again.", (<-console.notices).message)
+}
 
 type promptOutput chan string
 
