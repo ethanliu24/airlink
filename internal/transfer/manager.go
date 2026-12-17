@@ -32,22 +32,27 @@ type Manager struct {
 	generateID    generateIdTransferFunc
 }
 
-func (m *Manager) Send(stream TransferStream, filename string) (TransferId, error) {
-	reader, err := m.openReader(filename)
-	if err != nil {
+func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename string) (TransferId, error) {
+	if err := setupCtx.Err(); err != nil {
 		_ = stream.Close()
 		return "", err
 	}
 
+	reader, err := m.openReader(filename)
+	if err != nil {
+		_ = stream.Close()
+		return "", fmt.Errorf("open source file: %w", err)
+	}
+
 	ctx, cancel := context.WithCancel(m.ctx)
 	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.senderName, m.emitAppEvent, metadata.TransferAcceptTimeout)
-	id, err := m.register(transfer)
+	id, err := m.register(setupCtx, transfer)
 
 	if err != nil {
 		cancel()
 		_ = reader.Close()
 		_ = stream.Close()
-		return "", err
+		return "", fmt.Errorf("register send transfer: %w", err)
 	}
 
 	go func() {
@@ -83,7 +88,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		!trusted,
 	)
 
-	id, err := m.register(transfer)
+	id, err := m.register(ctx, transfer)
 
 	if err != nil {
 		cancel()
@@ -105,14 +110,28 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 	return id, nil
 }
 
-func (m *Manager) register(t transfer) (TransferId, error) {
+func (m *Manager) register(ctx context.Context, t transfer) (TransferId, error) {
 	for range idGenRetryTimes {
 		id, err := m.generateID()
 		if err != nil {
 			return "", err
 		}
 
+		if id == "" {
+			return "", errors.New("transfer ID generator returned an empty ID")
+		}
+
 		m.mu.Lock()
+		if err := m.ctx.Err(); err != nil {
+			m.mu.Unlock()
+			return "", err
+		}
+
+		if err := ctx.Err(); err != nil {
+			m.mu.Unlock()
+			return "", err
+		}
+
 		_, used := m.transfers[id]
 		if !used {
 			t.setId(id)
@@ -216,6 +235,9 @@ func (m *Manager) emitTransferCompletedEvent(name string, id TransferId, directi
 }
 
 func (m *Manager) CleanUp() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	m.cancel()
 }
 

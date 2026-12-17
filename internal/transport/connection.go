@@ -17,6 +17,7 @@ import (
 )
 
 type Conn interface {
+	Context() context.Context
 	AcceptStream(context.Context) (transfer.TransferStream, error)
 	OpenStream() (transfer.TransferStream, error)
 	OpenStreamSync(context.Context) (transfer.TransferStream, error)

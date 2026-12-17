@@ -99,12 +99,27 @@ func newSenderTLSState(t *testing.T) (*security.Identity, tls.ConnectionState) {
 	}
 }
 
+func newTestSender(t *testing.T, s *sender) *sender {
+	t.Helper()
+
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	t.Cleanup(s.cancel)
+
+	if s.conns == nil {
+		s.conns = make(map[Conn]struct{})
+	}
+
+	s.logger = discardTransportTestLogger
+
+	return s
+}
+
 func TestNewSender(t *testing.T) {
 	t.Parallel()
 
 	transport := &quic.Transport{}
 
-	send := func(transfer.TransferStream, string) (transfer.TransferId, error) {
+	send := func(context.Context, transfer.TransferStream, string) (transfer.TransferId, error) {
 		return "transfer-123", nil
 	}
 
@@ -137,19 +152,20 @@ func TestSend(t *testing.T) {
 
 		sendCalled := false
 
-		sender := &sender{
-			dial:  mockDialErr,
-			conns: make(map[string]Conn),
-			send: func(transfer.TransferStream, string) (transfer.TransferId, error) {
+		sender := newTestSender(t, &sender{
+			dial: mockDialErr,
+
+			send: func(context.Context, transfer.TransferStream, string) (transfer.TransferId, error) {
 				sendCalled = true
 				return "", nil
 			},
-		}
+		})
 
-		err := sender.Send(testRemotePeerID, addr, "test.txt", tlsConfig, quicConfig)
+		id, err := sender.Send(testRemotePeerID, addr, "test.txt", tlsConfig, quicConfig)
 
 		require.Error(t, err)
-		assert.Equal(t, "mock dial connection failed", err.Error())
+		assert.Empty(t, id)
+		assert.ErrorContains(t, err, "dial peer: mock dial connection failed")
 		assert.Empty(t, sender.conns)
 		assert.False(t, sendCalled)
 	})
@@ -177,7 +193,7 @@ func TestSend(t *testing.T) {
 			},
 		}
 
-		sender := &sender{
+		sender := newTestSender(t, &sender{
 			id: metadata.PeerId("sender-peer"),
 			dial: func(
 				context.Context,
@@ -187,14 +203,14 @@ func TestSend(t *testing.T) {
 			) (Conn, error) {
 				return conn, nil
 			},
-			conns: make(map[string]Conn),
-			send: func(transfer.TransferStream, string) (transfer.TransferId, error) {
+
+			send: func(context.Context, transfer.TransferStream, string) (transfer.TransferId, error) {
 				sendCalled <- struct{}{}
 				return "", nil
 			},
-		}
+		})
 
-		err := sender.Send(
+		id, err := sender.Send(
 			testRemotePeerID,
 			senderTestAddr().(*net.UDPAddr),
 			"test.txt",
@@ -203,6 +219,7 @@ func TestSend(t *testing.T) {
 		)
 
 		require.ErrorIs(t, err, expectedErr)
+		assert.Empty(t, id)
 		assert.Empty(t, sender.conns)
 
 		select {
@@ -251,7 +268,7 @@ func TestSend(t *testing.T) {
 			},
 		}
 
-		sender := &sender{
+		sender := newTestSender(t, &sender{
 			id: metadata.PeerId("sender-peer"),
 			dial: func(
 				context.Context,
@@ -261,13 +278,13 @@ func TestSend(t *testing.T) {
 			) (Conn, error) {
 				return conn, nil
 			},
-			conns: make(map[string]Conn),
-			send: func(transfer.TransferStream, string) (transfer.TransferId, error) {
+
+			send: func(context.Context, transfer.TransferStream, string) (transfer.TransferId, error) {
 				return "", nil
 			},
-		}
+		})
 
-		err := sender.Send(
+		id, err := sender.Send(
 			testRemotePeerID,
 			senderTestAddr().(*net.UDPAddr),
 			"test.txt",
@@ -276,6 +293,7 @@ func TestSend(t *testing.T) {
 		)
 
 		require.ErrorIs(t, err, expectedErr)
+		assert.Empty(t, id)
 		assert.Empty(t, sender.conns)
 		assert.True(t, closeCalled != nil)
 
@@ -320,7 +338,7 @@ func TestSend(t *testing.T) {
 
 		sendCalled := false
 
-		sender := &sender{
+		sender := newTestSender(t, &sender{
 			id: metadata.PeerId(testLocalPeerID),
 			dial: func(
 				context.Context,
@@ -330,16 +348,16 @@ func TestSend(t *testing.T) {
 			) (Conn, error) {
 				return conn, nil
 			},
-			conns: make(map[string]Conn),
-			send: func(transfer.TransferStream, string) (transfer.TransferId, error) {
+
+			send: func(context.Context, transfer.TransferStream, string) (transfer.TransferId, error) {
 				sendCalled = true
 				return "", nil
 			},
-		}
+		})
 
 		require.NotNil(t, remoteIdentity)
 
-		err := sender.Send(
+		id, err := sender.Send(
 			testRemotePeerID,
 			senderTestAddr().(*net.UDPAddr),
 			"test.txt",
@@ -348,6 +366,7 @@ func TestSend(t *testing.T) {
 		)
 
 		require.Error(t, err)
+		assert.Empty(t, id)
 		assert.Contains(t, err.Error(), "unsupported peer protocol version")
 		assert.Empty(t, sender.conns)
 		assert.False(t, sendCalled)
@@ -383,7 +402,11 @@ func TestSend(t *testing.T) {
 			},
 		}
 
+		connCtx, disconnect := context.WithCancel(context.Background())
+		defer disconnect()
+
 		expectedConn := &mockConn{
+			ctx: connCtx,
 			openStreamSyncFunc: func(
 				context.Context,
 			) (transfer.TransferStream, error) {
@@ -411,7 +434,7 @@ func TestSend(t *testing.T) {
 
 		sendCalled := make(chan sendCall, 1)
 
-		sender := &sender{
+		sender := newTestSender(t, &sender{
 			id: localID,
 			dial: func(
 				context.Context,
@@ -421,9 +444,10 @@ func TestSend(t *testing.T) {
 			) (Conn, error) {
 				return expectedConn, nil
 			},
-			conns:          make(map[string]Conn),
+
 			checkPeerTrust: allowTestPeer,
 			send: func(
+				_ context.Context,
 				gotStream transfer.TransferStream,
 				gotFilename string,
 			) (transfer.TransferId, error) {
@@ -434,9 +458,9 @@ func TestSend(t *testing.T) {
 
 				return transfer.TransferId(transferID), nil
 			},
-		}
+		})
 
-		err := sender.Send(
+		id, err := sender.Send(
 			testRemotePeerID,
 			senderTestAddr().(*net.UDPAddr),
 			filename,
@@ -445,6 +469,7 @@ func TestSend(t *testing.T) {
 		)
 
 		require.NoError(t, err)
+		require.Equal(t, transferID, id)
 
 		// Verify authentication stream lifecycle.
 		assert.True(t, authState.closed)
@@ -461,23 +486,26 @@ func TestSend(t *testing.T) {
 		// Verify remote identity was available in the TLS state.
 		assert.NotNil(t, remoteIdentity)
 
-		// Wait for asynchronous transfer delegation.
 		select {
 		case call := <-sendCalled:
 			assert.Same(t, transferStream, call.stream)
 			assert.Equal(t, filename, call.filename)
-
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for transfer delegation")
+		default:
+			t.Fatal("Send returned before delegating to the transfer manager")
 		}
 
-		// Verify connection registration.
 		sender.mu.Lock()
-		conn, exists := sender.conns[senderTestAddr().String()]
+		_, exists := sender.conns[expectedConn]
 		sender.mu.Unlock()
-
 		require.True(t, exists)
-		assert.Same(t, expectedConn, conn)
+
+		disconnect()
+		require.Eventually(t, func() bool {
+			sender.mu.Lock()
+			defer sender.mu.Unlock()
+
+			return len(sender.conns) == 0
+		}, receiverTestTimeout, time.Millisecond)
 	})
 
 	t.Run("transfer stream open error", func(t *testing.T) {
@@ -499,7 +527,7 @@ func TestSend(t *testing.T) {
 			},
 			openStreamFunc: func() (transfer.TransferStream, error) {
 				openAttempted <- struct{}{}
-				return nil, errors.New("transfer stream open failed")
+				return nil, &quic.StreamLimitReachedError{}
 			},
 			connectionStateFunc: func() tls.ConnectionState {
 				return connectionState
@@ -508,9 +536,8 @@ func TestSend(t *testing.T) {
 
 		sendCalled := make(chan struct{}, 1)
 
-		sender := &sender{
-			logger: discardTransportTestLogger,
-			id:     metadata.PeerId(testRemotePeerID),
+		sender := newTestSender(t, &sender{
+			id: metadata.PeerId(testRemotePeerID),
 			dial: func(
 				context.Context,
 				net.Addr,
@@ -519,33 +546,22 @@ func TestSend(t *testing.T) {
 			) (Conn, error) {
 				return conn, nil
 			},
-			conns:          make(map[string]Conn),
+
 			checkPeerTrust: allowTestPeer,
-			send: func(transfer.TransferStream, string) (transfer.TransferId, error) {
+			send: func(context.Context, transfer.TransferStream, string) (transfer.TransferId, error) {
 				sendCalled <- struct{}{}
 				return "", nil
 			},
-		}
+		})
 
 		addr := senderTestAddr().(*net.UDPAddr)
 
-		err := sender.Send(testLocalPeerID, addr, "test.txt", tlsConfig, quicConfig)
-		require.NoError(t, err)
-
-		// Transfer stream creation happens asynchronously.
-		select {
-		case <-openAttempted:
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for transfer stream creation")
-		}
-
-		// Connection should remain registered because identity exchange succeeded.
-		sender.mu.Lock()
-		storedConn, exists := sender.conns[addr.String()]
-		sender.mu.Unlock()
-
-		require.True(t, exists)
-		assert.Same(t, conn, storedConn)
+		id, err := sender.Send(testLocalPeerID, addr, "test.txt", tlsConfig, quicConfig)
+		var limitErr *quic.StreamLimitReachedError
+		require.ErrorAs(t, err, &limitErr)
+		require.Empty(t, id)
+		require.Len(t, openAttempted, 1)
+		require.Empty(t, sender.conns)
 
 		// Transfer manager should not be called when stream creation fails.
 		select {
@@ -553,6 +569,111 @@ func TestSend(t *testing.T) {
 			t.Fatal("send manager called despite stream creation failure")
 		default:
 		}
+	})
+}
+
+func TestSendSetupCleanup(t *testing.T) {
+	t.Parallel()
+
+	t.Run("closes a connection returned after cleanup", func(t *testing.T) {
+		t.Parallel()
+
+		dialing := make(chan struct{})
+		closed := make(chan struct{}, 1)
+		conn := &mockConn{
+			closeWithErrFunc: func(quic.ApplicationErrorCode, string) error {
+				closed <- struct{}{}
+				return nil
+			},
+		}
+
+		s := newTestSender(t, &sender{
+			dial: func(ctx context.Context, _ net.Addr, _ *tls.Config, _ *quic.Config) (Conn, error) {
+				close(dialing)
+				<-ctx.Done()
+				return conn, nil
+			},
+		})
+
+		result := make(chan error, 1)
+		go func() {
+			_, err := s.Send(testRemotePeerID, senderTestAddr().(*net.UDPAddr), "test.txt", tlsConfig, quicConfig)
+			result <- err
+		}()
+
+		select {
+		case <-dialing:
+		case <-time.After(receiverTestTimeout):
+			t.Fatal("dial did not start")
+		}
+
+		s.CleanUp()
+
+		select {
+		case err := <-result:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(receiverTestTimeout):
+			t.Fatal("setup did not return after cleanup")
+		}
+
+		require.Len(t, closed, 1)
+		require.Empty(t, s.conns)
+	})
+
+	t.Run("cancels in-flight registration and closes its connection", func(t *testing.T) {
+		t.Parallel()
+
+		_, tlsState := newSenderTLSState(t)
+		authStream, _, _ := newSenderAuthStream(t, testRemotePeerID, metadata.HelloProtocolVersion)
+		stream := &mockStream{}
+		connClosed := make(chan struct{}, 1)
+		conn := &mockConn{
+			openStreamSyncFunc:  func(context.Context) (transfer.TransferStream, error) { return authStream, nil },
+			openStreamFunc:      func() (transfer.TransferStream, error) { return stream, nil },
+			connectionStateFunc: func() tls.ConnectionState { return tlsState },
+			closeWithErrFunc: func(quic.ApplicationErrorCode, string) error {
+				connClosed <- struct{}{}
+				return nil
+			},
+		}
+
+		registering := make(chan struct{})
+		s := newTestSender(t, &sender{
+			id: testLocalPeerID,
+			dial: func(context.Context, net.Addr, *tls.Config, *quic.Config) (Conn, error) {
+				return conn, nil
+			},
+			checkPeerTrust: allowTestPeer,
+			send: func(ctx context.Context, _ transfer.TransferStream, _ string) (transfer.TransferId, error) {
+				close(registering)
+				<-ctx.Done()
+				return "", ctx.Err()
+			},
+		})
+
+		result := make(chan error, 1)
+		go func() {
+			_, err := s.Send(testRemotePeerID, senderTestAddr().(*net.UDPAddr), "test.txt", tlsConfig, quicConfig)
+			result <- err
+		}()
+
+		select {
+		case <-registering:
+		case <-time.After(receiverTestTimeout):
+			t.Fatal("registration did not start")
+		}
+
+		s.CleanUp()
+
+		select {
+		case err := <-result:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(receiverTestTimeout):
+			t.Fatal("registration did not return after cleanup")
+		}
+
+		require.Len(t, connClosed, 1)
+		require.Empty(t, s.conns)
 	})
 }
 
@@ -594,9 +715,9 @@ func TestSendChecksPeerBeforeOpeningFileStream(t *testing.T) {
 				},
 			}
 			sent := make(chan struct{}, 1)
-			s := &sender{
-				id:    testLocalPeerID,
-				conns: make(map[string]Conn),
+			s := newTestSender(t, &sender{
+				id: testLocalPeerID,
+
 				dial: func(context.Context, net.Addr, *tls.Config, *quic.Config) (Conn, error) {
 					dials++
 					return conn, nil
@@ -608,15 +729,16 @@ func TestSendChecksPeerBeforeOpeningFileStream(t *testing.T) {
 					assert.Empty(t, opened)
 					return tc.trustErr
 				},
-				send: func(transfer.TransferStream, string) (transfer.TransferId, error) {
+				send: func(context.Context, transfer.TransferStream, string) (transfer.TransferId, error) {
 					sent <- struct{}{}
 					return "transfer-123", nil
 				},
-			}
+			})
 
-			err := s.Send(tc.expectedID, senderTestAddr().(*net.UDPAddr), "test.txt", tlsConfig, quicConfig)
+			id, err := s.Send(tc.expectedID, senderTestAddr().(*net.UDPAddr), "test.txt", tlsConfig, quicConfig)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
+				require.Empty(t, id)
 				assert.Empty(t, s.conns)
 				assert.Empty(t, opened)
 				assert.Empty(t, sent)
@@ -635,6 +757,7 @@ func TestSendChecksPeerBeforeOpeningFileStream(t *testing.T) {
 				}
 			} else {
 				require.NoError(t, err)
+				require.Equal(t, "transfer-123", id)
 				require.Equal(t, 1, checks)
 				select {
 				case <-sent:
@@ -647,57 +770,6 @@ func TestSendChecksPeerBeforeOpeningFileStream(t *testing.T) {
 			assert.True(t, authState.closed)
 		})
 	}
-}
-
-func TestSendOverStream(t *testing.T) {
-	t.Parallel()
-
-	t.Run("delegates to manager", func(t *testing.T) {
-		t.Parallel()
-
-		stream := &mockStream{}
-
-		const filename = "test.txt"
-
-		var (
-			called      bool
-			gotStream   transfer.TransferStream
-			gotFilename string
-		)
-
-		sender := &sender{
-			send: func(stream transfer.TransferStream, filename string) (transfer.TransferId, error) {
-				called = true
-				gotStream = stream
-				gotFilename = filename
-
-				return "transfer-123", nil
-			},
-		}
-
-		err := sender.sendOverStream(stream, filename)
-
-		require.NoError(t, err)
-		assert.True(t, called)
-		assert.Same(t, stream, gotStream)
-		assert.Equal(t, filename, gotFilename)
-	})
-
-	t.Run("returns manager error", func(t *testing.T) {
-		t.Parallel()
-
-		expectedErr := errors.New("manager send failed")
-
-		sender := &sender{
-			send: func(transfer.TransferStream, string) (transfer.TransferId, error) {
-				return "", expectedErr
-			},
-		}
-
-		err := sender.sendOverStream(&mockStream{}, "test.txt")
-
-		require.ErrorIs(t, err, expectedErr)
-	})
 }
 
 func TestCleanup(t *testing.T) {
@@ -740,12 +812,9 @@ func TestCleanup(t *testing.T) {
 		},
 	}
 
-	sender := &sender{
-		conns: map[string]Conn{
-			"127.0.0.1:12345": conn1,
-			"127.0.0.1:12346": conn2,
-		},
-	}
+	sender := newTestSender(t, &sender{
+		conns: map[Conn]struct{}{conn1: {}, conn2: {}},
+	})
 
 	sender.CleanUp()
 
@@ -759,9 +828,7 @@ func TestCleanup(t *testing.T) {
 func TestCleanupEmpty(t *testing.T) {
 	t.Parallel()
 
-	sender := &sender{
-		conns: make(map[string]Conn),
-	}
+	sender := newTestSender(t, &sender{})
 
 	assert.NotPanics(t, func() {
 		sender.CleanUp()

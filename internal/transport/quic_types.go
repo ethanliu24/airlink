@@ -18,6 +18,10 @@ type quicConn struct {
 	conn *quic.Conn
 }
 
+func (c *quicConn) Context() context.Context {
+	return c.conn.Context()
+}
+
 func (c *quicConn) AcceptStream(ctx context.Context) (transfer.TransferStream, error) {
 	stream, err := c.conn.AcceptStream(ctx)
 	if err != nil {

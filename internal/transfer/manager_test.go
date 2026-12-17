@@ -98,6 +98,7 @@ func TestManagerRegister(t *testing.T) {
 
 			manager := &Manager{
 				transfers: existing,
+				ctx:       context.Background(),
 				generateID: func() (string, error) {
 					calls++
 
@@ -113,7 +114,7 @@ func TestManagerRegister(t *testing.T) {
 				},
 			}
 
-			id, err := manager.register(transferUnderTest)
+			id, err := manager.register(context.Background(), transferUnderTest)
 
 			assert.Equal(t, tt.expectedCalls, calls)
 
@@ -149,12 +150,13 @@ func TestManagerRegister(t *testing.T) {
 		t.Run("sets transfer id after registration", func(t *testing.T) {
 			manager := &Manager{
 				transfers: make(map[string]transfer),
+				ctx:       context.Background(),
 				generateID: func() (string, error) {
 					return "test", nil
 				},
 			}
 
-			id, err := manager.register(transferUnderTest)
+			id, err := manager.register(context.Background(), transferUnderTest)
 			transferId := transferUnderTest.getId()
 
 			require.NoError(t, err)
@@ -239,7 +241,7 @@ func TestManagerSend(t *testing.T) {
 			},
 		}
 
-		gotID, err := manager.Send(stream, filename)
+		gotID, err := manager.Send(context.Background(), stream, filename)
 
 		require.NoError(t, err)
 		assert.Equal(t, id, string(gotID))
@@ -317,7 +319,7 @@ func TestManagerSend(t *testing.T) {
 			},
 		}
 
-		id, err := manager.Send(stream, "test.txt")
+		id, err := manager.Send(context.Background(), stream, "test.txt")
 
 		require.ErrorIs(t, err, expectedErr)
 		assert.Empty(t, id)
@@ -380,9 +382,10 @@ func TestManagerSend(t *testing.T) {
 			},
 		}
 
-		id, err := manager.Send(stream, "test.txt")
+		id, err := manager.Send(context.Background(), stream, "test.txt")
 
 		require.ErrorIs(t, err, generateErr)
+		require.ErrorContains(t, err, "register send transfer")
 		assert.Empty(t, id)
 
 		waitForManagerChannel(t, readerClosed, "reader")
@@ -394,6 +397,45 @@ func TestManagerSend(t *testing.T) {
 		manager.mu.Lock()
 		assert.Empty(t, manager.transfers)
 		manager.mu.Unlock()
+	})
+
+	t.Run("setup canceled while opening the reader", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		reader, err := newMockReader("hello")
+		require.NoError(t, err)
+
+		readerClosed, streamClosed := false, false
+		reader.(*mockReader).closeFunc = func() error {
+			readerClosed = true
+			return nil
+		}
+		stream := &mockStream{
+			closeFunc: func() error {
+				streamClosed = true
+				return nil
+			},
+		}
+
+		manager := &Manager{
+			transfers: make(map[string]transfer),
+			ctx:       context.Background(),
+			openReader: func(string) (file.Reader, error) {
+				cancel()
+				return reader, nil
+			},
+			generateID: func() (string, error) { return "unused-id", nil },
+		}
+
+		id, err := manager.Send(ctx, stream, "test.txt")
+		require.ErrorIs(t, err, context.Canceled)
+		require.Empty(t, id)
+		require.Empty(t, manager.transfers)
+		require.True(t, readerClosed)
+		require.True(t, streamClosed)
 	})
 }
 
@@ -601,7 +643,7 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 				nil,
 			)
 
-			id, err := manager.Send(stream, "test.txt")
+			id, err := manager.Send(context.Background(), stream, "test.txt")
 			require.NoError(t, err)
 
 			started, ok := manager.getTransfer(id)

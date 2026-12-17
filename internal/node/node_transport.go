@@ -1,8 +1,11 @@
 package node
 
-import "net"
+import (
+	"airlink/internal/transfer"
+	"net"
+)
 
-func (n *P2PNode) SendFile(expectedPeerID NodeId, receiverAddr *net.UDPAddr, filename string) error {
+func (n *P2PNode) SendFile(expectedPeerID NodeId, receiverAddr *net.UDPAddr, filename string) (transfer.TransferId, error) {
 	return n.sender.Send(expectedPeerID, receiverAddr, filename, n.clientTLS, n.quicConfig)
 }
 
