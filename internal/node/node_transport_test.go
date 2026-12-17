@@ -115,6 +115,20 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 		return err == nil && string(data) == "hello"
 	}, nodeTestTimeout, time.Millisecond)
 
+	removed, err := receiver.ForgetPeer(sender.nodeId)
+	require.NoError(t, err)
+	require.True(t, removed)
+	require.NoError(t, sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath))
+	select {
+	case got := <-receiveEvents:
+		require.Equal(t, transfer.RequestTransferAcceptanceEvtName, got.Name())
+		payload, ok := got.Payload().(*transfer.RequestTransferAcceptancePayload)
+		require.True(t, ok)
+		require.NoError(t, receiver.SubmitTransferAcceptDecision(payload.TransferId, transfer.TransferDecline))
+	case <-time.After(nodeTestTimeout):
+		t.Fatal("forgotten peer did not trigger a fresh approval prompt")
+	}
+
 	require.NoError(t, sender.trustedPeersDocument.Write(&TrustedPeersDocument{
 		Peers: map[metadata.PeerId]TrustedPeer{
 			receiver.nodeId: {Fingerprint: hex.EncodeToString(make([]byte, 32))},
