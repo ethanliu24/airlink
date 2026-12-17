@@ -44,11 +44,20 @@ type mockStreamState struct {
 }
 
 type mockConn struct {
+	ctx                 context.Context
 	acceptStreamFunc    func(context.Context) (transfer.TransferStream, error)
 	openStreamFunc      func() (transfer.TransferStream, error)
 	closeWithErrFunc    func(quic.ApplicationErrorCode, string) error
 	openStreamSyncFunc  func(context.Context) (transfer.TransferStream, error)
 	connectionStateFunc func() tls.ConnectionState
+}
+
+func (c *mockConn) Context() context.Context {
+	if c.ctx == nil {
+		return context.Background()
+	}
+
+	return c.ctx
 }
 
 func (c *mockConn) AcceptStream(ctx context.Context) (transfer.TransferStream, error) {
@@ -61,8 +70,8 @@ func (c *mockConn) OpenStream() (transfer.TransferStream, error) {
 
 func (c *mockConn) CloseWithError(code quic.ApplicationErrorCode, msg string) error {
 	if c.closeWithErrFunc == nil {
-        return nil
-    }
+		return nil
+	}
 
 	return c.closeWithErrFunc(code, msg)
 }

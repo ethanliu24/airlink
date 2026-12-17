@@ -4,8 +4,11 @@ import (
 	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
+	"airlink/internal/security"
+	"airlink/internal/security/models"
 	"airlink/internal/transfer"
 	"airlink/internal/transport"
+	"airlink/internal/wire"
 	"context"
 	"crypto/tls"
 	"encoding/hex"
@@ -50,30 +53,45 @@ func mockListen(network string, address *net.UDPAddr) (*net.UDPConn, error) {
 	return &net.UDPConn{}, nil
 }
 
+func newBoundTestNode(t *testing.T) *P2PNode {
+	t.Helper()
+
+	docs, err := openDocumentsIn(t.TempDir(), "file")
+	require.NoError(t, err)
+
+	addr, err := CreateUDPAddress(nodeTestIP, 0)
+	require.NoError(t, err)
+
+	node, err := newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newNoopMDNSDiscovery, nil)
+	if errors.Is(err, os.ErrPermission) {
+		t.Skipf("loopback UDP unavailable: %v", err)
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = node.transport.Conn.Close() })
+	t.Cleanup(node.Cleanup)
+
+	return node
+}
+
+func newLoopbackTestNode(t *testing.T, handler event.EventHandlerFunc) *P2PNode {
+	t.Helper()
+
+	node := newBoundTestNode(t)
+	require.NoError(t, node.RegisterEventHandler(handler))
+	require.NoError(t, node.Start())
+
+	return node
+}
+
 func TestTrustedPeerReceiveApproval(t *testing.T) {
 	t.Parallel()
 
-	newNode := func(handler event.EventHandlerFunc) *P2PNode {
-		docs, err := openDocumentsIn(t.TempDir(), "file")
-		require.NoError(t, err)
-		addr, err := CreateUDPAddress(nodeTestIP, 0)
-		require.NoError(t, err)
-		node, err := newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newNoopMDNSDiscovery, nil)
-		if errors.Is(err, os.ErrPermission) {
-			t.Skipf("loopback UDP unavailable: %v", err)
-		}
-		require.NoError(t, err)
-		t.Cleanup(node.Cleanup)
-		require.NoError(t, node.RegisterEventHandler(handler))
-		require.NoError(t, node.Start())
-		return node
-	}
 	receiveEvents := make(chan event.Event, 4)
-	receiver := newNode(func(e event.Event) error {
+	receiver := newLoopbackTestNode(t, func(e event.Event) error {
 		receiveEvents <- e
 		return nil
 	})
-	sender := newNode(func(event.Event) error { return nil })
+	sender := newLoopbackTestNode(t, func(event.Event) error { return nil })
 	pin := func(local, remote *P2PNode) {
 		fingerprint := remote.identity.Fingerprint()
 		require.NoError(t, local.trustedPeersDocument.Write(&TrustedPeersDocument{
@@ -86,7 +104,8 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 
 	filePath := filepath.Join(t.TempDir(), "file.txt")
 	require.NoError(t, os.WriteFile(filePath, []byte("hello"), 0600))
-	require.NoError(t, sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath))
+	_, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath)
+	require.NoError(t, err)
 
 	select {
 	case got := <-receiveEvents:
@@ -99,7 +118,8 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	}
 
 	pin(receiver, sender)
-	require.NoError(t, sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath))
+	_, err = sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath)
+	require.NoError(t, err)
 	destination := filepath.Join(t.TempDir(), "received.txt")
 	select {
 	case got := <-receiveEvents:
@@ -118,7 +138,8 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	removed, err := receiver.ForgetPeer(sender.nodeId)
 	require.NoError(t, err)
 	require.True(t, removed)
-	require.NoError(t, sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath))
+	_, err = sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath)
+	require.NoError(t, err)
 	select {
 	case got := <-receiveEvents:
 		require.Equal(t, transfer.RequestTransferAcceptanceEvtName, got.Name())
@@ -134,5 +155,185 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 			receiver.nodeId: {Fingerprint: hex.EncodeToString(make([]byte, 32))},
 		},
 	}))
-	require.ErrorContains(t, sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath), "fingerprint changed")
+	id, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath)
+	require.ErrorContains(t, err, "fingerprint changed")
+	require.Empty(t, id)
+}
+
+func TestSendFileReturnsSetupErrors(t *testing.T) {
+	t.Parallel()
+
+	receiver := newLoopbackTestNode(t, func(event.Event) error { return nil })
+	sender := newLoopbackTestNode(t, func(event.Event) error { return nil })
+	addr := receiver.addr.(*net.UDPAddr)
+	missing := filepath.Join(t.TempDir(), "missing.txt")
+
+	id, err := sender.SendFile(receiver.nodeId, addr, missing)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorContains(t, err, "open source file")
+	require.Empty(t, id)
+
+	id, err = sender.SendFile(sender.nodeId, addr, missing)
+	require.ErrorContains(t, err, "unexpected peer ID")
+	require.Empty(t, id)
+
+	require.NoError(t, sender.transport.Close())
+	id, err = sender.SendFile(receiver.nodeId, addr, missing)
+	require.ErrorIs(t, err, quic.ErrTransportClosed)
+	require.Empty(t, id)
+}
+
+func TestSendFileReturnsStreamAndRegistrationErrors(t *testing.T) {
+	t.Parallel()
+
+	generateErr := errors.New("generate transfer ID")
+	for _, tc := range []struct {
+		name       string
+		maxStreams int64
+	}{
+		{name: "stream limit", maxStreams: 1},
+		{name: "ID generation failure", maxStreams: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			peer := newBoundTestNode(t)
+			config := peer.quicConfig.Clone()
+			config.MaxIncomingStreams = tc.maxStreams
+			listener, err := peer.transport.Listen(peer.serverTLS, config)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = listener.Close() })
+
+			ctx, cancel := context.WithTimeout(context.Background(), nodeTestTimeout)
+			defer cancel()
+
+			authenticated := make(chan error, 1)
+			go func() {
+				conn, err := listener.Accept(ctx)
+				if err != nil {
+					authenticated <- err
+					return
+				}
+
+				authStream, err := conn.AcceptStream(ctx)
+				if err != nil {
+					authenticated <- err
+					return
+				}
+
+				var hello models.PeerHello
+				if err := wire.ReadMessage(authStream, &hello); err != nil {
+					authenticated <- err
+					return
+				}
+
+				// Keep the authentication stream open so it consumes one stream slot.
+				authenticated <- wire.WriteMessage(authStream, &models.PeerHello{
+					PeerId:          peer.nodeId,
+					ProtocolVersion: metadata.HelloProtocolVersion,
+				})
+			}()
+
+			sender := newBoundTestNode(t)
+			sender.sender.CleanUp()
+			registrationAttempted := false
+			sender.sender = transport.NewSender(
+				sender.nodeId,
+				sender.transport,
+				func(_ context.Context, stream transfer.TransferStream, _ string) (transfer.TransferId, error) {
+					registrationAttempted = true
+					_ = stream.Close()
+					return "", generateErr
+				},
+				func(*security.PeerIdentity) error { return nil },
+				sender.logger,
+			)
+
+			id, err := sender.SendFile(peer.nodeId, peer.addr.(*net.UDPAddr), "unused.txt")
+			require.Empty(t, id)
+			if tc.maxStreams == 1 {
+				var limitErr *quic.StreamLimitReachedError
+				require.ErrorAs(t, err, &limitErr)
+				require.False(t, registrationAttempted)
+			} else {
+				require.ErrorIs(t, err, generateErr)
+				require.True(t, registrationAttempted)
+			}
+
+			select {
+			case err := <-authenticated:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				t.Fatal("peer did not finish authentication")
+			}
+		})
+	}
+}
+
+func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
+	t.Parallel()
+
+	requests := make(chan event.Event, 4)
+	receiver := newLoopbackTestNode(t, func(e event.Event) error {
+		requests <- e
+		return nil
+	})
+	sender := newLoopbackTestNode(t, func(event.Event) error { return nil })
+
+	path := filepath.Join(t.TempDir(), "source.txt")
+	require.NoError(t, os.WriteFile(path, []byte("hello"), 0600))
+
+	type result struct {
+		id  transfer.TransferId
+		err error
+	}
+
+	results := make(chan result, 2)
+	for range 2 {
+		go func() {
+			id, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), path)
+			results <- result{id: id, err: err}
+		}()
+	}
+
+	ids := make(map[transfer.TransferId]struct{}, 2)
+	for range 2 {
+		select {
+		case result := <-results:
+			require.NoError(t, result.err)
+			require.NotEmpty(t, result.id)
+			ids[result.id] = struct{}{}
+		case <-time.After(nodeTestTimeout):
+			t.Fatal("send registration waited for transfer approval")
+		}
+	}
+	require.Len(t, ids, 2)
+
+	approvals := make([]transfer.TransferId, 0, 2)
+	for range 2 {
+		select {
+		case e := <-requests:
+			require.Equal(t, transfer.RequestTransferAcceptanceEvtName, e.Name())
+			approvals = append(approvals, e.Payload().(*transfer.RequestTransferAcceptancePayload).TransferId)
+		case <-time.After(nodeTestTimeout):
+			t.Fatal("receiver did not request transfer approval")
+		}
+	}
+
+	for _, id := range approvals {
+		require.NoError(t, receiver.SubmitTransferAcceptDecision(id, transfer.TransferAccept))
+	}
+
+	for range 2 {
+		select {
+		case e := <-requests:
+			require.Equal(t, transfer.RequestDownloadDestinationEvtName, e.Name())
+			target := filepath.Join(t.TempDir(), "received.txt")
+			require.NoError(t, receiver.SubmitDownloadDestination(e.Payload().(*transfer.RequestDownloadDestinationPayload).TransferId, target))
+			require.Eventually(t, func() bool {
+				data, err := os.ReadFile(target)
+				return err == nil && string(data) == "hello"
+			}, nodeTestTimeout, time.Millisecond)
+		case <-time.After(nodeTestTimeout):
+			t.Fatal("receiver did not request a download destination")
+		}
+	}
 }

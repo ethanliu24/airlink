@@ -1,6 +1,7 @@
 package file
 
 import (
+	"fmt"
 	"io"
 	"os"
 )
@@ -51,6 +52,15 @@ func OpenReader(path string) (Reader, error) {
 	canonicalPath, err := resolveCanonicalPath(path)
 	if err != nil {
 		return nil, err
+	}
+
+	info, err := os.Stat(*canonicalPath)
+	if err != nil {
+		return nil, fmt.Errorf("stat source file: %w", err)
+	}
+
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("path is not a regular file: %s", *canonicalPath)
 	}
 
 	file, err := os.Open(*canonicalPath)

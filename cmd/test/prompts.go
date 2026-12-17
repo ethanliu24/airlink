@@ -283,7 +283,7 @@ func (c *promptConsole) sendFile(ctx context.Context, lines <-chan string, n *no
 		return err
 	}
 
-	if err := n.SendFile(id, addr, path); err != nil {
+	if _, err := n.SendFile(id, addr, path); err != nil {
 		fmt.Fprintf(c.commandOut, "send file err: %v\n", err)
 	}
 

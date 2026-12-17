@@ -3,10 +3,10 @@ package transport
 import (
 	"airlink/internal/logging"
 	"airlink/internal/metadata"
+	"airlink/internal/security"
 	"airlink/internal/transfer"
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -17,7 +17,7 @@ import (
 )
 
 type Sender interface {
-	Send(expectedPeerID metadata.PeerId, addr *net.UDPAddr, filename string, tlsConfig *tls.Config, quicConfig *quic.Config) error
+	Send(expectedPeerID metadata.PeerId, addr *net.UDPAddr, filename string, tlsConfig *tls.Config, quicConfig *quic.Config) (transfer.TransferId, error)
 	CleanUp()
 }
 
@@ -27,39 +27,59 @@ type sender struct {
 	logger         *slog.Logger
 	id             metadata.PeerId
 	dial           dialFunc
-	mu             sync.Mutex
-	conns          map[string]Conn
 	send           transfer.SendFunc
 	checkPeerTrust PeerTrustCheckFunc
+
+	ctx      context.Context
+	cancel   context.CancelFunc
+	stopOnce sync.Once
+	mu       sync.Mutex
+	conns    map[Conn]struct{}
 }
 
-func (s *sender) sendOverStream(stream transfer.TransferStream, filename string) error {
-	_, err := s.send(stream, filename)
+func (s *sender) authenticate(ctx context.Context, conn Conn) (*security.PeerIdentity, error) {
+	authStream, err := conn.OpenStreamSync(ctx)
 	if err != nil {
+		return nil, fmt.Errorf("open authentication stream: %w", err)
+	}
+
+	defer authStream.Close()
+
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := authStream.SetDeadline(deadline); err != nil {
+			return nil, fmt.Errorf("set authentication deadline: %w", err)
+		}
+	}
+
+	peer, err := exchangePeerIdentity(authStream, s.id, conn.ConnectionState())
+	if err != nil {
+		return nil, fmt.Errorf("exchange peer identity: %w", err)
+	}
+
+	return peer, nil
+}
+
+func (s *sender) track(conn Conn) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.ctx.Err(); err != nil {
 		return err
 	}
+
+	s.conns[conn] = struct{}{}
 
 	return nil
 }
 
-func (s *sender) sendFile(conn Conn, filename string) {
-	stream, err := conn.OpenStream()
-	if err != nil {
-		code := "stream_open_failed"
-		if _, ok := errors.AsType[quic.StreamLimitReachedError](err); ok {
-			code = "stream_limit_reached"
-		}
+func (s *sender) forget(conn Conn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-		logging.Failure(s.logger, slog.LevelWarn, "Could not open data stream", "open_stream", code, err)
+	_, tracked := s.conns[conn]
+	delete(s.conns, conn)
 
-		return
-	}
-
-	go func() {
-		if err := s.sendOverStream(stream, filename); err != nil {
-			logging.Failure(s.logger, slog.LevelWarn, "Could not register send transfer", "send", "transfer_registration_failed", err)
-		}
-	}()
+	return tracked
 }
 
 func (s *sender) Send(
@@ -68,70 +88,86 @@ func (s *sender) Send(
 	filename string,
 	tlsConfig *tls.Config,
 	quicConfig *quic.Config,
-) error {
-	expectedID, err := uuid.Parse(expectedPeerID)
-	if err != nil {
-		return fmt.Errorf("invalid expected peer ID %q: %w", expectedPeerID, err)
+) (transfer.TransferId, error) {
+	if err := s.ctx.Err(); err != nil {
+		return "", fmt.Errorf("sender closed: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), metadata.MaxHandshakeTimeoutSeconds)
-	defer cancel()
+	expectedID, err := uuid.Parse(expectedPeerID)
+	if err != nil {
+		return "", fmt.Errorf("invalid expected peer ID %q: %w", expectedPeerID, err)
+	}
 
-	addr := receiverAddr.String()
+	ctx, cancel := context.WithTimeout(s.ctx, metadata.MaxHandshakeTimeoutSeconds)
+	defer cancel()
 
 	conn, err := s.dial(ctx, receiverAddr, tlsConfig, quicConfig)
 	if err != nil {
-		return err
+		return "", fmt.Errorf("dial peer: %w", err)
 	}
 
-	authStream, err := conn.OpenStreamSync(ctx)
-	if err != nil {
-		_ = conn.CloseWithError(0x0, "peer identity stream failed")
-		return err
+	if err := s.track(conn); err != nil {
+		_ = conn.CloseWithError(0, "sender connection closed gracefully")
+		return "", fmt.Errorf("sender closed: %w", err)
 	}
 
-	defer authStream.Close()
-
-	if deadline, ok := ctx.Deadline(); ok {
-		if err := authStream.SetDeadline(deadline); err != nil {
-			_ = conn.CloseWithError(0, "peer identity setup failed")
-			return err
+	closeReason := "peer identity exchange failed"
+	defer func() {
+		if closeReason != "" && s.forget(conn) {
+			_ = conn.CloseWithError(0, closeReason)
 		}
-	}
+	}()
 
-	peer, err := exchangePeerIdentity(authStream, s.id, conn.ConnectionState())
+	peer, err := s.authenticate(ctx, conn)
 	if err != nil {
-		conn.CloseWithError(0, "peer identity exchange failed")
-		return err
+		return "", err
 	}
 
 	if peer.PeerID() != expectedID.String() {
-		_ = conn.CloseWithError(0, "unexpected peer ID")
-		return fmt.Errorf("unexpected peer ID: expected %q, received %q", expectedID, peer.PeerID())
+		closeReason = "unexpected peer ID"
+		return "", fmt.Errorf("unexpected peer ID: expected %q, received %q", expectedID, peer.PeerID())
 	}
 
 	if err := s.checkPeerTrust(peer); err != nil {
-		_ = conn.CloseWithError(0, "peer trust check failed")
-		return fmt.Errorf("send to peer %q: %w", peer.PeerID(), err)
+		closeReason = "peer trust check failed"
+		return "", fmt.Errorf("send to peer %q: %w", peer.PeerID(), err)
 	}
 
-	s.mu.Lock()
-	s.conns[addr] = conn
-	s.mu.Unlock()
+	closeReason = "send setup failed"
 
-	go s.sendFile(conn, filename)
+	stream, err := conn.OpenStream()
+	if err != nil {
+		return "", fmt.Errorf("open data stream: %w", err)
+	}
 
-	return nil
+	id, err := s.send(s.ctx, stream, filename)
+	if err != nil {
+		return "", err
+	}
+
+	closeReason = ""
+	context.AfterFunc(conn.Context(), func() { s.forget(conn) })
+
+	return id, nil
 }
 
 func (s *sender) CleanUp() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.stopOnce.Do(func() {
+		s.cancel()
 
-	for addr, conn := range s.conns {
-		_ = conn.CloseWithError(0x0, "sender connection closed gracefully")
-		delete(s.conns, addr)
-	}
+		s.mu.Lock()
+		conns := s.conns
+		s.conns = nil
+		s.mu.Unlock()
+
+		for conn := range conns {
+			err := conn.CloseWithError(0, "sender connection closed gracefully")
+			if err != nil {
+				logging.Failure(s.logger, slog.LevelWarn, "Could not close sender connection",
+					"cleanup", "connection_close_failed", err)
+			}
+		}
+	})
 }
 
 func NewSender(
@@ -141,6 +177,8 @@ func NewSender(
 	checkPeerTrust PeerTrustCheckFunc,
 	logger *slog.Logger,
 ) Sender {
+	ctx, cancel := context.WithCancel(context.Background())
+
 	return &sender{
 		logger: logging.Component(logger, "sender").With("direction", "send"),
 		id:     id,
@@ -154,7 +192,9 @@ func NewSender(
 				conn: conn,
 			}, nil
 		},
-		conns:          make(map[string]Conn),
+		ctx:            ctx,
+		cancel:         cancel,
+		conns:          make(map[Conn]struct{}),
 		send:           send,
 		checkPeerTrust: checkPeerTrust,
 	}

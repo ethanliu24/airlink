@@ -2,8 +2,10 @@ package node
 
 import (
 	"airlink/internal/discovery"
+	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
+	"airlink/internal/transfer"
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
@@ -172,49 +174,49 @@ func TestNodeDiagnosticIsolation(t *testing.T) {
 	const privateCause = "peer-message-with-fingerprint"
 	newNode := func(capture *diagnosticCapture, cause error) *P2PNode {
 		t.Helper()
-		listen := func(network string, addr *net.UDPAddr) (*net.UDPConn, error) {
-			conn, err := net.ListenUDP(network, addr)
-			if err == nil {
-				t.Cleanup(func() { _ = conn.Close() })
-			}
-			return conn, err
-		}
-		openReader := func(path string) (file.Reader, error) {
-			return nil, fmt.Errorf("open source: %w", &os.PathError{Op: "open", Path: path, Err: cause})
-		}
 
 		logger := slog.New(slog.NewJSONHandler(capture, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		docs, err := openDocumentsIn(t.TempDir(), "file")
 		require.NoError(t, err)
-		n, err := newP2PNode(addr, docs, listen, openReader, newNoopMDNSDiscovery, logger)
-		if errors.Is(err, os.ErrPermission) {
-			t.Skipf("loopback UDP unavailable: %v", err)
-		}
+		n, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, logger)
 		require.NoError(t, err)
 		t.Cleanup(n.Cleanup)
+
+		n.receiver = &mockReceiver{
+			listenFunc:  func(*tls.Config, *quic.Config) error { return nil },
+			cleanUpFunc: func() {},
+		}
+
+		require.NoError(t, n.RegisterEventHandler(func(event.Event) error {
+			return fmt.Errorf("open destination: %w", &os.PathError{Op: "open", Path: privatePath, Err: cause})
+		}))
 		require.NoError(t, n.Start())
+
 		return n
 	}
 
 	var first, second diagnosticCapture
 	a := newNode(&first, fmt.Errorf("%s: %w", privateCause, os.ErrNotExist))
 	b := newNode(&second, errors.New(privateCause))
-	require.NoError(t, a.SendFile(b.NodeID(), b.addr.(*net.UDPAddr), privatePath))
-	require.NoError(t, b.SendFile(a.NodeID(), a.addr.(*net.UDPAddr), privatePath))
+
+	request, err := event.NewEvent(transfer.RequestDownloadDestinationEvtName, &transfer.RequestDownloadDestinationPayload{})
+	require.NoError(t, err)
+	require.NoError(t, a.appEventManager.EmitEvent(request))
+	require.NoError(t, b.appEventManager.EmitEvent(request))
 
 	readRecords := func(capture *diagnosticCapture, causeType string) float64 {
 		t.Helper()
 		require.Eventually(t, func() bool {
-			return strings.Contains(capture.snapshot(), "transfer_registration_failed")
+			return strings.Contains(capture.snapshot(), "event_handler_failed")
 		}, nodeTestTimeout, 5*time.Millisecond)
 
 		output := capture.snapshot()
-		for _, sensitive := range []string{privatePath, privateCause, a.NodeID(), b.NodeID(), a.addr.String(), b.addr.String()} {
+		for _, sensitive := range []string{privatePath, privateCause, a.NodeID(), b.NodeID()} {
 			assert.NotContains(t, output, sensitive)
 		}
 		decoder := json.NewDecoder(strings.NewReader(output))
 		var nodeLabel float64
-		var sendWarnings int
+		var handlerFailures int
 		for {
 			var record map[string]any
 			err := decoder.Decode(&record)
@@ -231,17 +233,18 @@ func TestNodeDiagnosticIsolation(t *testing.T) {
 				assert.Equal(t, "start", record["op"])
 			}
 			assert.Equal(t, nodeLabel, label)
-			if record["component"] == "sender" {
-				sendWarnings++
-				assert.Equal(t, "WARN", record["level"])
-				assert.Equal(t, "send", record["op"])
-				assert.Equal(t, "send", record["direction"])
-				assert.Equal(t, "transfer_registration_failed", record["code"])
+			if record["component"] == "event" {
+				handlerFailures++
+				assert.Equal(t, "ERROR", record["level"])
+				assert.Equal(t, "dispatch", record["op"])
+				assert.Equal(t, "app", record["manager_role"])
+				assert.Equal(t, transfer.RequestDownloadDestinationEvtName, record["event"])
+				assert.Equal(t, "event_handler_failed", record["code"])
 				assert.Equal(t, causeType, record["cause_type"])
 				assert.NotContains(t, record, "transfer_id")
 			}
 		}
-		assert.Equal(t, 1, sendWarnings)
+		assert.Equal(t, 1, handlerFailures)
 		return nodeLabel
 	}
 
