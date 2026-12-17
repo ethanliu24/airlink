@@ -146,9 +146,23 @@ func newP2PNode(
 	nodeEventManager := event.NewManager()
 	appEventManager := event.NewManager()
 	quicTransport := &quic.Transport{Conn: udpConn}
-	transferManager := transfer.NewManager(boundAddr, openReader, appEventManager.EmitEvent, nodeEventManager.EmitEvent, ctx, cancel)
-	receiver := transport.NewReceiver(profile.NodeId, quicTransport, transferManager.Receive, documents.checkPeerTrust)
-	sender := transport.NewSender(profile.NodeId, quicTransport, transferManager.Send, documents.checkPeerTrust)
+	transferManager := transfer.NewManager(
+		boundAddr,
+		openReader,
+		appEventManager.EmitEvent,
+		nodeEventManager.EmitEvent,
+		documents.checkPeerTrust,
+		ctx,
+		cancel,
+	)
+
+	verifyPeerTrust := func(peer *security.PeerIdentity) error {
+		_, err := documents.checkPeerTrust(peer)
+		return err
+	}
+
+	receiver := transport.NewReceiver(profile.NodeId, quicTransport, transferManager.Receive, verifyPeerTrust)
+	sender := transport.NewSender(profile.NodeId, quicTransport, transferManager.Send, verifyPeerTrust)
 
 	peerManager, err := discovery.NewPeerManager(profile.NodeId, mdnsDiscovery)
 	if err != nil {

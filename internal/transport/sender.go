@@ -22,16 +22,16 @@ type Sender interface {
 
 type dialFunc func(context.Context, net.Addr, *tls.Config, *quic.Config) (Conn, error)
 
-type sendFunc func(stream transfer.TransferStream, filename string) (transfer.TransferId, error)
-
 type sender struct {
 	id             metadata.PeerId
 	dial           dialFunc
 	mu             sync.Mutex
 	conns          map[string]Conn
-	send           sendFunc
+	send           transfer.SendFunc
 	checkPeerTrust PeerTrustCheckFunc
 }
+
+// TODO remove all slogs in here, maybe replace with node level events for logging
 
 func (s *sender) sendOverStream(stream transfer.TransferStream, filename string) error {
 	_, err := s.send(stream, filename)
@@ -136,7 +136,7 @@ func (s *sender) CleanUp() {
 func NewSender(
 	id metadata.PeerId,
 	transport *quic.Transport,
-	send sendFunc,
+	send transfer.SendFunc,
 	checkPeerTrust PeerTrustCheckFunc,
 ) Sender {
 	return &sender{

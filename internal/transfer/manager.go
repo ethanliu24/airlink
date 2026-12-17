@@ -24,6 +24,7 @@ type Manager struct {
 	openReader    file.OpenReaderFunc
 	emitAppEvent  event.EmitEventFunc
 	emitNodeEvent event.EmitEventFunc
+	peerIsTrusted CheckPeerIsTrustedFunc
 	generateID    generateIdTransferFunc
 }
 
@@ -58,6 +59,13 @@ func (m *Manager) Send(stream TransferStream, filename string) (TransferId, erro
 }
 
 func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (TransferId, error) {
+	trusted, err := m.peerIsTrusted(peer)
+	if err != nil {
+		stream.Abort()
+		_ = stream.Close()
+		return "", err
+	}
+
 	ctx, cancel := context.WithCancel(m.ctx)
 	transfer := newReceiveTransfer(
 		stream,
@@ -66,6 +74,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		ctx,
 		cancel,
 		transferAcceptTimeoutDuration,
+		!trusted,
 	)
 
 	id, err := m.register(transfer)
@@ -187,6 +196,7 @@ func NewManager(
 	openReader file.OpenReaderFunc,
 	emitAppEvent event.EmitEventFunc,
 	emitNodeEvent event.EmitEventFunc,
+	peerIsTrusted CheckPeerIsTrustedFunc,
 	ctx context.Context,
 	cancel context.CancelFunc,
 ) *Manager {
@@ -198,6 +208,7 @@ func NewManager(
 		openReader:    openReader,
 		emitAppEvent:  emitAppEvent,
 		emitNodeEvent: emitNodeEvent,
+		peerIsTrusted: peerIsTrusted,
 		generateID:    generateTransferId,
 	}
 }

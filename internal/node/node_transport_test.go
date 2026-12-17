@@ -50,7 +50,7 @@ func mockListen(network string, address *net.UDPAddr) (*net.UDPConn, error) {
 	return &net.UDPConn{}, nil
 }
 
-func TestTrustedPeersStillRequireReceiveApproval(t *testing.T) {
+func TestTrustedPeerReceiveApproval(t *testing.T) {
 	t.Parallel()
 
 	newNode := func(handler event.EventHandlerFunc) *P2PNode {
@@ -74,8 +74,7 @@ func TestTrustedPeersStillRequireReceiveApproval(t *testing.T) {
 		return nil
 	})
 	sender := newNode(func(event.Event) error { return nil })
-	for _, pair := range [][2]*P2PNode{{sender, receiver}, {receiver, sender}} {
-		local, remote := pair[0], pair[1]
+	pin := func(local, remote *P2PNode) {
 		fingerprint := remote.identity.Fingerprint()
 		require.NoError(t, local.trustedPeersDocument.Write(&TrustedPeersDocument{
 			Peers: map[metadata.PeerId]TrustedPeer{
@@ -83,6 +82,7 @@ func TestTrustedPeersStillRequireReceiveApproval(t *testing.T) {
 			},
 		}))
 	}
+	pin(sender, receiver)
 
 	filePath := filepath.Join(t.TempDir(), "file.txt")
 	require.NoError(t, os.WriteFile(filePath, []byte("hello"), 0600))
@@ -95,8 +95,25 @@ func TestTrustedPeersStillRequireReceiveApproval(t *testing.T) {
 		require.True(t, ok)
 		require.NoError(t, receiver.SubmitTransferAcceptDecision(payload.TransferId, transfer.TransferDecline))
 	case <-time.After(nodeTestTimeout):
-		t.Fatal("trusted peer did not trigger a manual acceptance prompt")
+		t.Fatal("unknown peer did not trigger a manual acceptance prompt")
 	}
+
+	pin(receiver, sender)
+	require.NoError(t, sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath))
+	destination := filepath.Join(t.TempDir(), "received.txt")
+	select {
+	case got := <-receiveEvents:
+		require.Equal(t, transfer.RequestDownloadDestinationEvtName, got.Name())
+		payload, ok := got.Payload().(*transfer.RequestDownloadDestinationPayload)
+		require.True(t, ok)
+		require.NoError(t, receiver.SubmitDownloadDestination(payload.TransferId, destination))
+	case <-time.After(nodeTestTimeout):
+		t.Fatal("auto-accepted transfer did not request a destination")
+	}
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(destination)
+		return err == nil && string(data) == "hello"
+	}, nodeTestTimeout, time.Millisecond)
 
 	require.NoError(t, sender.trustedPeersDocument.Write(&TrustedPeersDocument{
 		Peers: map[metadata.PeerId]TrustedPeer{

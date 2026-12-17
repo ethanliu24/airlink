@@ -28,21 +28,23 @@ type Receiver interface {
 	CleanUp()
 }
 
-type receiveFunc func(stream transfer.TransferStream, peer *security.PeerIdentity) (transfer.TransferId, error)
-
 type receiver struct {
 	id             metadata.PeerId
 	listen         listenFunc
 	listener       Listener
 	isListening    bool
-	receive        receiveFunc
+	receive        transfer.ReceiveFunc
 	conns          map[Conn]struct{}
 	mu             sync.Mutex
 	checkPeerTrust PeerTrustCheckFunc
 }
 
+// TODO remove all slogs in here, maybe replace with node level events for logging
+
 func (r *receiver) handleStream(stream transfer.TransferStream, peer *security.PeerIdentity) {
-	r.receive(stream, peer)
+	if _, err := r.receive(stream, peer); err != nil {
+		slog.Warn("could not start receive transfer", "err", err)
+	}
 }
 
 func (r *receiver) handleConnection(conn Conn, peer *security.PeerIdentity) {
@@ -170,7 +172,7 @@ func (r *receiver) CleanUp() {
 func NewReceiver(
 	id metadata.PeerId,
 	transport *quic.Transport,
-	receive receiveFunc,
+	receive transfer.ReceiveFunc,
 	checkPeerTrust PeerTrustCheckFunc,
 ) Receiver {
 	return &receiver{
