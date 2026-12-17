@@ -6,6 +6,13 @@ import (
 	"airlink/internal/transfer"
 )
 
+// For node level events
+func (n *P2PNode) nodeEventHandler() event.EventHandlerFunc {
+	return func(e event.Event) error {
+		return nil
+	}
+}
+
 // For app level events
 func (n *P2PNode) RegisterEventHandler(handler event.EventHandlerFunc) error {
 	return n.appEventManager.RegisterEventHandler(handler)

@@ -36,9 +36,10 @@ type P2PNode struct {
 	receiver  transport.Receiver
 	sender    transport.Sender
 
-	appEventManager *event.Manager
-	transferManager *transfer.Manager
-	peerManager     *discovery.PeerManager
+	appEventManager  *event.Manager
+	nodeEventManager *event.Manager
+	transferManager  *transfer.Manager
+	peerManager      *discovery.PeerManager
 
 	identityDocument *storage.Document[IdentityDocument]
 
@@ -143,6 +144,7 @@ func newP2PNode(
 	quicConfig := getQuicConfig()
 	ctx, cancel := context.WithCancel(context.Background())
 
+	nodeEventManager := event.NewManager()
 	appEventManager := event.NewManager()
 	quicTransport := &quic.Transport{Conn: udpConn}
 	transferManager := transfer.NewManager(boundAddr, openReader, appEventManager.EmitEvent, ctx, cancel)
@@ -155,7 +157,7 @@ func newP2PNode(
 		return nil, err
 	}
 
-	return &P2PNode{
+	node := &P2PNode{
 		nodeId:     id,
 		addr:       boundAddr,
 		identity:   identity,
@@ -167,10 +169,19 @@ func newP2PNode(
 		receiver:  receiver,
 		sender:    sender,
 
-		appEventManager: appEventManager,
-		transferManager: transferManager,
-		peerManager:     peerManager,
+		appEventManager:  appEventManager,
+		nodeEventManager: nodeEventManager,
+		transferManager:  transferManager,
+		peerManager:      peerManager,
 
 		identityDocument: documents.identity,
-	}, nil
+	}
+
+	if err := nodeEventManager.RegisterEventHandler(node.nodeEventHandler()); err != nil {
+		cancel()
+		_ = udpConn.Close()
+		return nil, err
+	}
+
+	return node, nil
 }
