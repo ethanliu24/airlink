@@ -259,8 +259,8 @@ func TestNewReceiveTransfer(t *testing.T) {
 	assert.Equal(t, receiveInit, transfer.state)
 	assert.NotNil(t, transfer.request)
 	assert.Same(t, stream, transfer.stream)
-	assert.NotNil(t, transfer.acceptTransfer)
-	assert.Equal(t, 1, cap(transfer.acceptTransfer))
+	assert.NotNil(t, transfer.acceptTransferDecision)
+	assert.Equal(t, 1, cap(transfer.acceptTransferDecision))
 	assert.NotNil(t, transfer.selectedDestination)
 	assert.Equal(t, 1, cap(transfer.selectedDestination))
 	assert.False(t, transfer.consumed)
@@ -440,7 +440,7 @@ func TestReceiveUserTransferAcceptanceDecision(t *testing.T) {
 		submitted := make(chan struct{})
 
 		go func() {
-			transfer.userTransferAcceptanceDecision(true)
+			transfer.userTransferAcceptanceDecision(TransferAcceptAndTrust)
 			close(submitted)
 		}()
 
@@ -450,10 +450,10 @@ func TestReceiveUserTransferAcceptanceDecision(t *testing.T) {
 			t.Fatal("decision submission blocked")
 		}
 
-		accepted, ok := <-transfer.acceptTransfer
+		decision, ok := <-transfer.acceptTransferDecision
 
 		require.True(t, ok)
-		assert.True(t, accepted)
+		assert.Equal(t, TransferAcceptAndTrust, decision)
 	})
 
 	t.Run("only first decision is accepted", func(t *testing.T) {
@@ -461,15 +461,15 @@ func TestReceiveUserTransferAcceptanceDecision(t *testing.T) {
 
 		transfer := newReceiveTestTransfer(nil)
 
-		transfer.userTransferAcceptanceDecision(false)
-		transfer.userTransferAcceptanceDecision(true)
+		transfer.userTransferAcceptanceDecision(TransferDecline)
+		transfer.userTransferAcceptanceDecision(TransferAccept)
 
-		accepted, ok := <-transfer.acceptTransfer
+		decision, ok := <-transfer.acceptTransferDecision
 
 		require.True(t, ok)
-		assert.False(t, accepted)
+		assert.Equal(t, TransferDecline, decision)
 
-		_, ok = <-transfer.acceptTransfer
+		_, ok = <-transfer.acceptTransferDecision
 		assert.False(t, ok, "acceptance channel should be closed")
 	})
 }
@@ -621,16 +621,20 @@ func TestReceiveProcessResponse(t *testing.T) {
 
 	tests := []struct {
 		name     string
+		decision TransferAcceptDecision
 		accepted bool
 	}{
 		{
 			name:     "accepted",
+			decision: TransferAccept,
 			accepted: true,
 		},
 		{
 			name:     "rejected",
+			decision: TransferDecline,
 			accepted: false,
 		},
+		{name: "accepted and trusted", decision: TransferAcceptAndTrust, accepted: true},
 	}
 
 	for _, tt := range tests {
@@ -676,7 +680,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 			assert.Equal(t, transfer.id, payload.TransferId)
 
 			// Submit the user's acceptance decision.
-			transfer.userTransferAcceptanceDecision(tt.accepted)
+			transfer.userTransferAcceptanceDecision(tt.decision)
 
 			var expectedPath string
 
@@ -822,7 +826,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 
 		gotEvent := waitForReceiveEvent(t, events)
 		assert.Equal(t, RequestTransferAcceptanceEvtName, gotEvent.Name())
-		transfer.userTransferAcceptanceDecision(true)
+		transfer.userTransferAcceptanceDecision(TransferAccept)
 
 		gotEvent = waitForReceiveEvent(t, events)
 		assert.Equal(t, RequestDownloadDestinationEvtName, gotEvent.Name())
@@ -915,7 +919,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 
 		gotEvent := waitForReceiveEvent(t, events)
 		assert.Equal(t, RequestTransferAcceptanceEvtName, gotEvent.Name())
-		transfer.userTransferAcceptanceDecision(true)
+		transfer.userTransferAcceptanceDecision(TransferAccept)
 
 		gotEvent = waitForReceiveEvent(t, events)
 		assert.Equal(t, RequestDownloadDestinationEvtName, gotEvent.Name())
@@ -999,7 +1003,7 @@ func TestReceiveProcessResponse(t *testing.T) {
 		gotEvent := waitForReceiveEvent(t, events)
 		assert.Equal(t, RequestTransferAcceptanceEvtName, gotEvent.Name())
 
-		transfer.userTransferAcceptanceDecision(true)
+		transfer.userTransferAcceptanceDecision(TransferAccept)
 
 		select {
 		case err := <-resultCh:
@@ -1694,7 +1698,7 @@ func TestReceiveRun(t *testing.T) {
 		assert.Equal(t, transferID, payload.TransferId)
 
 		// Approve the transfer.
-		transfer.userTransferAcceptanceDecision(true)
+		transfer.userTransferAcceptanceDecision(TransferAccept)
 
 		// Wait for the destination selection event.
 		destinationEvent := waitForReceiveEvent(t, emitted)
@@ -1769,7 +1773,7 @@ func TestReceiveRun(t *testing.T) {
 		assert.Equal(t, RequestTransferAcceptanceEvtName, gotEvent.Name())
 
 		// Reject the transfer.
-		transfer.userTransferAcceptanceDecision(false)
+		transfer.userTransferAcceptanceDecision(TransferDecline)
 
 		result := waitForReceiveResult(t, resultCh)
 
@@ -1877,7 +1881,7 @@ func TestReceiveRun(t *testing.T) {
 
 		gotEvent := waitForReceiveEvent(t, emitted)
 		assert.Equal(t, RequestTransferAcceptanceEvtName, gotEvent.Name())
-		transfer.userTransferAcceptanceDecision(true)
+		transfer.userTransferAcceptanceDecision(TransferAccept)
 
 		gotEvent = waitForReceiveEvent(t, emitted)
 		assert.Equal(t, RequestDownloadDestinationEvtName, gotEvent.Name())
@@ -2051,7 +2055,7 @@ func TestReceiveRun(t *testing.T) {
 		// Acceptance request.
 		waitForReceiveEvent(t, emitted)
 
-		transfer.userTransferAcceptanceDecision(true)
+		transfer.userTransferAcceptanceDecision(TransferAccept)
 
 		// Destination request.
 		waitForReceiveEvent(t, emitted)
@@ -2122,7 +2126,7 @@ func TestReceiveRun(t *testing.T) {
 		gotEvent := waitForReceiveEvent(t, emitted)
 		assert.Equal(t, RequestTransferAcceptanceEvtName, gotEvent.Name())
 
-		transfer.userTransferAcceptanceDecision(true)
+		transfer.userTransferAcceptanceDecision(TransferAccept)
 
 		gotEvent = waitForReceiveEvent(t, emitted)
 		assert.Equal(t, RequestDownloadDestinationEvtName, gotEvent.Name())

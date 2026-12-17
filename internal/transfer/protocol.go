@@ -34,6 +34,14 @@ type transfer interface {
 	abortStream()
 }
 
+type TransferAcceptDecision int
+
+const (
+	TransferDecline TransferAcceptDecision = iota
+	TransferAccept
+	TransferAcceptAndTrust
+)
+
 type generateIdTransferFunc func() (TransferId, error)
 
 func generateTransferId() (TransferId, error) {

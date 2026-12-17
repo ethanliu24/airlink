@@ -18,8 +18,8 @@ func (n *P2PNode) RegisterEventHandler(handler event.EventHandlerFunc) error {
 	return n.appEventManager.RegisterEventHandler(handler)
 }
 
-func (n *P2PNode) SubmitTransferAcceptDecision(id transfer.TransferId, accepted bool) error {
-	return n.transferManager.SubmitTransferAcceptDecision(id, accepted)
+func (n *P2PNode) SubmitTransferAcceptDecision(id transfer.TransferId, decision transfer.TransferAcceptDecision) error {
+	return n.transferManager.SubmitTransferAcceptDecision(id, decision)
 }
 
 func (n *P2PNode) SubmitDownloadDestination(id transfer.TransferId, destination string) error {

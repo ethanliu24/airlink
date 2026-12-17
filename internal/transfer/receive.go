@@ -37,6 +37,7 @@ type receive struct {
 	state    receiveState
 	request  *models.TransferRequest
 	response *models.TransferResponse
+	decision TransferAcceptDecision
 
 	openWriter             file.OpenWriterFunc
 	stream                 TransferStream
@@ -48,7 +49,7 @@ type receive struct {
 	consumed               bool
 
 	emitAppEvent             event.EmitEventFunc
-	acceptTransfer           chan bool
+	acceptTransferDecision   chan TransferAcceptDecision
 	acceptOnce               sync.Once
 	selectedDestination      chan string
 	requestDestinationOnce   sync.Once
@@ -59,7 +60,8 @@ type receive struct {
 type ReceiveResult struct {
 	Request         *models.TransferRequest
 	Response        *models.TransferResponse
-	DestinationPath string // abs path
+	AcceptDecision  TransferAcceptDecision
+	DestinationPath string                 // abs path
 	Err             error
 }
 
@@ -172,6 +174,7 @@ outer:
 	return &ReceiveResult{
 		Request:         r.request,
 		Response:        r.response,
+		AcceptDecision:  r.decision,
 		DestinationPath: r.destinationPath,
 		Err:             receiveErr,
 	}
@@ -213,10 +216,10 @@ func (r *receive) requestUserTransferAcceptance(transferId TransferId) error {
 	return nil
 }
 
-func (r *receive) userTransferAcceptanceDecision(accepted bool) {
+func (r *receive) userTransferAcceptanceDecision(decision TransferAcceptDecision) {
 	r.acceptOnce.Do(func() {
-		r.acceptTransfer <- accepted
-		close(r.acceptTransfer)
+		r.acceptTransferDecision <- decision
+		close(r.acceptTransferDecision)
 	})
 }
 
@@ -297,9 +300,9 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		return nil, "", err
 	}
 
-	var accepted bool
+	var decision TransferAcceptDecision
 	select {
-	case accepted = <-r.acceptTransfer:
+	case decision = <-r.acceptTransferDecision:
 	case <-approvalCtx.Done():
 		return nil, "", fmt.Errorf(
 			"waiting for transfer acceptance: %w",
@@ -307,6 +310,8 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		)
 	}
 
+	r.decision = decision
+	accepted := decision == TransferAccept || decision == TransferAcceptAndTrust
 	if !accepted {
 		if err := stopAbortAndWait(); err != nil {
 			return nil, "", fmt.Errorf("waiting for transfer acceptance: %w", err)
@@ -523,7 +528,7 @@ func newReceiveTransfer(
 		openWriter:             openWriter,
 		stream:                 stream,
 		consumed:               false,
-		acceptTransfer:         make(chan bool, 1),
+		acceptTransferDecision: make(chan TransferAcceptDecision, 1),
 		selectedDestination:    make(chan string, 1),
 		handleDupDestination:   make(chan file.WriterCommitMode, 1),
 		emitAppEvent:           emitAppEvent,

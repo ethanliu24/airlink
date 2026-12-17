@@ -47,17 +47,19 @@ func eventHandler(node *node.P2PNode) event.EventHandlerFunc {
 			payload := e.Payload().(*transfer.RequestTransferAcceptancePayload)
 			scanner := bufio.NewScanner(os.Stdin)
 
-			printToTerminal("Accept Transfer? [y/n] ")
+			printToTerminal("Accept transfer? [y]es, [n]o, accept and [t]rust: ")
 			if scanner.Scan() {
 				input := strings.TrimSpace(scanner.Text())
 
-				accepted := false
+				decision := transfer.TransferDecline
 				switch strings.ToLower(input) {
 				case "y", "yes", "1":
-					accepted = true
+					decision = transfer.TransferAccept
+				case "t", "trust":
+					decision = transfer.TransferAcceptAndTrust
 				}
 
-				err := node.SubmitTransferAcceptDecision(payload.TransferId, accepted)
+				err := node.SubmitTransferAcceptDecision(payload.TransferId, decision)
 				if err != nil {
 					return err
 				}
