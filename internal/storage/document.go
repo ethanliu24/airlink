@@ -19,10 +19,12 @@ type Document[T any] struct {
 	path  string
 	codec Codec[T]
 
-	openReader  file.OpenReaderFunc
-	openWriter  file.OpenWriterFunc
-	beforeWrite DocumentHookFunc[T]
-	afterWrite  DocumentHookFunc[T]
+	openReader   file.OpenReaderFunc
+	openWriter   file.OpenWriterFunc
+	beforeWrite  DocumentHookFunc[T]
+	afterWrite   DocumentHookFunc[T]
+	beforeCreate DocumentHookFunc[T]
+	afterCreate  DocumentHookFunc[T]
 
 	mu sync.Mutex
 }
@@ -39,7 +41,7 @@ func (d *Document[T]) Read() (*T, error) {
 	}
 
 	data = d.DefaultValue
-	if d.beforeWrite != nil || d.afterWrite != nil {
+	if d.beforeWrite != nil || d.afterWrite != nil || d.beforeCreate != nil || d.afterCreate != nil {
 		data, err = d.copyDefault()
 		if err != nil {
 			return nil, err
@@ -114,6 +116,11 @@ func (d *Document[T]) write(data *T, mode file.WriterCommitMode) error {
 	if err := d.runBeforeWriteHook(data); err != nil {
 		return err
 	}
+	if mode == file.WriteCommitRaise {
+		if err := d.runBeforeCreateHook(data); err != nil {
+			return err
+		}
+	}
 
 	writer, err := d.openWriter(d.path)
 	if err != nil {
@@ -141,6 +148,11 @@ func (d *Document[T]) write(data *T, mode file.WriterCommitMode) error {
 		return errors.Join(fmt.Errorf("commit storage document %q: %w", d.path, err), writer.Abort())
 	}
 
+	if mode == file.WriteCommitRaise {
+		if err := d.runAfterCreateHook(data); err != nil {
+			return err
+		}
+	}
 	return d.runAfterWriteHook(data)
 }
 
