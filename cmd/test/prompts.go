@@ -113,8 +113,9 @@ func (c *promptConsole) eventHandler(n *node.P2PNode) event.EventHandlerFunc {
 			}
 
 			return c.enqueue(promptRequest{
-				question: "Accept transfer? [y]es, [n]o, accept and [t]rust: ",
-				done:     payload.Done,
+				question: fmt.Sprintf("\nIncoming transfer %s\nSender: %q\nFile: %q (%d bytes)\nMIME type: %q\nAccept transfer? [y]es, [n]o, accept and [t]rust: ",
+					payload.TransferId, payload.SenderName, payload.Filename, payload.FileSize, payload.Mime),
+				done: payload.Done,
 				submit: func(input string) error {
 					decision := transfer.TransferDecline
 					switch strings.ToLower(input) {
