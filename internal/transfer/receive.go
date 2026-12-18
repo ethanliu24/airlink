@@ -204,7 +204,14 @@ func (r *receive) ingestRequst() error {
 }
 
 func (r *receive) requestUserTransferAcceptance(transferId TransferId, done <-chan struct{}) error {
-	payload := &RequestTransferAcceptancePayload{TransferId: transferId, Done: done}
+	payload := &RequestTransferAcceptancePayload{
+		TransferId: transferId,
+		Filename:   r.request.GetFilename(),
+		FileSize:   r.request.GetFileSize(),
+		Mime:       r.request.GetMime(),
+		SenderName: r.request.GetSenderName(),
+		Done:       done,
+	}
 	event, err := event.NewEvent(RequestTransferAcceptanceEvtName, payload)
 	if err != nil {
 		return err

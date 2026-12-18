@@ -399,6 +399,8 @@ func TestReceiveRequestUserTransferAcceptance(t *testing.T) {
 		var emitted event.Event
 
 		transfer := newReceiveTestTransfer(nil)
+		transfer.request = newValidReceiveRequest()
+		transfer.request.SenderName = "Test sender"
 		transfer.emitAppEvent = func(got event.Event) error {
 			emitted = got
 			return nil
@@ -417,6 +419,10 @@ func TestReceiveRequestUserTransferAcceptance(t *testing.T) {
 		require.True(t, ok)
 
 		assert.Equal(t, id, payload.TransferId)
+		assert.Equal(t, transfer.request.GetFilename(), payload.Filename)
+		assert.Equal(t, transfer.request.GetFileSize(), payload.FileSize)
+		assert.Equal(t, transfer.request.GetMime(), payload.Mime)
+		assert.Equal(t, transfer.request.GetSenderName(), payload.SenderName)
 	})
 
 	t.Run("propagates event publishing error", func(t *testing.T) {

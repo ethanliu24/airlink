@@ -8,6 +8,10 @@ const RequestTransferAcceptanceEvtName = moduleEventPrefix + "." + "requestTrans
 
 type RequestTransferAcceptancePayload struct {
 	TransferId TransferId
+	Filename   string
+	FileSize   uint64
+	Mime       string
+	SenderName string
 	Done       <-chan struct{}
 }
 
