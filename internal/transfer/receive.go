@@ -37,16 +37,18 @@ type receive struct {
 	response *models.TransferResponse
 	decision TransferAcceptDecision
 
-	openWriter             file.OpenWriterFunc
-	stream                 TransferStream
-	ctx                    context.Context
-	cancel                 context.CancelFunc
-	streamAbortOnce        sync.Once
+	openWriter      file.OpenWriterFunc
+	stream          TransferStream
+	ctx             context.Context
+	cancel          context.CancelFunc
+	streamAbortOnce sync.Once
+
 	approvalWaitTimeoutDur time.Duration
 	requireAcceptance      bool
 	downloadToDefaultPath  bool
 	defaultDownloadPath    string
 	destinationPath        string
+	dupFileAction          file.WriterCommitMode
 	consumed               bool
 
 	emitAppEvent             event.EmitEventFunc
@@ -486,9 +488,15 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 		return totalBytesWrote, err
 	}
 
-	err = writer.Commit(file.WriteCommitRaise)
+	err = writer.Commit(r.dupFileAction)
 	if err != nil {
 		if !errors.Is(err, file.DuplicateFileFound) {
+			return totalBytesWrote, err
+		}
+		if r.dupFileAction == file.WriteCommitAbort {
+			return totalBytesWrote, errors.Join(context.Canceled, err)
+		}
+		if r.dupFileAction != file.WriteCommitRaise {
 			return totalBytesWrote, err
 		}
 
@@ -537,20 +545,24 @@ func newReceiveTransfer(
 	requireAcceptance bool,
 	downloadToDefaultPath bool,
 	defaultDownloadPath string,
+	dupFileAction file.WriterCommitMode,
 ) *receive {
 	return &receive{
-		id:                     "",
-		state:                  receiveInit,
-		request:                &models.TransferRequest{},
-		ctx:                    ctx,
-		cancel:                 cancel,
+		id:      "",
+		state:   receiveInit,
+		request: &models.TransferRequest{},
+		ctx:     ctx,
+		cancel:  cancel,
+
 		approvalWaitTimeoutDur: approvalWaitTimeoutDur,
 		requireAcceptance:      requireAcceptance,
 		downloadToDefaultPath:  downloadToDefaultPath,
 		defaultDownloadPath:    defaultDownloadPath,
+		dupFileAction:          dupFileAction,
+		consumed:               false,
+
 		openWriter:             openWriter,
 		stream:                 stream,
-		consumed:               false,
 		acceptTransferDecision: make(chan TransferAcceptDecision, 1),
 		selectedDestination:    make(chan string, 1),
 		handleDupDestination:   make(chan file.WriterCommitMode, 1),

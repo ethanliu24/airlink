@@ -52,46 +52,35 @@ func (fw *FileWriter) Close() error {
 	return fw.stagingFile.Close()
 }
 
-func (fw *FileWriter) Commit(m WriterCommitMode) error {
+// Commit publishes the staged file. Raise mode preserves staging on a
+// duplicate so the caller can retry. Other errors discard the staging file.
+func (fw *FileWriter) Commit(m WriterCommitMode) (err error) {
+	defer func() {
+		if err != nil && !(m == WriteCommitRaise && errors.Is(err, DuplicateFileFound)) {
+			err = errors.Join(err, fw.Abort())
+		}
+	}()
+
 	mode, err := ParseWriteCommitMode(string(m))
 	if err != nil {
 		return err
 	}
 
-	if mode == WriteCommitAbort {
-		return fw.Abort()
-	}
-
-	commitSuccess := false
-	defer func() {
-		if !commitSuccess {
-			removeCreatedDirs(fw.createdDirs)
-		}
-	}()
-
 	err = os.Link(fw.stagingPath, fw.destination)
-
 	if err != nil {
 		if !errors.Is(err, os.ErrExist) {
 			return err
 		}
 
 		switch mode {
-		case WriteCommitRaise:
+		case WriteCommitRaise, WriteCommitAbort:
 			return DuplicateFileFound
 		case WriteCommitReplace:
-			if err := os.Rename(fw.stagingPath, fw.destination); err != nil {
-				return err
-			}
-		}
-	} else {
-		if err := os.Remove(fw.stagingPath); err != nil {
-			return err
+			return os.Rename(fw.stagingPath, fw.destination)
 		}
 	}
 
-	commitSuccess = true
-	return nil
+	return os.Remove(fw.stagingPath)
 }
 
 func (fw *FileWriter) Abort() error {

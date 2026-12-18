@@ -113,6 +113,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		!(trusted && settings.AutoAcceptTrustedPeers),
 		settings.DownloadToDefaultLocation,
 		settings.DefaultDownloadLocation,
+		settings.DuplicateFileAction,
 	)
 
 	id, err := m.register(ctx, transfer)
