@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -152,8 +153,13 @@ func mdnsEntryToPeer(entry *MDNSServiceEntry) (*Peer, bool) {
 		return nil, false
 	}
 
-	version, ok := mdnsTXTValue(entry.InfoFields, metadata.MDNSProtocolVersionTXTKey)
-	if !ok || version != metadata.MDNSProtocolVersion {
+	versionText, ok := mdnsTXTValue(entry.InfoFields, metadata.MDNSProtocolVersionTXTKey)
+	if !ok {
+		return nil, false
+	}
+
+	version, err := strconv.ParseUint(versionText, 10, 32)
+	if err != nil || uint32(version) != metadata.MDNSProtocolVersion {
 		return nil, false
 	}
 

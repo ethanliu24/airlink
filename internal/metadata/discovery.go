@@ -6,7 +6,7 @@ const (
 	MDNSPeerIDTXTKey             = "airlink-id"
 	MDNSProtocolVersionTXTKey    = "airlink-mdns-version"
 	MDNSPeerNameTXTKey           = "airlink-name"
-	MDNSProtocolVersion          = "1"
+	MDNSProtocolVersion          = uint32(1)
 	MDNSInstancePrefix           = "Airlink-"
 	MDNSEntriesDefaultBufferSize = 64
 )

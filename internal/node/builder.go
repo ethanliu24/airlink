@@ -121,7 +121,7 @@ func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId, displayName string)
 	info := []string{
 		metadata.MDNSPeerIDTXTKey + "=" + string(id),
 		metadata.MDNSPeerNameTXTKey + "=" + displayName,
-		metadata.MDNSProtocolVersionTXTKey + "=" + metadata.MDNSProtocolVersion,
+		fmt.Sprintf("%s=%d", metadata.MDNSProtocolVersionTXTKey, metadata.MDNSProtocolVersion),
 	}
 
 	return discovery.NewMDNSDiscovery(
