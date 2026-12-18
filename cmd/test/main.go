@@ -1,9 +1,9 @@
 package main
 
 import (
+	"airlink/internal/documents"
 	"airlink/internal/metadata"
 	"airlink/internal/node"
-	"airlink/internal/security"
 	"context"
 	"errors"
 	"flag"
@@ -23,14 +23,14 @@ const PORT_2 int = 2222
 func checkIdentity(dir, backend string) error {
 	fmt.Printf("Backend: %s\nProfile directory: %s\n", backend, dir)
 
-	profile, identity, err := node.LoadOrCreateIdentityIn(dir, backend)
+	profile, identity, err := documents.LoadOrCreateIdentityIn(dir, backend)
 	if err != nil {
 		return err
 	}
 
 	fmt.Printf("Node ID: %s\nFingerprint: %x\n", profile.NodeId, identity.Fingerprint())
 
-	reopened, restored, err := node.LoadOrCreateIdentityIn(dir, backend)
+	reopened, restored, err := documents.LoadOrCreateIdentityIn(dir, backend)
 	if err != nil {
 		return err
 	}
@@ -44,16 +44,16 @@ func checkIdentity(dir, backend string) error {
 }
 
 func writeIdentityRecovery(w io.Writer, err error) bool {
-	var incomplete *node.IncompleteIdentityError
+	var incomplete *documents.IncompleteIdentityError
 	if !errors.As(err, &incomplete) {
 		return false
 	}
 
 	switch incomplete.Missing {
-	case node.IdentityPrivateKey:
+	case documents.IdentityPrivateKey:
 		fmt.Fprintf(w, "The original private key is missing from the %q backend.\n", incomplete.Backend)
 		fmt.Fprintf(w, "Check %s and any --identity override, then restore the original private key to the correct backend.\n", metadata.KeyStoreEnvVar)
-	case node.IdentityProfile:
+	case documents.IdentityProfile:
 		fmt.Fprintf(w, "The node profile is missing. Restore %s from a backup of this device's profile.\n", metadata.IdentityDocumentName)
 	default:
 		return false
@@ -108,7 +108,7 @@ func run(args []string) int {
 	}
 
 	if backend == "" {
-		backend = security.DefaultKeyStore()
+		backend = documents.DefaultKeyStore()
 	}
 
 	if backend != "file" && backend != "keyring" {

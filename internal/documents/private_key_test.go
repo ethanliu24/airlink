@@ -1,4 +1,4 @@
-package security
+package documents
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"airlink/internal/metadata"
+	"airlink/internal/security"
 
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
@@ -59,17 +60,17 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 			_, err := store.Load()
 			require.ErrorIs(t, err, ErrPrivateKeyNotFound)
 			require.NoFileExists(t, path)
-			first, err := GenerateIdentity()
+			first, err := security.GenerateIdentity()
 			require.NoError(t, err)
 			require.NoError(t, store.Save(first))
 
-			other, err := GenerateIdentity()
+			other, err := security.GenerateIdentity()
 			require.NoError(t, err)
 			require.ErrorIs(t, open().Save(other), os.ErrExist)
 			loaded, err := open().Load()
 			require.NoError(t, err)
 			require.Equal(t, first.Fingerprint(), loaded.Fingerprint())
-			require.NoError(t, ValidateCertificate(loaded.TLSCertificate().Leaf))
+			require.NoError(t, security.ValidateCertificate(loaded.TLSCertificate().Leaf))
 
 			der, err := first.MarshalPrivateKey()
 			require.NoError(t, err)
@@ -107,7 +108,7 @@ func TestPEMStorePreservesInvalidKeys(t *testing.T) {
 	path := filepath.Join(dir, metadata.PrivateKeyDocumentName)
 	store, err := OpenPrivateKeyStore(dir, "file")
 	require.NoError(t, err)
-	identity, err := GenerateIdentity()
+	identity, err := security.GenerateIdentity()
 	require.NoError(t, err)
 	der, err := identity.MarshalPrivateKey()
 	require.NoError(t, err)
@@ -130,7 +131,7 @@ func TestPEMStorePreservesInvalidKeys(t *testing.T) {
 
 func TestKeyringFailures(t *testing.T) {
 	dir := t.TempDir()
-	identity, err := GenerateIdentity()
+	identity, err := security.GenerateIdentity()
 	require.NoError(t, err)
 	denied := errors.New("denied")
 	locked := errors.New("locked")
@@ -173,7 +174,7 @@ func TestKeyringFailures(t *testing.T) {
 }
 
 func TestKeyringSaveExcludesOtherWritersAndChecksResult(t *testing.T) {
-	identity, err := GenerateIdentity()
+	identity, err := security.GenerateIdentity()
 	require.NoError(t, err)
 	dir := t.TempDir()
 	store := &keyringStore{

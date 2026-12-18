@@ -1,6 +1,7 @@
 package main
 
 import (
+	"airlink/internal/documents"
 	"airlink/internal/metadata"
 	"airlink/internal/node"
 	"bytes"
@@ -80,7 +81,7 @@ func TestWriteIdentityRecovery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			_, _, err := node.LoadOrCreateIdentityIn(dir, "file")
+			_, _, err := documents.LoadOrCreateIdentityIn(dir, "file")
 			require.NoError(t, err)
 			require.NoError(t, os.Remove(filepath.Join(dir, tc.missing)))
 

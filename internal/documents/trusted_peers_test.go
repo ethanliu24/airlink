@@ -1,66 +1,25 @@
-package storage
+package documents
 
 import (
-	"encoding/json"
+	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"airlink/internal/file"
 	"airlink/internal/metadata"
+	"airlink/internal/security"
 
-	"github.com/adrg/xdg"
 	"github.com/stretchr/testify/require"
 )
-
-func TestOpenDocuments(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("AppData", dir)
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	t.Setenv("home", dir)
-	configDir, err := os.UserConfigDir()
-	require.NoError(t, err)
-	path := filepath.Join(configDir, metadata.StorageDirectoryName, metadata.IdentityDocumentName)
-
-	docs, err := OpenDocuments()
-	require.NoError(t, err)
-	require.NotNil(t, docs.Profile)
-	_, err = docs.Profile.Read()
-	require.ErrorIs(t, err, os.ErrNotExist)
-	require.NoFileExists(t, path)
-
-	profile := ProfileDocument{
-		NodeId:      "0190a1b2-c3d4-7e5f-8a9b-0123456789ab",
-		DisplayName: "Laptop",
-		CreatedAt:   time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC),
-	}
-	require.NoError(t, docs.Profile.Write(&profile))
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.JSONEq(t, `{
-		"version": 1,
-		"data": {
-			"node_id": "0190a1b2-c3d4-7e5f-8a9b-0123456789ab",
-			"display_name": "Laptop",
-			"created_at": "2026-12-15T12:00:00Z"
-		}
-	}`, string(data))
-
-	reopened, err := OpenDocuments()
-	require.NoError(t, err)
-	got, err := reopened.Profile.Read()
-	require.NoError(t, err)
-	require.Equal(t, &profile, got)
-}
 
 func TestTrustedPeersDocumentRoundTrip(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, metadata.TrustedPeersDocumentName)
-	docs, err := OpenDocumentsIn(dir)
+	docs, err := OpenDocumentsIn(dir, "file")
 	require.NoError(t, err)
 	require.NotNil(t, docs.TrustedPeers)
 	require.NoFileExists(t, path)
@@ -95,7 +54,7 @@ func TestTrustedPeersDocumentRoundTrip(t *testing.T) {
 		return nil
 	}))
 
-	reopened, err := OpenDocumentsIn(dir)
+	reopened, err := OpenDocumentsIn(dir, "file")
 	require.NoError(t, err)
 	got, err := reopened.TrustedPeers.Read()
 	require.NoError(t, err)
@@ -137,7 +96,7 @@ func TestTrustedPeersDocumentPreservesUnreadableData(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, metadata.TrustedPeersDocumentName)
 			require.NoError(t, os.WriteFile(path, []byte(tc.raw), 0600))
-			docs, err := OpenDocumentsIn(dir)
+			docs, err := OpenDocumentsIn(dir, "file")
 			require.NoError(t, err)
 
 			got, err := docs.TrustedPeers.Read()
@@ -157,63 +116,69 @@ func TestTrustedPeersDocumentPreservesUnreadableData(t *testing.T) {
 	}
 }
 
-func TestSettingsDocumentRoundTrip(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	path := filepath.Join(dir, metadata.SettingsDocumentName)
-	docs, err := OpenDocumentsIn(dir)
+func newTestPeerIdentity(t *testing.T, id metadata.PeerId) *security.PeerIdentity {
+	t.Helper()
+	identity, err := security.GenerateIdentity()
 	require.NoError(t, err)
-	require.NoFileExists(t, path)
-
-	settings, err := docs.Settings.Read()
+	peer, err := security.NewPeerIdentity(id, identity.TLSCertificate().Leaf)
 	require.NoError(t, err)
-	require.Equal(t, &SettingsDocument{
-		AutoAcceptTrustedPeers:    true,
-		DefaultDownloadLocation:   xdg.UserDirs.Download,
-		DownloadToDefaultLocation: true,
-		DuplicateFileAction:       file.WriteCommitRaise,
-		VisibleOnNetwork:          true,
-	}, settings)
-	require.FileExists(t, path)
-	require.False(t, docs.Profile.Exists())
-	require.False(t, docs.TrustedPeers.Exists())
-
-	custom := &SettingsDocument{
-		DefaultDownloadLocation: filepath.Join(dir, "downloads"),
-		DuplicateFileAction:     file.WriteCommitReplace,
-	}
-	require.NoError(t, docs.Settings.Write(custom))
-
-	raw, err := os.ReadFile(path)
-	require.NoError(t, err)
-	var stored map[string]any
-	require.NoError(t, json.Unmarshal(raw, &stored))
-	require.Equal(t, map[string]any{
-		"version": float64(metadata.SettingsDocumentVersion),
-		"data": map[string]any{
-			"auto_accept_trusted_peers":    false,
-			"default_download_location":    custom.DefaultDownloadLocation,
-			"download_to_default_location": false,
-			"duplicate_file_action":        string(file.WriteCommitReplace),
-			"visible_on_network":           false,
-		},
-	}, stored)
-
-	reopened, err := OpenDocumentsIn(dir)
-	require.NoError(t, err)
-	got, err := reopened.Settings.Read()
-	require.NoError(t, err)
-	require.Equal(t, custom, got)
+	return peer
 }
 
-func TestOpenDocumentsWithoutConfigDir(t *testing.T) {
-	t.Setenv("HOME", "")
-	t.Setenv("AppData", "")
-	t.Setenv("XDG_CONFIG_HOME", "")
-	t.Setenv("home", "")
+func TestCheckPeerTrust(t *testing.T) {
+	t.Parallel()
 
-	docs, err := OpenDocuments()
-	require.Error(t, err)
-	require.Nil(t, docs)
+	const id = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab"
+	peer := newTestPeerIdentity(t, id)
+	fingerprint := peer.Fingerprint()
+	pin := TrustedPeer{Fingerprint: hex.EncodeToString(fingerprint[:])}
+	otherKey := newTestPeerIdentity(t, id).Fingerprint()
+	changedPin := TrustedPeer{Fingerprint: hex.EncodeToString(otherKey[:])}
+	for _, tc := range []struct {
+		name    string
+		peers   map[metadata.PeerId]TrustedPeer
+		corrupt bool
+		wantErr string
+		trusted bool
+	}{
+		{name: "unknown with no document"},
+		{name: "unknown with unrelated pin", peers: map[metadata.PeerId]TrustedPeer{"another-peer": changedPin}},
+		{name: "matching pin", peers: map[metadata.PeerId]TrustedPeer{id: pin}, trusted: true},
+		{name: "changed fingerprint", peers: map[metadata.PeerId]TrustedPeer{id: changedPin}, wantErr: "fingerprint changed"},
+		{name: "legacy UUID spelling", peers: map[metadata.PeerId]TrustedPeer{strings.ToUpper(id): pin}, trusted: true},
+		{name: "changed key with legacy UUID spelling", peers: map[metadata.PeerId]TrustedPeer{strings.ToUpper(id): changedPin}, wantErr: "fingerprint changed"},
+		{name: "corrupt document", corrupt: true, wantErr: "read trusted peers"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			docs, err := OpenDocumentsIn(dir, "file")
+			require.NoError(t, err)
+			path := filepath.Join(dir, metadata.TrustedPeersDocumentName)
+			if tc.corrupt {
+				require.NoError(t, os.WriteFile(path, []byte("invalid JSON"), 0600))
+			} else if tc.peers != nil {
+				require.NoError(t, docs.TrustedPeers.Write(&TrustedPeersDocument{Peers: tc.peers}))
+			}
+
+			var before []byte
+			if tc.corrupt || tc.peers != nil {
+				before, err = os.ReadFile(path)
+				require.NoError(t, err)
+			}
+
+			trusted, err := docs.CheckPeerTrust(peer)
+			require.Equal(t, tc.trusted, trusted)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+			if before != nil {
+				after, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Equal(t, before, after)
+			}
+		})
+	}
 }
