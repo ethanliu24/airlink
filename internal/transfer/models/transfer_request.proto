@@ -17,6 +17,6 @@ message TransferRequest {
 
 	string sender_ip = 9;
 	string sender_name = 10;
-	string client_name = 11;
-	string client_version = 12;
+	string engine_name = 11;
+	string engine_version = 12;
 }

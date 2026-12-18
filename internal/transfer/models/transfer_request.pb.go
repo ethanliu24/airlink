@@ -34,8 +34,8 @@ type TransferRequest struct {
 	Mime            string                 `protobuf:"bytes,8,opt,name=mime,proto3" json:"mime,omitempty"`
 	SenderIp        string                 `protobuf:"bytes,9,opt,name=sender_ip,json=senderIp,proto3" json:"sender_ip,omitempty"`
 	SenderName      string                 `protobuf:"bytes,10,opt,name=sender_name,json=senderName,proto3" json:"sender_name,omitempty"`
-	ClientName      string                 `protobuf:"bytes,11,opt,name=client_name,json=clientName,proto3" json:"client_name,omitempty"`
-	ClientVersion   string                 `protobuf:"bytes,12,opt,name=client_version,json=clientVersion,proto3" json:"client_version,omitempty"`
+	EngineName      string                 `protobuf:"bytes,11,opt,name=engine_name,json=engineName,proto3" json:"engine_name,omitempty"`
+	EngineVersion   string                 `protobuf:"bytes,12,opt,name=engine_version,json=engineVersion,proto3" json:"engine_version,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -140,16 +140,16 @@ func (x *TransferRequest) GetSenderName() string {
 	return ""
 }
 
-func (x *TransferRequest) GetClientName() string {
+func (x *TransferRequest) GetEngineName() string {
 	if x != nil {
-		return x.ClientName
+		return x.EngineName
 	}
 	return ""
 }
 
-func (x *TransferRequest) GetClientVersion() string {
+func (x *TransferRequest) GetEngineVersion() string {
 	if x != nil {
-		return x.ClientVersion
+		return x.EngineVersion
 	}
 	return ""
 }
@@ -174,9 +174,9 @@ const file_internal_transfer_models_transfer_request_proto_rawDesc = "" +
 	"\vsender_name\x18\n" +
 	" \x01(\tR\n" +
 	"senderName\x12\x1f\n" +
-	"\vclient_name\x18\v \x01(\tR\n" +
-	"clientName\x12%\n" +
-	"\x0eclient_version\x18\f \x01(\tR\rclientVersionB\"Z airlink/internal/transfer/modelsb\x06proto3"
+	"\vengine_name\x18\v \x01(\tR\n" +
+	"engineName\x12%\n" +
+	"\x0eengine_version\x18\f \x01(\tR\rengineVersionB\"Z airlink/internal/transfer/modelsb\x06proto3"
 
 var (
 	file_internal_transfer_models_transfer_request_proto_rawDescOnce sync.Once
