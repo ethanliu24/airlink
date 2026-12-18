@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -163,6 +164,8 @@ func newReceiveTestTransfer(
 		func() {},
 		receiveStateTestTimeout,
 		true,
+		false,
+		"",
 	)
 }
 
@@ -173,7 +176,7 @@ func newReceiveTestTransferWithContext(
 	cancel context.CancelFunc,
 	timeout time.Duration,
 ) *receive {
-	return newReceiveTransfer(stream, file.OpenWriter, emitEvent, ctx, cancel, timeout, true)
+	return newReceiveTransfer(stream, file.OpenWriter, emitEvent, ctx, cancel, timeout, true, false, "")
 }
 
 func newValidReceiveRequest() *models.TransferRequest {
@@ -616,6 +619,77 @@ func TestReceiveUserDownloadDestinationDecision(t *testing.T) {
 		_, ok := <-transfer.selectedDestination
 		assert.False(t, ok)
 	})
+}
+
+func TestReceiveProcessResponseDefaultDownload(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		path     func(*testing.T) string
+		filename string
+		wantErr  bool
+	}{
+		{name: "existing directory", path: func(t *testing.T) string { return t.TempDir() }, filename: "hello.txt"},
+		{name: "existing file at destination", path: func(t *testing.T) string {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "hello.txt"), nil, 0600))
+			return dir
+		}, filename: "hello.txt"},
+		{name: "empty directory setting", path: func(*testing.T) string { return "" }, filename: "hello.txt", wantErr: true},
+		{name: "relative directory", path: func(*testing.T) string { return "downloads" }, filename: "hello.txt", wantErr: true},
+		{name: "missing directory", path: func(t *testing.T) string { return filepath.Join(t.TempDir(), "missing") }, filename: "hello.txt"},
+		{name: "directory setting is a file", path: func(t *testing.T) string {
+			path := filepath.Join(t.TempDir(), "file")
+			require.NoError(t, os.WriteFile(path, nil, 0600))
+			return path
+		}, filename: "hello.txt"},
+		{name: "directory at destination", path: func(t *testing.T) string {
+			dir := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(dir, "hello.txt"), 0700))
+			return dir
+		}, filename: "hello.txt"},
+		{name: "symlink at destination", path: func(t *testing.T) string {
+			dir := t.TempDir()
+			if err := os.Symlink(filepath.Join(t.TempDir(), "outside.txt"), filepath.Join(dir, "hello.txt")); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			return dir
+		}, filename: "hello.txt"},
+		{name: "path traversal", path: func(t *testing.T) string { return t.TempDir() }, filename: "../hello.txt", wantErr: true},
+		{name: "absolute filename", path: func(t *testing.T) string { return t.TempDir() }, filename: "/hello.txt", wantErr: true},
+		{name: "empty filename", path: func(t *testing.T) string { return t.TempDir() }, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := tc.path(t)
+			transfer := newReceiveTestTransfer(nil)
+			transfer.id = "transfer-123"
+			transfer.state = receiveProcessingRequest
+			transfer.request = newValidReceiveRequest()
+			transfer.request.Filename = tc.filename
+			transfer.requireAcceptance = false
+			transfer.downloadToDefaultPath = true
+			transfer.defaultDownloadPath = dir
+
+			transfer.emitAppEvent = func(got event.Event) error {
+				t.Errorf("unexpected event: %s", got.Name())
+				return fmt.Errorf("unexpected event: %s", got.Name())
+			}
+
+			response, destination, err := transfer.processResponse()
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, response)
+				assert.Empty(t, destination)
+				return
+			}
+			require.NoError(t, err)
+			require.True(t, response.GetAccepted())
+			assert.Equal(t, filepath.Join(dir, tc.filename), destination)
+		})
+	}
 }
 
 func TestReceiveProcessResponse(t *testing.T) {
