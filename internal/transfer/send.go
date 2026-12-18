@@ -226,8 +226,8 @@ func (s *send) initRequest() (*models.TransferRequest, error) {
 	}
 
 	return &models.TransferRequest{
+		ProtocolVersion: metadata.TransferProtocolVersion,
 		Id:              uuid.String(),
-		ProtocolVersion: metadata.TransferRequestVersion,
 		Filename:        stat.Name(),
 		Extension:       filepath.Ext(stat.Name()),
 		FileSize:        uint64(stat.Size()),
@@ -311,7 +311,15 @@ func (s *send) recieveTransferResponse() error {
 		return fmt.Errorf("waiting for transfer approval: %w", cause)
 	}
 
-	return err
+	if err != nil {
+		return err
+	}
+
+	if version := s.response.GetProtocolVersion(); version != metadata.TransferProtocolVersion {
+		return fmt.Errorf("unsupported transfer response protocol version: %d", version)
+	}
+
+	return nil
 }
 
 func (s *send) sendData() error {

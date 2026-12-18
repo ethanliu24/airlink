@@ -24,8 +24,8 @@ const (
 
 type TransferRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
-	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	ProtocolVersion uint32                 `protobuf:"varint,2,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
+	ProtocolVersion uint32                 `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
+	Id              string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	Filename        string                 `protobuf:"bytes,3,opt,name=filename,proto3" json:"filename,omitempty"`
 	Extension       string                 `protobuf:"bytes,4,opt,name=extension,proto3" json:"extension,omitempty"`
 	FileSize        uint64                 `protobuf:"varint,5,opt,name=file_size,json=fileSize,proto3" json:"file_size,omitempty"`
@@ -70,18 +70,18 @@ func (*TransferRequest) Descriptor() ([]byte, []int) {
 	return file_internal_transfer_models_transfer_request_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *TransferRequest) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
 func (x *TransferRequest) GetProtocolVersion() uint32 {
 	if x != nil {
 		return x.ProtocolVersion
 	}
 	return 0
+}
+
+func (x *TransferRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
 }
 
 func (x *TransferRequest) GetFilename() string {
@@ -159,9 +159,9 @@ var File_internal_transfer_models_transfer_request_proto protoreflect.FileDescri
 const file_internal_transfer_models_transfer_request_proto_rawDesc = "" +
 	"\n" +
 	"/internal/transfer/models/transfer_request.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb5\x03\n" +
-	"\x0fTransferRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12)\n" +
-	"\x10protocol_version\x18\x02 \x01(\rR\x0fprotocolVersion\x12\x1a\n" +
+	"\x0fTransferRequest\x12)\n" +
+	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1a\n" +
 	"\bfilename\x18\x03 \x01(\tR\bfilename\x12\x1c\n" +
 	"\textension\x18\x04 \x01(\tR\textension\x12\x1b\n" +
 	"\tfile_size\x18\x05 \x01(\x04R\bfileSize\x129\n" +

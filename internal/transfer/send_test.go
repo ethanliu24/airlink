@@ -705,7 +705,7 @@ func TestRecieveTransferResponse(t *testing.T) {
 
 		responseReader := newSendTestResponseReader(
 			t,
-			&models.TransferResponse{Accepted: true},
+			&models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true},
 		)
 		stream, state := newSendTestStream()
 		state.readFrom = responseReader
@@ -734,8 +734,9 @@ func TestRecieveTransferResponse(t *testing.T) {
 		responseReader := newSendTestResponseReader(
 			t,
 			&models.TransferResponse{
-				Accepted:     false,
-				RejectReason: &reason,
+				ProtocolVersion: metadata.TransferProtocolVersion,
+				Accepted:        false,
+				RejectReason:    &reason,
 			},
 		)
 		stream, state := newSendTestStream()
@@ -962,6 +963,33 @@ func TestSendData(t *testing.T) {
 func TestTransferSendRun(t *testing.T) {
 	t.Parallel()
 
+	for _, tc := range []struct {
+		name    string
+		version uint32
+	}{
+		{name: "missing protocol version"},
+		{name: "unsupported protocol version", version: metadata.TransferProtocolVersion + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			reader := newSendTestReader("hello.txt", []byte("hello"))
+			stream, state := newSendTestStream()
+			state.readFrom = newSendTestResponseReader(t, &models.TransferResponse{
+				ProtocolVersion: tc.version,
+				Accepted:        true,
+			})
+			sender := newTestSenderWithStream(context.Background(), reader, stream, testAcceptWaitTimeout)
+			sender.setId("test")
+			result := requireSendResult(t, sender.run())
+
+			require.ErrorContains(t, result.Err, "unsupported transfer response protocol version")
+			assert.False(t, result.Accepted)
+			assert.Equal(t, sendError, sender.state)
+			assert.Zero(t, reader.pos)
+		})
+	}
+
 	t.Run("sends request and file when accepted", func(t *testing.T) {
 		t.Parallel()
 
@@ -969,7 +997,7 @@ func TestTransferSendRun(t *testing.T) {
 		reader := newSendTestReader("hello.txt", fileData)
 		responseReader := newSendTestResponseReader(
 			t,
-			&models.TransferResponse{Accepted: true},
+			&models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true},
 		)
 		stream, state := newSendTestStream()
 		state.readFrom = responseReader
@@ -1015,8 +1043,9 @@ func TestTransferSendRun(t *testing.T) {
 		responseReader := newSendTestResponseReader(
 			t,
 			&models.TransferResponse{
-				Accepted:     false,
-				RejectReason: &reason,
+				ProtocolVersion: metadata.TransferProtocolVersion,
+				Accepted:        false,
+				RejectReason:    &reason,
 			},
 		)
 		stream, state := newSendTestStream()
@@ -1131,7 +1160,7 @@ func TestTransferSendRun(t *testing.T) {
 		}
 		responseReader := newSendTestResponseReader(
 			t,
-			&models.TransferResponse{Accepted: true},
+			&models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true},
 		)
 		stream, state := newSendTestStream()
 		state.readFrom = responseReader
@@ -1158,7 +1187,7 @@ func TestTransferSendRun(t *testing.T) {
 		reader := newSendTestReader("hello.txt", []byte("hello"))
 		responseReader := newSendTestResponseReader(
 			t,
-			&models.TransferResponse{Accepted: true},
+			&models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true},
 		)
 		stream, state := newSendTestStream()
 		state.readFrom = responseReader
@@ -1185,7 +1214,7 @@ func TestTransferSendRun(t *testing.T) {
 
 		closeErr := errors.New("stream reset before FIN")
 		stream, state := newSendTestStream()
-		state.readFrom = newSendTestResponseReader(t, &models.TransferResponse{Accepted: true})
+		state.readFrom = newSendTestResponseReader(t, &models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true})
 		stream.closeFunc = func() error { return closeErr }
 
 		reader := newSendTestReader("hello.txt", []byte("hello"))
@@ -1277,7 +1306,7 @@ func TestTransferSendRun(t *testing.T) {
 		reader := newSendTestReader("hello.txt", []byte("hello"))
 		responseReader := newSendTestResponseReader(
 			t,
-			&models.TransferResponse{Accepted: true},
+			&models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true},
 		)
 		stream, state := newSendTestStream()
 		state.readFrom = responseReader
@@ -1327,7 +1356,7 @@ func TestTransferSendRun(t *testing.T) {
 		reader := newSendTestReader("hello.txt", []byte("hello"))
 		responseReader := newSendTestResponseReader(
 			t,
-			&models.TransferResponse{Accepted: true},
+			&models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true},
 		)
 		stream, state := newSendTestStream()
 		state.readFrom = responseReader
@@ -1368,7 +1397,7 @@ func TestTransferSendRun(t *testing.T) {
 		reader := newSendTestReader("hello.txt", []byte("hello"))
 		responseReader := newSendTestResponseReader(
 			t,
-			&models.TransferResponse{Accepted: true},
+			&models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true},
 		)
 		stream, state := newSendTestStream()
 		state.readFrom = responseReader
