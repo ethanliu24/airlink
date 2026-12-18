@@ -153,6 +153,43 @@ func TestNewP2PNodeInternal(t *testing.T) {
 	})
 }
 
+func TestNewP2PNodeValidatesSettings(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	docs := testDocumentsIn(t, dir)
+	node, err := newP2PNode(&net.UDPAddr{}, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
+	require.NoError(t, err)
+	t.Cleanup(node.Cleanup)
+
+	valid := &documents.SettingsDocument{
+		DefaultDownloadLocation:   filepath.Join(dir, "downloads"),
+		DownloadToDefaultLocation: true,
+		DuplicateFileAction:       file.WriteCommitRaise,
+	}
+	invalid := *valid
+	invalid.DuplicateFileAction = "unknown"
+	require.ErrorContains(t, docs.Settings.Create(&invalid), "duplicate file action")
+	require.False(t, docs.Settings.Exists())
+	require.NoError(t, docs.Settings.Create(valid))
+
+	require.ErrorContains(t, docs.Settings.Write(&invalid), "duplicate file action")
+	require.ErrorContains(t, docs.Settings.Update(func(settings *documents.SettingsDocument) error {
+		settings.DefaultDownloadLocation = "relative"
+		return nil
+	}), "default download path must be absolute")
+	stored, err := docs.Settings.Read()
+	require.NoError(t, err)
+	require.Equal(t, valid, stored)
+
+	// Simulate invalid persisted settings written outside the node.
+	reopened := testDocumentsIn(t, dir)
+	require.NoError(t, reopened.Settings.Write(&invalid))
+	stored, err = docs.Settings.Read()
+	require.ErrorContains(t, err, "duplicate file action")
+	require.Nil(t, stored)
+}
+
 type diagnosticCapture struct {
 	mu  sync.Mutex
 	buf bytes.Buffer

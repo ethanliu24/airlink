@@ -134,6 +134,14 @@ func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId, displayName string)
 	)
 }
 
+func (n *P2PNode) attachDocumentHooks() error {
+	if err := n.settingsDocument.ValidateHook(documents.ValidateSettings); err != nil {
+		return err
+	}
+
+	return nil
+}
+
 func newP2PNode(
 	addr *net.UDPAddr,
 	docs *documents.Store,
@@ -248,6 +256,12 @@ func newP2PNode(
 
 		cancelRuntime: cancelRuntime,
 		trustWarnings: make(map[NodeId]time.Time),
+	}
+
+	if err := node.attachDocumentHooks(); err != nil {
+		cancel()
+		cancelRuntime()
+		return nil, fmt.Errorf("attach document hooks: %w", err)
 	}
 
 	node.receiver = transport.NewReceiver(

@@ -2,6 +2,7 @@ package documents
 
 import (
 	"fmt"
+	"path/filepath"
 
 	"airlink/internal/file"
 	"airlink/internal/metadata"
@@ -37,6 +38,18 @@ func newSettingsDocument() *SettingsDocument {
 	}
 }
 
+func ValidateSettings(settings *SettingsDocument) error {
+	if _, err := file.ParseWriteCommitMode(string(settings.DuplicateFileAction)); err != nil {
+		return fmt.Errorf("settings validation failed - duplicate file action: %w", err)
+	}
+
+	if settings.DownloadToDefaultLocation && !filepath.IsAbs(settings.DefaultDownloadLocation) {
+		return fmt.Errorf("settings validation failed - default download path must be absolute: %q", settings.DefaultDownloadLocation)
+	}
+
+	return nil
+}
+
 func openSettingsDocument(dir string) (*storage.Document[SettingsDocument], error) {
 	settings, err := storage.OpenDocumentIn(
 		dir,
@@ -44,6 +57,7 @@ func openSettingsDocument(dir string) (*storage.Document[SettingsDocument], erro
 		&storage.JSONCodec[SettingsDocument]{Version: metadata.SettingsDocumentVersion},
 		newSettingsDocument(),
 	)
+
 	if err != nil {
 		return nil, fmt.Errorf("open settings document: %w", err)
 	}
