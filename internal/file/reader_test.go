@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -165,4 +166,23 @@ func TestFileReader_CloseNilFile(t *testing.T) {
 	err := reader.Close()
 
 	assert.ErrorIs(t, err, FileIsNullError)
+}
+
+func TestFileReader_CreationTime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.txt")
+	before := time.Now().Add(-2 * time.Second)
+	require.NoError(t, os.WriteFile(path, []byte("hello"), 0644))
+	modified := before.Add(time.Hour)
+	require.NoError(t, os.Chtimes(path, modified, modified))
+
+	reader, err := OpenReader(path)
+	require.NoError(t, err)
+	defer reader.Close()
+
+	created := reader.CreationTime()
+	if created.IsZero() {
+		t.Skip("filesystem creation time unavailable")
+	}
+
+	assert.WithinRange(t, created, before, time.Now())
 }
