@@ -22,6 +22,21 @@ func (e *AfterWriteHookError) Unwrap() error {
 	return e.Err
 }
 
+// AfterCreateHookError indicates that the document was created successfully,
+// but its after-create callback failed.
+type AfterCreateHookError struct {
+	Path string
+	Err  error
+}
+
+func (e *AfterCreateHookError) Error() string {
+	return fmt.Sprintf("storage document %q committed, but after create hook failed: %v", e.Path, e.Err)
+}
+
+func (e *AfterCreateHookError) Unwrap() error {
+	return e.Err
+}
+
 func (d *Document[T]) BeforeWriteHook(cb DocumentHookFunc[T]) error {
 	if cb == nil {
 		return errors.New("storage document before write hook registration callback empty")
@@ -44,6 +59,28 @@ func (d *Document[T]) AfterWriteHook(cb DocumentHookFunc[T]) error {
 	return nil
 }
 
+func (d *Document[T]) BeforeCreateHook(cb DocumentHookFunc[T]) error {
+	if cb == nil {
+		return errors.New("storage document before create hook registration callback empty")
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.beforeCreate = cb
+	return nil
+}
+
+func (d *Document[T]) AfterCreateHook(cb DocumentHookFunc[T]) error {
+	if cb == nil {
+		return errors.New("storage document after create hook registration callback empty")
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.afterCreate = cb
+	return nil
+}
+
 func (d *Document[T]) runBeforeWriteHook(data *T) error {
 	if d.beforeWrite != nil {
 		if err := d.beforeWrite(data); err != nil {
@@ -58,6 +95,26 @@ func (d *Document[T]) runAfterWriteHook(data *T) error {
 	if d.afterWrite != nil {
 		if err := d.afterWrite(data); err != nil {
 			return &AfterWriteHookError{Path: d.path, Err: err}
+		}
+	}
+
+	return nil
+}
+
+func (d *Document[T]) runBeforeCreateHook(data *T) error {
+	if d.beforeCreate != nil {
+		if err := d.beforeCreate(data); err != nil {
+			return fmt.Errorf("before create hook for storage document %q: %w", d.path, err)
+		}
+	}
+
+	return nil
+}
+
+func (d *Document[T]) runAfterCreateHook(data *T) error {
+	if d.afterCreate != nil {
+		if err := d.afterCreate(data); err != nil {
+			return &AfterCreateHookError{Path: d.path, Err: err}
 		}
 	}
 

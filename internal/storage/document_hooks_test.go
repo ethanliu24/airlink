@@ -154,3 +154,116 @@ func TestDocumentAfterWriteHookSkipsFailedWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestDocumentCreateHooks(t *testing.T) {
+	for _, operation := range []string{"create", "read default", "update default", "write"} {
+		t.Run(operation, func(t *testing.T) {
+			defaultValue := "default"
+			doc, err := OpenDocumentIn(t.TempDir(), "notes.txt", &testTextCodec{}, &defaultValue)
+			require.NoError(t, err)
+			var calls []string
+			require.NoError(t, doc.BeforeWriteHook(func(*string) error {
+				calls = append(calls, "before write")
+				return nil
+			}))
+			require.NoError(t, doc.BeforeCreateHook(func(data *string) error {
+				calls = append(calls, "before create")
+				*data += " created"
+				return nil
+			}))
+			require.NoError(t, doc.AfterCreateHook(func(data *string) error {
+				calls = append(calls, "after create")
+				onDisk, err := os.ReadFile(doc.path)
+				require.NoError(t, err)
+				require.Equal(t, *data, string(onDisk))
+				return nil
+			}))
+			require.NoError(t, doc.AfterWriteHook(func(*string) error {
+				calls = append(calls, "after write")
+				return nil
+			}))
+
+			want := "default created"
+			switch operation {
+			case "create":
+				require.NoError(t, doc.Create(testValuePtr("default")))
+			case "read default":
+				_, err := doc.Read()
+				require.NoError(t, err)
+			case "update default":
+				require.NoError(t, doc.Update(func(data *string) error {
+					*data += " updated"
+					return nil
+				}))
+				want = "default updated created"
+			case "write":
+				require.NoError(t, doc.Write(testValuePtr("default")))
+				want = "default"
+			}
+			if operation == "write" {
+				require.Equal(t, []string{"before write", "after write"}, calls)
+			} else {
+				require.Equal(t, []string{"before write", "before create", "after create", "after write"}, calls)
+			}
+			data, err := doc.Read()
+			require.NoError(t, err)
+			require.Equal(t, want, *data)
+			require.Equal(t, "default", defaultValue)
+
+			calls = nil
+			require.ErrorIs(t, doc.Create(testValuePtr("duplicate")), os.ErrExist)
+			require.Equal(t, []string{"before write", "before create"}, calls)
+			calls = nil
+			require.NoError(t, doc.Update(func(*string) error { return nil }))
+			require.Equal(t, []string{"before write", "after write"}, calls)
+		})
+	}
+}
+
+func TestDocumentCreateHookFailures(t *testing.T) {
+	doc, err := OpenDocumentIn(t.TempDir(), "notes.txt", &testTextCodec{}, nil)
+	require.NoError(t, err)
+	require.Error(t, doc.BeforeCreateHook(nil))
+	require.Error(t, doc.AfterCreateHook(nil))
+	hookErr := errors.New("create hook rejected")
+	require.NoError(t, doc.BeforeCreateHook(func(*string) error { return hookErr }))
+	require.ErrorIs(t, doc.Create(testValuePtr("rejected")), hookErr)
+	require.NoFileExists(t, doc.path)
+
+	require.NoError(t, doc.BeforeCreateHook(func(*string) error { return nil }))
+	require.NoError(t, doc.AfterCreateHook(func(*string) error { return hookErr }))
+	require.NoError(t, doc.AfterWriteHook(func(*string) error {
+		t.Fatal("after-write hook called after after-create hook failed")
+		return nil
+	}))
+	err = doc.Create(testValuePtr("committed"))
+	var committed *AfterCreateHookError
+	require.ErrorAs(t, err, &committed)
+	require.ErrorIs(t, err, hookErr)
+	require.ErrorContains(t, err, "committed, but after create hook failed")
+	require.Equal(t, doc.path, committed.Path)
+	data, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, "committed", *data)
+}
+
+func TestDocumentCreateHookPreservesDefault(t *testing.T) {
+	defaultValue := map[string]int{"count": 1}
+	doc, err := OpenDocumentIn(t.TempDir(), "settings.json", testJSONCodec[map[string]int]{}, &defaultValue)
+	require.NoError(t, err)
+	require.NoError(t, doc.BeforeCreateHook(func(data *map[string]int) error {
+		(*data)["count"]++
+		return nil
+	}))
+	require.NoError(t, doc.AfterCreateHook(func(data *map[string]int) error {
+		(*data)["count"]++
+		return nil
+	}))
+	for range 2 {
+		data, err := doc.Read()
+		require.NoError(t, err)
+		require.Equal(t, 2, (*data)["count"])
+		require.Equal(t, 1, defaultValue["count"])
+		require.NoError(t, os.Remove(doc.path))
+	}
+}
