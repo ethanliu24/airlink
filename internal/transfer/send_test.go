@@ -338,6 +338,7 @@ func newTestSender(reader file.Reader) *send {
 
 	return newSendTransfer(
 		context.Background(),
+		nil,
 		reader,
 		stream,
 		sendTestAddr(),
@@ -354,6 +355,7 @@ func newTestSenderWithStream(
 ) *send {
 	return newSendTransfer(
 		ctx,
+		nil,
 		reader,
 		stream,
 		sendTestAddr(),
@@ -571,6 +573,7 @@ func TestInitRequest(t *testing.T) {
 
 		sender := newSendTransfer(
 			context.Background(),
+			nil,
 			reader,
 			stream,
 			invalidAddr,

@@ -277,6 +277,7 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 
 	approvalCtx, cancel := context.WithTimeout(r.ctx, r.approvalWaitTimeoutDur)
 	defer cancel()
+	streamCtx := r.stream.Context()
 
 	abortDone := make(chan struct{})
 	stopAbort := context.AfterFunc(approvalCtx, func() {
@@ -314,6 +315,11 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		case decision = <-r.acceptTransferDecision:
 		case <-approvalCtx.Done():
 			return nil, "", fmt.Errorf("waiting for transfer acceptance: %w", approvalCtx.Err())
+		case <-streamCtx.Done():
+			if err := approvalCtx.Err(); err != nil {
+				return nil, "", err
+			}
+			return nil, "", context.Cause(streamCtx)
 		}
 	}
 
@@ -358,6 +364,11 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 				"waiting for download destination: %w",
 				approvalCtx.Err(),
 			)
+		case <-streamCtx.Done():
+			if err := approvalCtx.Err(); err != nil {
+				return nil, "", err
+			}
+			return nil, "", context.Cause(streamCtx)
 		}
 	}
 
@@ -521,6 +532,8 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 			commitMode = mode
 		case <-r.ctx.Done():
 			return totalBytesWrote, r.ctx.Err()
+		case <-r.stream.Context().Done():
+			return totalBytesWrote, context.Cause(r.stream.Context())
 		}
 
 		if err := r.ctx.Err(); err != nil {

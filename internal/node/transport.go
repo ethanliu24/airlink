@@ -39,3 +39,7 @@ func (n *P2PNode) SubmitDuplicatedDestinationHandling(id transfer.TransferId, mo
 func (n *P2PNode) CancelReceive(id transfer.TransferId) error {
 	return n.transferManager.CancelReceive(id)
 }
+
+func (n *P2PNode) CancelSend(id transfer.TransferId) error {
+	return n.transferManager.CancelSend(id)
+}

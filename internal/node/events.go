@@ -6,6 +6,7 @@ import (
 	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"airlink/internal/transfer"
+	"airlink/internal/transport"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -75,10 +76,11 @@ func (n *P2PNode) nodeEventHandler() event.EventHandlerFunc {
 
 func transferOutcome(accepted bool, err error) (transfer.TransferOutcome, string) {
 	_, idleTimeout := errors.AsType[*quic.IdleTimeoutError](err)
+	streamError, streamCanceled := errors.AsType[*quic.StreamError](err)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded), idleTimeout:
 		return transfer.TransferTimedOut, "transfer_timed_out"
-	case errors.Is(err, context.Canceled):
+	case errors.Is(err, context.Canceled), streamCanceled && streamError.Remote && streamError.ErrorCode == transport.StreamCancelCode:
 		return transfer.TransferCanceled, "transfer_canceled"
 	case err != nil:
 		return transfer.TransferFailed, "transfer_failed"

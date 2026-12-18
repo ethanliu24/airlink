@@ -349,14 +349,17 @@ func (c *promptConsole) sendFile(ctx context.Context, lines <-chan inputLine, n 
 		return nil
 	}
 
-	if _, err := n.SendFile(id, addr, path); err != nil {
+	transferID, err := n.SendFile(id, addr, path)
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 
 		fmt.Fprintln(c.commandOut, sendSetupMessage(err))
+		return nil
 	}
 
+	fmt.Fprintf(c.commandOut, "Started send %s.\n", transferID)
 	return nil
 }
 
@@ -425,7 +428,7 @@ func (c *promptConsole) run(ctx context.Context, in io.Reader, fallback io.ReadC
 	idle := "Waiting for transfers. Enter q to quit: "
 
 	if sender {
-		idle = "Enter file path: "
+		idle = "Enter file path or cancel <transfer ID>: "
 		n.StartPeerDiscovery(time.Second)
 		defer n.StopPeerDiscovery()
 		go c.listPeers(ctx, n)
@@ -457,7 +460,11 @@ func (c *promptConsole) run(ctx context.Context, in io.Reader, fallback io.ReadC
 			}
 
 			if sender && line.text != "" {
-				if err := c.sendFile(ctx, lines, n, line.text); err != nil {
+				if id, ok := strings.CutPrefix(line.text, "cancel "); ok {
+					if err := n.CancelSend(strings.TrimSpace(id)); err != nil {
+						fmt.Fprintln(c.commandOut, "Could not cancel send. Check the active transfer ID.")
+					}
+				} else if err := c.sendFile(ctx, lines, n, line.text); err != nil {
 					return err
 				}
 			}

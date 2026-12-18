@@ -50,7 +50,7 @@ func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename
 	}
 
 	ctx, cancel := context.WithCancel(m.ctx)
-	transfer := newSendTransfer(ctx, reader, stream, m.addr, m.senderName, metadata.TransferAcceptTimeout)
+	transfer := newSendTransfer(ctx, cancel, reader, stream, m.addr, m.senderName, metadata.TransferAcceptTimeout)
 	id, err := m.register(setupCtx, transfer)
 
 	if err != nil {
@@ -256,6 +256,21 @@ func (m *Manager) CancelReceive(id TransferId) error {
 
 	transfer.cancel()
 
+	return nil
+}
+
+func (m *Manager) CancelSend(id TransferId) error {
+	sendTransfer, exist := m.getTransfer(id)
+	if !exist {
+		return fmt.Errorf("CancelSend send transfer does not exist - id: %s", id)
+	}
+
+	transfer, ok := sendTransfer.(*send)
+	if !ok {
+		return fmt.Errorf("CancelSend transfer is not a send transfer - id: %s", id)
+	}
+
+	transfer.cancel()
 	return nil
 }
 

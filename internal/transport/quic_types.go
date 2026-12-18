@@ -61,6 +61,10 @@ type quicStream struct {
 	stream *quic.Stream
 }
 
+func (s *quicStream) Context() context.Context {
+	return s.stream.Context()
+}
+
 func (s *quicStream) Read(data []byte) (int, error) {
 	return s.stream.Read(data)
 }
