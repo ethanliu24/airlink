@@ -2,6 +2,7 @@ package node
 
 import (
 	"airlink/internal/discovery"
+	"airlink/internal/documents"
 	"airlink/internal/logging"
 	"airlink/internal/metadata"
 	"context"
@@ -51,6 +52,89 @@ func newNoopMDNSDiscovery(
 		start: func() error { return nil },
 		stop:  func() error { return nil },
 	}, nil
+}
+
+func TestP2PNodeVisibilitySetting(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name          string
+		persistHidden bool
+		updateHidden  bool
+	}{
+		{name: "default visible"},
+		{name: "persisted hidden", persistHidden: true},
+		{name: "hidden before startup", updateHidden: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			docs := testDocuments(t)
+			setHidden := func(settings *documents.SettingsDocument) error {
+				settings.VisibleOnNetwork = false
+				return nil
+			}
+			if tc.persistHidden {
+				require.NoError(t, docs.Settings.Update(setHidden))
+			}
+
+			var starts, stops int
+			var polls atomic.Int32
+			n, err := newP2PNode(&net.UDPAddr{}, docs, mockListen, mockOpenReader,
+				func(*net.UDPAddr, metadata.PeerId, string) (discovery.Discovery, error) {
+					return &mockMDNSDiscovery{
+						start: func() error { starts++; return nil },
+						stop:  func() error { stops++; return nil },
+						discover: func(context.Context) ([]discovery.Peer, error) {
+							polls.Add(1)
+							return nil, nil
+						},
+					}, nil
+				}, nil)
+			require.NoError(t, err)
+			n.receiver = &mockReceiver{
+				listenFunc:  func(*tls.Config, *quic.Config) error { return nil },
+				cleanUpFunc: func() {},
+			}
+			t.Cleanup(n.Cleanup)
+
+			if tc.updateHidden {
+				require.NoError(t, docs.Settings.Update(func(settings *documents.SettingsDocument) error {
+					settings.VisibleOnNetwork = true
+					return nil
+				}))
+				require.NoError(t, docs.Settings.Update(setHidden))
+			}
+			require.Zero(t, starts)
+			require.Zero(t, stops)
+			require.NoError(t, n.Start())
+			if tc.persistHidden || tc.updateHidden {
+				require.Zero(t, starts)
+			} else {
+				require.Equal(t, 1, starts)
+			}
+			require.Zero(t, stops)
+
+			require.NoError(t, docs.Settings.Update(func(settings *documents.SettingsDocument) error {
+				settings.VisibleOnNetwork = true
+				return nil
+			}))
+			require.Equal(t, 1, starts)
+			require.NoError(t, docs.Settings.Update(func(settings *documents.SettingsDocument) error {
+				settings.AutoAcceptTrustedPeers = !settings.AutoAcceptTrustedPeers
+				return nil
+			}))
+			require.NoError(t, n.GoOnline())
+			require.Equal(t, 1, starts)
+
+			require.NoError(t, docs.Settings.Update(setHidden))
+			require.NoError(t, docs.Settings.Update(setHidden))
+			require.Equal(t, 1, stops)
+			n.StartPeerDiscovery(time.Millisecond)
+			require.Eventually(t, func() bool { return polls.Load() > 0 }, nodeTestTimeout, time.Millisecond)
+			n.StopPeerDiscovery()
+			require.Equal(t, 1, starts)
+			require.Equal(t, 1, stops)
+		})
+	}
 }
 
 func TestNewP2PNodeReturnsMDNSDiscoveryError(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"airlink/internal/discovery"
 	"airlink/internal/logging"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -21,11 +22,7 @@ func (n *P2PNode) GoOnline() error {
 		return ErrNodeClosed
 	}
 
-	if err := n.peerManager.Start(); err != nil {
-		return fmt.Errorf("start discovery: %w", err)
-	}
-
-	return nil
+	return n.setAdvertising(true)
 }
 
 func (n *P2PNode) GoOffline() error {
@@ -40,11 +37,40 @@ func (n *P2PNode) GoOffline() error {
 		return ErrNodeClosed
 	}
 
-	if err := n.peerManager.Stop(); err != nil {
+	return n.setAdvertising(false)
+}
+
+// setAdvertising must be called with discoveryOps held.
+func (n *P2PNode) setAdvertising(visible bool) error {
+	if visible {
+		if err := n.peerManager.Start(); err != nil && !errors.Is(err, discovery.ErrPeerManagerStarted) {
+			return fmt.Errorf("start discovery: %w", err)
+		}
+	} else if err := n.peerManager.Stop(); err != nil {
 		return fmt.Errorf("stop discovery: %w", err)
 	}
 
 	return nil
+}
+
+func (n *P2PNode) applySettingsVisibility(visible bool) error {
+	n.discoveryOps.Lock()
+	defer n.discoveryOps.Unlock()
+
+	n.lifecycleMu.Lock()
+	started, closing := n.started, n.closing
+	n.lifecycleMu.Unlock()
+
+	if closing {
+		return nil
+	}
+
+	if !started {
+		n.pendingVisibility = &visible
+		return nil
+	}
+	
+	return n.setAdvertising(visible)
 }
 
 func (n *P2PNode) GetPeers() []discovery.PeerRecord {

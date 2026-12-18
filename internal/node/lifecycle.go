@@ -15,6 +15,11 @@ var (
 
 func (n *P2PNode) Start() error {
 	n.discoveryOps.Lock()
+	previousVisibility := n.pendingVisibility
+	n.discoveryOps.Unlock()
+	settings, settingsErr := n.settingsDocument.Read()
+
+	n.discoveryOps.Lock()
 	n.lifecycleMu.Lock()
 	switch {
 	case n.closing:
@@ -27,21 +32,30 @@ func (n *P2PNode) Start() error {
 		return ErrNodeStarted
 	}
 
-	n.appEventManager.StartListening()
-	n.nodeEventManager.StartListening()
-
-	err := n.listen()
-	if err != nil {
-		err = fmt.Errorf("start receiver: %w", err)
+	var err error
+	if settingsErr != nil {
+		err = fmt.Errorf("read settings: %w", settingsErr)
 	} else {
-		n.listening = true
+		n.appEventManager.StartListening()
+		n.nodeEventManager.StartListening()
+
+		err = n.listen()
+		if err != nil {
+			err = fmt.Errorf("start receiver: %w", err)
+		} else {
+			n.listening = true
+		}
 	}
 	n.lifecycleMu.Unlock()
 
 	if err == nil {
-		if startErr := n.peerManager.Start(); startErr != nil {
-			err = fmt.Errorf("start discovery: %w", startErr)
+		visible := settings.VisibleOnNetwork
+		if n.pendingVisibility != nil && n.pendingVisibility != previousVisibility {
+			visible = *n.pendingVisibility
 		}
+		
+		n.pendingVisibility = nil
+		err = n.setAdvertising(visible)
 	}
 
 	n.lifecycleMu.Lock()

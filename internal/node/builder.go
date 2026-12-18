@@ -52,6 +52,7 @@ type P2PNode struct {
 
 	lifecycleMu         sync.Mutex
 	discoveryOps        sync.Mutex
+	pendingVisibility   *bool // settings written before startup, guarded by discoveryOps
 	shutdownOnce        sync.Once
 	workers             sync.WaitGroup
 	started             bool
@@ -136,6 +137,12 @@ func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId, displayName string)
 
 func (n *P2PNode) attachDocumentHooks() error {
 	if err := n.settingsDocument.ValidateHook(documents.ValidateSettings); err != nil {
+		return err
+	}
+
+	if err := n.settingsDocument.AfterWriteHook(func(settings *documents.SettingsDocument) error {
+		return n.applySettingsVisibility(settings.VisibleOnNetwork)
+	}); err != nil {
 		return err
 	}
 
