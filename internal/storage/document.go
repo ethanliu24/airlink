@@ -14,15 +14,17 @@ import (
 )
 
 type Document[T any] struct {
-	// DefaultValue seeds a missing document. Configure it before using the
-	// document concurrently.
 	DefaultValue *T
 
-	path       string
-	codec      Codec[T]
-	openReader file.OpenReaderFunc
-	openWriter file.OpenWriterFunc
-	mu         sync.Mutex
+	path  string
+	codec Codec[T]
+
+	openReader  file.OpenReaderFunc
+	openWriter  file.OpenWriterFunc
+	beforeWrite DocumentHookFunc[T]
+	afterWrite  DocumentHookFunc[T]
+
+	mu sync.Mutex
 }
 
 type DocumentUpdateFunc[T any] func(data *T) error
@@ -36,8 +38,16 @@ func (d *Document[T]) Read() (*T, error) {
 		return data, err
 	}
 
+	data = d.DefaultValue
+	if d.beforeWrite != nil || d.afterWrite != nil {
+		data, err = d.copyDefault()
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Only a cleanly discarded duplicate means another writer won.
-	if err := d.write(d.DefaultValue, file.WriteCommitRaise); err != nil && err != os.ErrExist {
+	if err := d.write(data, file.WriteCommitRaise); err != nil && err != os.ErrExist {
 		return nil, err
 	}
 
@@ -62,7 +72,22 @@ func (d *Document[T]) decode(reader io.Reader) (*T, error) {
 	if err == nil && data == nil {
 		return nil, fmt.Errorf("decode storage document %q: codec returned a nil value", d.path)
 	}
+
 	return data, err
+}
+
+func (d *Document[T]) copyDefault() (*T, error) {
+	var encoded bytes.Buffer
+	if err := d.codec.Encode(&encoded, d.DefaultValue); err != nil {
+		return nil, fmt.Errorf("copy default for storage document %q: %w", d.path, err)
+	}
+
+	data, err := d.decode(&encoded)
+	if err != nil {
+		return nil, fmt.Errorf("copy default for storage document %q: %w", d.path, err)
+	}
+
+	return data, nil
 }
 
 func (d *Document[T]) Write(data *T) error {
@@ -84,6 +109,10 @@ func (d *Document[T]) Create(data *T) error {
 func (d *Document[T]) write(data *T, mode file.WriterCommitMode) error {
 	if data == nil {
 		return fmt.Errorf("write storage document %q: nil value", d.path)
+	}
+
+	if err := d.runBeforeWriteHook(data); err != nil {
+		return err
 	}
 
 	writer, err := d.openWriter(d.path)
@@ -112,7 +141,7 @@ func (d *Document[T]) write(data *T, mode file.WriterCommitMode) error {
 		return errors.Join(fmt.Errorf("commit storage document %q: %w", d.path, err), writer.Abort())
 	}
 
-	return nil
+	return d.runAfterWriteHook(data)
 }
 
 // Update applies updateCb to the current document or a copy of its configured
@@ -124,14 +153,9 @@ func (d *Document[T]) Update(updateCb DocumentUpdateFunc[T]) error {
 
 	data, missing, err := d.read()
 	if missing && d.DefaultValue != nil {
-		var encoded bytes.Buffer
-		if err := d.codec.Encode(&encoded, d.DefaultValue); err != nil {
-			return fmt.Errorf("copy default for storage document %q: %w", d.path, err)
-		}
-
-		data, err = d.decode(&encoded)
+		data, err = d.copyDefault()
 		if err != nil {
-			return fmt.Errorf("copy default for storage document %q: %w", d.path, err)
+			return err
 		}
 
 		if err := updateCb(data); err != nil {

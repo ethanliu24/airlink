@@ -75,6 +75,24 @@ func TestOpenDocumentRejectsInvalidNames(t *testing.T) {
 	}
 }
 
+func TestOpenDocumentWithoutConfigDirectory(t *testing.T) {
+	for _, name := range []string{"HOME", "AppData", "XDG_CONFIG_HOME", "home"} {
+		t.Setenv(name, "")
+	}
+	if _, err := os.UserConfigDir(); err == nil {
+		t.Skip("platform resolves a config directory without environment variables")
+	}
+	doc, err := OpenDocument("notes.txt", &testTextCodec{}, nil)
+	require.ErrorContains(t, err, "resolve user config directory")
+	require.Nil(t, doc)
+}
+
+func TestOpenDocumentInRejectsRelativeDirectory(t *testing.T) {
+	doc, err := OpenDocumentIn("config", "notes.txt", &testTextCodec{}, nil)
+	require.ErrorContains(t, err, "storage directory must be absolute")
+	require.Nil(t, doc)
+}
+
 func TestDocumentExists(t *testing.T) {
 	dir := t.TempDir()
 	doc, err := OpenDocumentIn(dir, "nested/id", &testTextCodec{}, testValuePtr("default"))
@@ -200,6 +218,42 @@ func TestDocumentReadReportsDefaultWriteFailure(t *testing.T) {
 	require.Nil(t, got)
 	_, err = os.Stat(doc.path)
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestDocumentDefaultCopyFailure(t *testing.T) {
+	copyErr := errors.New("cannot copy default")
+	for _, tt := range []struct {
+		name  string
+		codec Codec[string]
+	}{
+		{name: "encode", codec: &partialEncodeCodec{err: copyErr}},
+		{name: "decode", codec: &failingDecodeCodec{err: copyErr}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc, err := OpenDocumentIn(t.TempDir(), "notes.txt", tt.codec, testValuePtr("default"))
+			require.NoError(t, err)
+			require.NoError(t, doc.BeforeWriteHook(func(*string) error {
+				t.Fatal("before-write hook called after default copy failed")
+				return nil
+			}))
+			doc.openWriter = func(string) (file.Writer, error) {
+				t.Fatal("writer opened after default copy failed")
+				return nil, nil
+			}
+
+			data, err := doc.Read()
+			require.ErrorIs(t, err, copyErr)
+			require.ErrorContains(t, err, "copy default")
+			require.Nil(t, data)
+			err = doc.Update(func(*string) error {
+				t.Fatal("update callback called after default copy failed")
+				return nil
+			})
+			require.ErrorIs(t, err, copyErr)
+			require.ErrorContains(t, err, "copy default")
+			require.NoFileExists(t, doc.path)
+		})
+	}
 }
 
 func TestDocumentReadKeepsFileCreatedByAnotherWriter(t *testing.T) {
@@ -372,6 +426,39 @@ func TestDocumentCreateKeepsConcurrentWrite(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
+}
+
+func TestDocumentDuplicateCleanupFailure(t *testing.T) {
+	abortErr := errors.New("cannot clean up staged file")
+	for _, operation := range []string{"create", "read", "update"} {
+		t.Run(operation, func(t *testing.T) {
+			doc, err := OpenDocumentIn(t.TempDir(), "notes.txt", &testTextCodec{}, testValuePtr("default"))
+			require.NoError(t, err)
+			writer := &trackingWriter{commitErr: file.DuplicateFileFound, abortErr: abortErr}
+			doc.openWriter = func(string) (file.Writer, error) {
+				return writer, nil
+			}
+			updates := 0
+			switch operation {
+			case "create":
+				err = doc.Create(testValuePtr("value"))
+			case "read":
+				var data *string
+				data, err = doc.Read()
+				require.Nil(t, data)
+			case "update":
+				err = doc.Update(func(*string) error {
+					updates++
+					return nil
+				})
+				require.Equal(t, 1, updates)
+			}
+			require.ErrorIs(t, err, os.ErrExist)
+			require.ErrorIs(t, err, abortErr)
+			require.Equal(t, []string{"encode", "close", "commit", "abort"}, writer.calls)
+			require.Equal(t, file.WriteCommitRaise, writer.commitMode)
+		})
+	}
 }
 
 func TestDocumentWriteCreatesAndReplacesFile(t *testing.T) {
