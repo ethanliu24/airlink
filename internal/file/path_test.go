@@ -9,6 +9,45 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestCheckPath(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file.txt")
+	require.NoError(t, os.WriteFile(path, nil, 0600))
+
+	require.NoError(t, CheckPath(dir))
+	require.Error(t, CheckPath(path))
+	require.Error(t, CheckPath(filepath.Join(dir, "missing")))
+	require.Error(t, CheckPath("."))
+}
+
+func TestCheckFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "file.txt")
+
+	exists, err := CheckFile(path)
+	require.NoError(t, err)
+	require.False(t, exists)
+
+	require.NoError(t, os.WriteFile(path, nil, 0600))
+	exists, err = CheckFile(path)
+	require.NoError(t, err)
+	require.True(t, exists)
+
+	exists, err = CheckFile(dir)
+	require.Error(t, err)
+	require.False(t, exists)
+
+	t.Run("symlink", func(t *testing.T) {
+		link := filepath.Join(dir, "link.txt")
+		if err := os.Symlink(path, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		exists, err := CheckFile(link)
+		require.Error(t, err)
+		require.False(t, exists)
+	})
+}
+
 func TestResolveCanonicalPath(t *testing.T) {
 	t.Run("resolves path", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "test.txt")

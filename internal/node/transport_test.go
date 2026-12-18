@@ -59,6 +59,10 @@ func newBoundTestNode(t *testing.T) *P2PNode {
 
 	docs, err := documents.OpenDocumentsIn(t.TempDir(), "file")
 	require.NoError(t, err)
+	require.NoError(t, docs.Settings.Update(func(settings *documents.SettingsDocument) error {
+		settings.DownloadToDefaultLocation = false
+		return nil
+	}))
 
 	addr, err := CreateUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)

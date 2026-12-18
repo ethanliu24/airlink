@@ -7,6 +7,43 @@ import (
 	"path/filepath"
 )
 
+// CheckPath verifies that path is an absolute path to an existing directory.
+func CheckPath(path string) error {
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("directory path must be absolute: %q", path)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+
+	if !info.IsDir() {
+		return fmt.Errorf("path is not a directory: %s", path)
+	}
+
+	return nil
+}
+
+// CheckFile reports whether a regular file exists at path. A missing file
+// returns false without error. Symlinks and other file types return an error.
+func CheckFile(path string) (bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	if !info.Mode().IsRegular() {
+		return false, fmt.Errorf("path is not a regular file: %s", path)
+	}
+
+	return true, nil
+}
+
 func resolveCanonicalPath(path string) (*string, error) {
 	absPath, err := filepath.Abs(path)
 	if err != nil {

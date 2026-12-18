@@ -710,6 +710,9 @@ func TestManagerReceiveCompletion(t *testing.T) {
 		data              string
 		trusted           bool
 		disableAutoAccept bool
+		autoDownload      bool
+		missingDefaultDir bool
+		invalidDefaultDir bool
 		duplicate         file.WriterCommitMode
 	}{
 		{name: "accept once", decision: TransferAccept, accepted: true, data: fileData},
@@ -719,6 +722,9 @@ func TestManagerReceiveCompletion(t *testing.T) {
 		{name: "untrusted peer with auto-accept disabled", decision: TransferDecline, data: fileData, disableAutoAccept: true},
 		{name: "trusted peer with auto-accept disabled can decline", decision: TransferDecline, data: fileData, trusted: true, disableAutoAccept: true},
 		{name: "trusted peer with auto-accept disabled can accept", decision: TransferAccept, accepted: true, data: fileData, trusted: true, disableAutoAccept: true},
+		{name: "auto-download to configured directory", decision: TransferAccept, accepted: true, data: fileData, trusted: true, autoDownload: true},
+		{name: "auto-download creates missing directory", decision: TransferAccept, accepted: true, data: fileData, trusted: true, autoDownload: true, missingDefaultDir: true},
+		{name: "auto-download fails when directory is a file", decision: TransferAccept, accepted: true, data: fileData, trusted: true, autoDownload: true, invalidDefaultDir: true},
 		{name: "auto-accepted trusted peer", decision: TransferAccept, accepted: true, data: fileData, trusted: true},
 		{name: "replace duplicate", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicate: file.WriteCommitReplace},
 		{name: "abort duplicate", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicate: file.WriteCommitAbort},
@@ -769,17 +775,29 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				nil,
 			)
 
-			if tc.disableAutoAccept {
-				require.NoError(t, settings.Update(func(data *documents.SettingsDocument) error {
-					data.AutoAcceptTrustedPeers = false
-					return nil
-				}))
+			downloadDir := t.TempDir()
+			if tc.missingDefaultDir {
+				downloadDir = filepath.Join(downloadDir, "missing")
 			}
+			if tc.invalidDefaultDir {
+				downloadDir = filepath.Join(downloadDir, "file")
+				require.NoError(t, os.WriteFile(downloadDir, nil, 0600))
+			}
+			require.NoError(t, settings.Update(func(data *documents.SettingsDocument) error {
+				data.AutoAcceptTrustedPeers = !tc.disableAutoAccept
+				data.DownloadToDefaultLocation = tc.autoDownload
+				data.DefaultDownloadLocation = downloadDir
+				return nil
+			}))
 
 			id, err := manager.Receive(stream, peer)
 			require.NoError(t, err)
-			started, ok := manager.getTransfer(id)
-			require.True(t, ok)
+			var started transfer
+			if !tc.autoDownload {
+				var ok bool
+				started, ok = manager.getTransfer(id)
+				require.True(t, ok)
+			}
 
 			if !tc.trusted || tc.disableAutoAccept {
 				approval := waitForReceiveEvent(t, appEvents)
@@ -792,11 +810,14 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				require.NoError(t, manager.SubmitTransferAcceptDecision(id, tc.decision))
 			}
 
-			destination := filepath.Join(t.TempDir(), "received.txt")
+			destination := filepath.Join(downloadDir, "received.txt")
+			if tc.autoDownload {
+				destination = filepath.Join(downloadDir, request.GetFilename())
+			}
 			if tc.duplicate != "" {
 				require.NoError(t, os.WriteFile(destination, []byte("existing"), 0600))
 			}
-			if tc.accepted {
+			if tc.accepted && !tc.autoDownload {
 				destinationEvent := waitForReceiveEvent(t, appEvents)
 				require.Equal(t, RequestDownloadDestinationEvtName, destinationEvent.Name())
 				payload, ok := destinationEvent.Payload().(*RequestDownloadDestinationPayload)
@@ -818,7 +839,9 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				require.NoError(t, manager.SubmitDuplicatedDestinationHandling(id, tc.duplicate))
 			}
 
-			waitForManagerChannel(t, started.(*receive).ctx.Done(), "receive worker")
+			if started != nil {
+				waitForManagerChannel(t, started.(*receive).ctx.Done(), "receive worker")
+			}
 			completed := waitForReceiveEvent(t, nodeEvents)
 			_, registered := manager.getTransfer(id)
 			require.False(t, registered)
@@ -842,7 +865,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				data, err := os.ReadFile(destination)
 				require.NoError(t, err)
 				assert.Equal(t, "existing", string(data))
-			} else if tc.accepted && tc.data == fileData {
+			} else if tc.accepted && tc.data == fileData && !tc.invalidDefaultDir {
 				data, err := os.ReadFile(destination)
 				require.NoError(t, err)
 				assert.Equal(t, fileData, string(data))
@@ -851,6 +874,8 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			}
 			if tc.duplicate == file.WriteCommitAbort {
 				assert.ErrorIs(t, result.Err, context.Canceled)
+			} else if tc.invalidDefaultDir {
+				assert.Error(t, result.Err)
 			} else if tc.accepted && tc.data != fileData {
 				assert.ErrorContains(t, result.Err, "file size mismatch")
 			} else {

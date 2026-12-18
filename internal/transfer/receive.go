@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -43,6 +44,8 @@ type receive struct {
 	streamAbortOnce        sync.Once
 	approvalWaitTimeoutDur time.Duration
 	requireAcceptance      bool
+	downloadToDefaultPath  bool
+	defaultDownloadPath    string
 	destinationPath        string
 	consumed               bool
 
@@ -321,18 +324,32 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 		return response, "", nil
 	}
 
-	if err := r.requestDownloadDestination(r.getId(), approvalCtx.Done()); err != nil {
-		return nil, "", err
-	}
-
 	var destination string
-	select {
-	case destination = <-r.selectedDestination:
-	case <-approvalCtx.Done():
-		return nil, "", fmt.Errorf(
-			"waiting for download destination: %w",
-			approvalCtx.Err(),
-		)
+	if r.downloadToDefaultPath {
+		filename := r.request.GetFilename()
+		if !filepath.IsAbs(r.defaultDownloadPath) {
+			return nil, "", fmt.Errorf("default download path must be absolute")
+		}
+
+		if !filepath.IsLocal(filename) || filename == "." ||
+			strings.ContainsAny(filename, "/\\") || strings.ContainsRune(filename, 0) {
+			return nil, "", fmt.Errorf("invalid download filename: %q", filename)
+		}
+
+		destination = filepath.Join(r.defaultDownloadPath, filename)
+	} else {
+		if err := r.requestDownloadDestination(r.getId(), approvalCtx.Done()); err != nil {
+			return nil, "", err
+		}
+
+		select {
+		case destination = <-r.selectedDestination:
+		case <-approvalCtx.Done():
+			return nil, "", fmt.Errorf(
+				"waiting for download destination: %w",
+				approvalCtx.Err(),
+			)
+		}
 	}
 
 	if err := stopAbortAndWait(); err != nil {
@@ -518,6 +535,8 @@ func newReceiveTransfer(
 	cancel context.CancelFunc,
 	approvalWaitTimeoutDur time.Duration,
 	requireAcceptance bool,
+	downloadToDefaultPath bool,
+	defaultDownloadPath string,
 ) *receive {
 	return &receive{
 		id:                     "",
@@ -527,6 +546,8 @@ func newReceiveTransfer(
 		cancel:                 cancel,
 		approvalWaitTimeoutDur: approvalWaitTimeoutDur,
 		requireAcceptance:      requireAcceptance,
+		downloadToDefaultPath:  downloadToDefaultPath,
+		defaultDownloadPath:    defaultDownloadPath,
 		openWriter:             openWriter,
 		stream:                 stream,
 		consumed:               false,
