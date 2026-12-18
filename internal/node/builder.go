@@ -2,6 +2,7 @@ package node
 
 import (
 	"airlink/internal/discovery"
+	"airlink/internal/documents"
 	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/logging"
@@ -45,9 +46,9 @@ type P2PNode struct {
 	peerManager      *discovery.PeerManager
 	discoveryLogger  *slog.Logger
 
-	profileDocument      *storage.Document[ProfileDocument]
-	trustedPeersDocument *storage.Document[TrustedPeersDocument]
-	settingsDocument     *storage.Document[SettingsDocument]
+	profileDocument      *storage.Document[documents.ProfileDocument]
+	trustedPeersDocument *storage.Document[documents.TrustedPeersDocument]
+	settingsDocument     *storage.Document[documents.SettingsDocument]
 
 	lifecycleMu         sync.Mutex
 	discoveryOps        sync.Mutex
@@ -92,7 +93,7 @@ func getQuicConfig() *quic.Config {
 }
 
 func NewP2PNode(addr *net.UDPAddr, options NodeOptions) (*P2PNode, error) {
-	var docs *documents
+	var docs *documents.Store
 	var err error
 
 	if options.ProfileDir == "" {
@@ -101,9 +102,9 @@ func NewP2PNode(addr *net.UDPAddr, options NodeOptions) (*P2PNode, error) {
 			keyStore = os.Getenv(metadata.KeyStoreEnvVar)
 		}
 
-		docs, err = openDocuments(keyStore)
+		docs, err = documents.OpenDocuments(keyStore)
 	} else {
-		docs, err = openDocumentsIn(options.ProfileDir, options.KeyStore)
+		docs, err = documents.OpenDocumentsIn(options.ProfileDir, options.KeyStore)
 	}
 
 	if err != nil {
@@ -135,7 +136,7 @@ func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId, displayName string)
 
 func newP2PNode(
 	addr *net.UDPAddr,
-	documents *documents,
+	docs *documents.Store,
 	listen udpListenFunc,
 	openReader file.OpenReaderFunc,
 	discoverMDNS discovery.DiscoverMDNSFunc,
@@ -143,7 +144,7 @@ func newP2PNode(
 ) (*P2PNode, error) {
 	logger = logging.Node(logger)
 
-	profile, identity, err := documents.loadOrCreateIdentity()
+	profile, identity, err := docs.LoadOrCreateIdentity()
 	if err != nil {
 		return nil, err
 	}
@@ -211,14 +212,14 @@ func newP2PNode(
 		openReader,
 		appEventManager.EmitEvent,
 		nodeEventManager.EmitEvent,
-		documents.checkPeerTrust,
+		docs.CheckPeerTrust,
 		ctx,
 		cancel,
 		logger,
 	)
 
 	verifyPeerTrust := func(peer *security.PeerIdentity) error {
-		_, err := documents.checkPeerTrust(peer)
+		_, err := docs.CheckPeerTrust(peer)
 		return err
 	}
 
@@ -240,9 +241,9 @@ func newP2PNode(
 		peerManager:      peerManager,
 		discoveryLogger:  logging.Component(logger, "discovery"),
 
-		profileDocument:      documents.profile,
-		trustedPeersDocument: documents.trustedPeers,
-		settingsDocument:     documents.settings,
+		profileDocument:      docs.Profile,
+		trustedPeersDocument: docs.TrustedPeers,
+		settingsDocument:     docs.Settings,
 
 		cancelRuntime: cancelRuntime,
 		trustWarnings: make(map[NodeId]time.Time),

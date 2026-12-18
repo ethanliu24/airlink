@@ -2,6 +2,7 @@ package node
 
 import (
 	"airlink/internal/discovery"
+	"airlink/internal/documents"
 	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
@@ -136,7 +137,7 @@ func TestNewP2PNodeInternal(t *testing.T) {
 		addr, err := CreateUDPAddress(nodeTestIP, 1234)
 		require.NoError(t, err)
 
-		docs, err := openDocumentsIn(t.TempDir(), "file")
+		docs, err := documents.OpenDocumentsIn(t.TempDir(), "file")
 		require.NoError(t, err)
 		node, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
 		require.NoError(t, err)
@@ -144,10 +145,10 @@ func TestNewP2PNodeInternal(t *testing.T) {
 
 		assert.Equal(t, fmt.Sprintf("%s:1234", nodeTestIP), node.addr.String())
 		require.NotNil(t, node.trustedPeersDocument)
-		require.Same(t, docs.trustedPeers, node.trustedPeersDocument)
+		require.Same(t, docs.TrustedPeers, node.trustedPeersDocument)
 		require.False(t, node.trustedPeersDocument.Exists())
 		require.NotNil(t, node.settingsDocument)
-		require.Same(t, docs.settings, node.settingsDocument)
+		require.Same(t, docs.Settings, node.settingsDocument)
 		require.False(t, node.settingsDocument.Exists())
 	})
 }
@@ -179,7 +180,7 @@ func TestNodeDiagnosticIsolation(t *testing.T) {
 		t.Helper()
 
 		logger := slog.New(slog.NewJSONHandler(capture, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		docs, err := openDocumentsIn(t.TempDir(), "file")
+		docs, err := documents.OpenDocumentsIn(t.TempDir(), "file")
 		require.NoError(t, err)
 		n, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, logger)
 		require.NoError(t, err)
@@ -349,8 +350,9 @@ func TestNewP2PNodeStoresAndAdvertisesIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uuid.Version(7), id.Version())
 	require.False(t, profile.CreatedAt.IsZero())
-	wantName, err := defaultDisplayName()
+	hostname, err := os.Hostname()
 	require.NoError(t, err)
+	wantName := strings.TrimSuffix(strings.TrimSuffix(hostname, "."), ".local")
 	require.NotEmpty(t, wantName)
 	require.Equal(t, wantName, profile.DisplayName)
 	require.Equal(t, profile.DisplayName, receivedName)
@@ -376,7 +378,7 @@ func TestNewP2PNodeRestoresIdentity(t *testing.T) {
 
 	assert.Equal(t, node1.NodeID(), node2.NodeID())
 	assert.Equal(t, node1.identity.Fingerprint(), node2.identity.Fingerprint())
-	saved, err := docs.profile.Read()
+	saved, err := docs.Profile.Read()
 	require.NoError(t, err)
 	require.Equal(t, node2.NodeID(), saved.NodeId)
 }
@@ -399,7 +401,7 @@ func TestIdentityRejectsCorruptStorageBeforeListening(t *testing.T) {
 			}
 			n, err := newP2PNode(&net.UDPAddr{}, testDocumentsIn(t, dir), listen, mockOpenReader, newNoopMDNSDiscovery, nil)
 			require.ErrorContains(t, err, tc.want)
-			require.NotErrorAs(t, err, new(*IncompleteIdentityError))
+			require.NotErrorAs(t, err, new(*documents.IncompleteIdentityError))
 			require.Nil(t, n)
 			got, err := os.ReadFile(path)
 			require.NoError(t, err)
@@ -409,4 +411,16 @@ func TestIdentityRejectsCorruptStorageBeforeListening(t *testing.T) {
 			require.Len(t, entries, 1)
 		})
 	}
+}
+
+func testDocuments(t *testing.T) *documents.Store {
+	t.Helper()
+	return testDocumentsIn(t, t.TempDir())
+}
+
+func testDocumentsIn(t *testing.T, dir string) *documents.Store {
+	t.Helper()
+	docs, err := documents.OpenDocumentsIn(dir, "file")
+	require.NoError(t, err)
+	return docs
 }

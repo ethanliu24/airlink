@@ -1,14 +1,83 @@
-package node
+package documents
 
 import (
-	"airlink/internal/security"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
+	"time"
+
+	"airlink/internal/metadata"
+	"airlink/internal/security"
+	"airlink/internal/storage"
 
 	"github.com/google/uuid"
 )
+
+type ProfileDocument struct {
+	NodeId      metadata.PeerId `json:"node_id"`
+	DisplayName string          `json:"display_name"`
+	CreatedAt   time.Time       `json:"created_at"`
+}
+
+func newProfileDocument() (*ProfileDocument, error) {
+	displayName, err := defaultDisplayName()
+	if err != nil {
+		return nil, err
+	}
+
+	id, err := generateNodeId()
+	if err != nil {
+		return nil, err
+	}
+
+	return &ProfileDocument{
+		NodeId:      id,
+		DisplayName: displayName,
+		CreatedAt:   time.Now().UTC(),
+	}, nil
+}
+
+func generateNodeId() (metadata.PeerId, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return "", err
+	}
+
+	return metadata.PeerId(id.String()), nil
+}
+
+func defaultDisplayName() (string, error) {
+	hostname, err := os.Hostname()
+	if err != nil {
+		return "", fmt.Errorf("get hostname: %w", err)
+	}
+	return displayNameFromHostname(hostname)
+}
+
+func displayNameFromHostname(hostname string) (string, error) {
+	displayName := strings.TrimSuffix(hostname, ".")
+	displayName = strings.TrimSuffix(displayName, ".local")
+	if strings.TrimSpace(displayName) == "" {
+		return "", fmt.Errorf("empty hostname for display name")
+	}
+
+	return displayName, nil
+}
+
+func openProfileDocument(dir string) (*storage.Document[ProfileDocument], error) {
+	profile, err := storage.OpenDocumentIn(
+		dir,
+		metadata.IdentityDocumentName,
+		&storage.JSONCodec[ProfileDocument]{Version: metadata.IdentityDocumentVersion},
+		nil,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("open node profile document: %w", err)
+	}
+
+	return profile, nil
+}
 
 type IdentityPart string
 
@@ -33,15 +102,15 @@ func (e *IncompleteIdentityError) Unwrap() error {
 
 // LoadOrCreateIdentityIn opens a profile without starting networking.
 func LoadOrCreateIdentityIn(dir, keyStore string) (*ProfileDocument, *security.Identity, error) {
-	docs, err := openDocumentsIn(dir, keyStore)
+	docs, err := OpenDocumentsIn(dir, keyStore)
 	if err != nil {
 		return nil, nil, err
 	}
-	return docs.loadOrCreateIdentity()
+	return docs.LoadOrCreateIdentity()
 }
 
-func (d *documents) loadOrCreateIdentity() (*ProfileDocument, *security.Identity, error) {
-	profile, profileErr := d.profile.Read()
+func (d *Store) LoadOrCreateIdentity() (*ProfileDocument, *security.Identity, error) {
+	profile, profileErr := d.Profile.Read()
 	if profileErr != nil && !errors.Is(profileErr, os.ErrNotExist) {
 		return nil, nil, fmt.Errorf("read node profile: %w", profileErr)
 	}
@@ -57,13 +126,13 @@ func (d *documents) loadOrCreateIdentity() (*ProfileDocument, *security.Identity
 	case profileErr == nil:
 		return nil, nil, &IncompleteIdentityError{
 			Missing: IdentityPrivateKey,
-			Backend: d.privateKey.backend(),
+			Backend: d.privateKey.Backend(),
 			cause:   keyErr,
 		}
 	case keyErr == nil:
 		return nil, nil, &IncompleteIdentityError{
 			Missing: IdentityProfile,
-			Backend: d.privateKey.backend(),
+			Backend: d.privateKey.Backend(),
 			cause:   profileErr,
 		}
 	}
@@ -79,7 +148,7 @@ func (d *documents) loadOrCreateIdentity() (*ProfileDocument, *security.Identity
 	}
 
 	// Only the process that creates the profile may save a key or roll back.
-	if err := d.profile.Create(profile); err != nil {
+	if err := d.Profile.Create(profile); err != nil {
 		return nil, nil, fmt.Errorf("create node profile: %w", err)
 	}
 
@@ -90,7 +159,7 @@ func (d *documents) loadOrCreateIdentity() (*ProfileDocument, *security.Identity
 	return profile, identity, nil
 }
 
-func (d *documents) rollbackProfile(profile *ProfileDocument, identity *security.Identity) error {
+func (d *Store) rollbackProfile(profile *ProfileDocument, identity *security.Identity) error {
 	// Verification or cleanup can fail after the key was committed.
 	saved, err := d.privateKey.Load()
 	if err != nil && !errors.Is(err, ErrPrivateKeyNotFound) {
@@ -99,37 +168,10 @@ func (d *documents) rollbackProfile(profile *ProfileDocument, identity *security
 	if err == nil && saved.Fingerprint() == identity.Fingerprint() {
 		return nil
 	}
-	if err := d.profile.DeleteIf(func(current *ProfileDocument) bool {
+	if err := d.Profile.DeleteIf(func(current *ProfileDocument) bool {
 		return *current == *profile
 	}); err != nil {
 		return fmt.Errorf("roll back node profile: %w", err)
 	}
 	return nil
-}
-
-func (d *documents) checkPeerTrust(peer *security.PeerIdentity) (bool, error) {
-	trusted, err := d.trustedPeers.Read()
-	if err != nil {
-		return false, fmt.Errorf("%w: %w", security.ErrPeerTrustLookup, err)
-	}
-
-	id := peer.PeerID()
-	fingerprint := peer.Fingerprint()
-	encodedFingerprint := hex.EncodeToString(fingerprint[:])
-	matched := false
-	for savedID, saved := range trusted.Peers {
-		if savedID != id {
-			// Earlier versions could save a UUID using its original spelling.
-			savedUUID, err := uuid.Parse(savedID)
-			if err != nil || savedUUID.String() != id {
-				continue
-			}
-		}
-		if saved.Fingerprint != encodedFingerprint {
-			return false, &security.PeerFingerprintChangedError{PeerId: id}
-		}
-		matched = true
-	}
-
-	return matched, nil
 }

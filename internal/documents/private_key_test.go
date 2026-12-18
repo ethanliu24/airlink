@@ -1,4 +1,4 @@
-package node
+package documents
 
 import (
 	"bytes"
@@ -19,23 +19,23 @@ import (
 
 func TestPrivateKeySelection(t *testing.T) {
 	dir := t.TempDir()
-	store, err := openPrivateKeyStore(dir, "")
+	store, err := OpenPrivateKeyStore(dir, "")
 	require.NoError(t, err)
 	switch runtime.GOOS {
 	case "darwin", "windows", "linux":
 		require.IsType(t, &keyringStore{}, store)
 	default:
 		require.IsType(t, &pemStore{}, store)
-		_, err = openPrivateKeyStore(dir, "keyring")
+		_, err = OpenPrivateKeyStore(dir, "keyring")
 		require.Error(t, err)
 	}
 
-	store, err = openPrivateKeyStore(dir, "file")
+	store, err = OpenPrivateKeyStore(dir, "file")
 	require.NoError(t, err)
 	require.IsType(t, &pemStore{}, store)
-	_, err = openPrivateKeyStore(dir, "unknown")
+	_, err = OpenPrivateKeyStore(dir, "unknown")
 	require.Error(t, err)
-	_, err = openPrivateKeyStore("relative", "")
+	_, err = OpenPrivateKeyStore("relative", "")
 	require.Error(t, err)
 }
 
@@ -49,9 +49,9 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 			path := filepath.Join(dir, metadata.PrivateKeyDocumentName)
 			keyring.MockInit()
 			t.Cleanup(keyring.MockRestore)
-			open := func() privateKeyStore {
+			open := func() PrivateKeyStore {
 				t.Helper()
-				store, err := openPrivateKeyStore(dir, backend)
+				store, err := OpenPrivateKeyStore(dir, backend)
 				require.NoError(t, err)
 				return store
 			}
@@ -91,7 +91,7 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 				value, err := keyring.Get(metadata.KeyringService, store.(*keyringStore).account)
 				require.NoError(t, err)
 				require.True(t, value == base64.StdEncoding.EncodeToString(der))
-				separate, err := openPrivateKeyStore(t.TempDir(), "keyring")
+				separate, err := OpenPrivateKeyStore(t.TempDir(), "keyring")
 				require.NoError(t, err)
 				_, err = separate.Load()
 				require.ErrorIs(t, err, ErrPrivateKeyNotFound)
@@ -106,7 +106,7 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 func TestPEMStorePreservesInvalidKeys(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, metadata.PrivateKeyDocumentName)
-	store, err := openPrivateKeyStore(dir, "file")
+	store, err := OpenPrivateKeyStore(dir, "file")
 	require.NoError(t, err)
 	identity, err := security.GenerateIdentity()
 	require.NoError(t, err)

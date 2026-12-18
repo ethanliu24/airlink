@@ -1,6 +1,7 @@
 package node
 
 import (
+	"airlink/internal/documents"
 	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
@@ -56,7 +57,7 @@ func mockListen(network string, address *net.UDPAddr) (*net.UDPConn, error) {
 func newBoundTestNode(t *testing.T) *P2PNode {
 	t.Helper()
 
-	docs, err := openDocumentsIn(t.TempDir(), "file")
+	docs, err := documents.OpenDocumentsIn(t.TempDir(), "file")
 	require.NoError(t, err)
 
 	addr, err := CreateUDPAddress(nodeTestIP, 0)
@@ -94,8 +95,8 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	sender := newLoopbackTestNode(t, func(event.Event) error { return nil })
 	pin := func(local, remote *P2PNode) {
 		fingerprint := remote.identity.Fingerprint()
-		require.NoError(t, local.trustedPeersDocument.Write(&TrustedPeersDocument{
-			Peers: map[metadata.PeerId]TrustedPeer{
+		require.NoError(t, local.trustedPeersDocument.Write(&documents.TrustedPeersDocument{
+			Peers: map[metadata.PeerId]documents.TrustedPeer{
 				remote.nodeId: {Fingerprint: hex.EncodeToString(fingerprint[:])},
 			},
 		}))
@@ -153,8 +154,8 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	}
 	require.Equal(t, transfer.TransferDeclined, nextTransferOutcome(t, receiveEvents).Outcome)
 
-	require.NoError(t, sender.trustedPeersDocument.Write(&TrustedPeersDocument{
-		Peers: map[metadata.PeerId]TrustedPeer{
+	require.NoError(t, sender.trustedPeersDocument.Write(&documents.TrustedPeersDocument{
+		Peers: map[metadata.PeerId]documents.TrustedPeer{
 			receiver.nodeId: {Fingerprint: hex.EncodeToString(make([]byte, 32))},
 		},
 	}))

@@ -1,4 +1,4 @@
-package node
+package documents
 
 import (
 	"crypto/sha256"
@@ -20,12 +20,12 @@ import (
 // ErrPrivateKeyNotFound indicates a missing key. The profile may still exist.
 var ErrPrivateKeyNotFound = errors.New("Airlink private key not found")
 
-// privateKeyStore saves a new identity's key without replacing existing entries.
+// PrivateKeyStore saves a new identity's key without replacing existing entries.
 // Load reconstructs the identity with a fresh certificate.
-type privateKeyStore interface {
+type PrivateKeyStore interface {
 	Load() (*security.Identity, error)
 	Save(*security.Identity) error
-	backend() string
+	Backend() string
 }
 
 // DefaultKeyStore returns the platform's default private key backend.
@@ -38,11 +38,11 @@ func DefaultKeyStore() string {
 	}
 }
 
-// openPrivateKeyStore selects "keyring", "file", or the platform default ("")
+// OpenPrivateKeyStore selects "keyring", "file", or the platform default ("")
 // for an absolute profile directory without accessing any stored key.
 // Linux needs a session bus and Secret Service. For headless use, set
 // AIRLINK_KEY_STORE=file on every launch. Keyring errors never select PEM.
-func openPrivateKeyStore(dir, backend string) (privateKeyStore, error) {
+func OpenPrivateKeyStore(dir, backend string) (PrivateKeyStore, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, errors.New("private key directory must be absolute")
 	}
@@ -81,7 +81,7 @@ type pemStore struct {
 
 const privateKeyBlock = "PRIVATE KEY"
 
-func (s *pemStore) backend() string {
+func (s *pemStore) Backend() string {
 	return "file"
 }
 
@@ -113,7 +113,7 @@ type keyringStore struct {
 	set          func(service, account, value string) error
 }
 
-func (s *keyringStore) backend() string {
+func (s *keyringStore) Backend() string {
 	return "keyring"
 }
 

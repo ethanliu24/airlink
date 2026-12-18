@@ -1,6 +1,7 @@
 package node
 
 import (
+	"airlink/internal/documents"
 	"errors"
 	"fmt"
 
@@ -15,7 +16,7 @@ func (n *P2PNode) ForgetPeer(peerID NodeId) (bool, error) {
 		return false, fmt.Errorf("invalid peer ID %q: %w", peerID, err)
 	}
 
-	err = n.trustedPeersDocument.Update(func(data *TrustedPeersDocument) error {
+	err = n.trustedPeersDocument.Update(func(data *documents.TrustedPeersDocument) error {
 		removed := false
 		for savedID := range data.Peers {
 			savedUUID, err := uuid.Parse(savedID)
@@ -28,7 +29,7 @@ func (n *P2PNode) ForgetPeer(peerID NodeId) (bool, error) {
 		if !removed {
 			return errPeerNotTrusted
 		}
-		
+
 		return nil
 	})
 
