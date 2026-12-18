@@ -1,10 +1,12 @@
 package transfer
 
 import (
+	"airlink/internal/documents"
 	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
 	"airlink/internal/security"
+	"airlink/internal/storage"
 	"airlink/internal/transfer/models"
 	"airlink/internal/wire"
 	"bytes"
@@ -21,6 +23,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func testManagerSettings(t *testing.T) *storage.Document[documents.SettingsDocument] {
+	t.Helper()
+	docs, err := documents.OpenDocumentsIn(t.TempDir(), "file")
+	require.NoError(t, err)
+	return docs.Settings
+}
 
 func waitForManagerChannel(
 	t *testing.T,
@@ -476,6 +485,7 @@ func TestManagerReceive(t *testing.T) {
 			transfers:     make(map[string]transfer),
 			ctx:           context.Background(),
 			peerIsTrusted: untrusted,
+			settings:      testManagerSettings(t),
 			generateID: func() (string, error) {
 				return id, nil
 			},
@@ -543,6 +553,7 @@ func TestManagerReceive(t *testing.T) {
 			transfers:     make(map[string]transfer),
 			ctx:           context.Background(),
 			peerIsTrusted: untrusted,
+			settings:      testManagerSettings(t),
 			generateID: func() (string, error) {
 				return "", expectedErr
 			},
@@ -589,6 +600,38 @@ func TestManagerReceive(t *testing.T) {
 		assert.True(t, aborted)
 		assert.True(t, closed)
 	})
+	t.Run("settings error aborts before starting the transfer", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		docs, err := documents.OpenDocumentsIn(dir, "file")
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, metadata.SettingsDocumentName), []byte("invalid JSON"), 0600))
+
+		aborted, closed := false, false
+		stream := &mockStream{
+			readFunc: func([]byte) (int, error) {
+				t.Error("read a stream with invalid settings")
+				return 0, io.EOF
+			},
+			abortFunc: func() { aborted = true },
+			closeFunc: func() error { closed = true; return nil },
+		}
+		manager := &Manager{
+			peerIsTrusted: func(*security.PeerIdentity) (bool, error) { return true, nil },
+			settings:      docs.Settings,
+			generateID: func() (string, error) {
+				t.Fatal("registered a transfer with invalid settings")
+				return "", nil
+			},
+		}
+
+		id, err := manager.Receive(stream, nil)
+		require.ErrorContains(t, err, "decode JSON document")
+		assert.Empty(t, id)
+		assert.True(t, aborted)
+		assert.True(t, closed)
+	})
 }
 
 func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
@@ -623,6 +666,7 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 					return nil
 				},
 				nil,
+				testManagerSettings(t),
 				ctx,
 				cancel,
 				nil,
@@ -660,17 +704,21 @@ func TestManagerReceiveCompletion(t *testing.T) {
 
 	const fileData = "hello world"
 	for _, tc := range []struct {
-		name      string
-		decision  TransferAcceptDecision
-		accepted  bool
-		data      string
-		trusted   bool
-		duplicate file.WriterCommitMode
+		name              string
+		decision          TransferAcceptDecision
+		accepted          bool
+		data              string
+		trusted           bool
+		disableAutoAccept bool
+		duplicate         file.WriterCommitMode
 	}{
 		{name: "accept once", decision: TransferAccept, accepted: true, data: fileData},
 		{name: "accept and trust", decision: TransferAcceptAndTrust, accepted: true, data: fileData},
 		{name: "unknown peer prompts for approval", decision: TransferDecline, data: fileData},
 		{name: "accept and trust with truncated file", decision: TransferAcceptAndTrust, accepted: true, data: "hello"},
+		{name: "untrusted peer with auto-accept disabled", decision: TransferDecline, data: fileData, disableAutoAccept: true},
+		{name: "trusted peer with auto-accept disabled can decline", decision: TransferDecline, data: fileData, trusted: true, disableAutoAccept: true},
+		{name: "trusted peer with auto-accept disabled can accept", decision: TransferAccept, accepted: true, data: fileData, trusted: true, disableAutoAccept: true},
 		{name: "auto-accepted trusted peer", decision: TransferAccept, accepted: true, data: fileData, trusted: true},
 		{name: "replace duplicate", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicate: file.WriteCommitReplace},
 		{name: "abort duplicate", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicate: file.WriteCommitAbort},
@@ -693,6 +741,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
+			settings := testManagerSettings(t)
 			manager := NewManager(
 				testAddr(),
 				testSenderName,
@@ -714,17 +763,25 @@ func TestManagerReceiveCompletion(t *testing.T) {
 					assert.Same(t, peer, got)
 					return tc.trusted, nil
 				},
+				settings,
 				ctx,
 				cancel,
 				nil,
 			)
+
+			if tc.disableAutoAccept {
+				require.NoError(t, settings.Update(func(data *documents.SettingsDocument) error {
+					data.AutoAcceptTrustedPeers = false
+					return nil
+				}))
+			}
 
 			id, err := manager.Receive(stream, peer)
 			require.NoError(t, err)
 			started, ok := manager.getTransfer(id)
 			require.True(t, ok)
 
-			if !tc.trusted {
+			if !tc.trusted || tc.disableAutoAccept {
 				approval := waitForReceiveEvent(t, appEvents)
 				require.Equal(t, RequestTransferAcceptanceEvtName, approval.Name())
 				payload, ok := approval.Payload().(*RequestTransferAcceptancePayload)
@@ -819,6 +876,7 @@ func TestNewManager(t *testing.T) {
 		},
 		func(event.Event) error { return nil },
 		nil,
+		testManagerSettings(t),
 		ctx,
 		cancel,
 		nil,
@@ -848,6 +906,7 @@ func TestManagerCleanUp(t *testing.T) {
 		func(event.Event) error { return nil },
 		func(event.Event) error { return nil },
 		nil,
+		testManagerSettings(t),
 		ctx,
 		cancel,
 		nil,

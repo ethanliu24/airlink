@@ -1,11 +1,13 @@
 package transfer
 
 import (
+	"airlink/internal/documents"
 	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/logging"
 	"airlink/internal/metadata"
 	"airlink/internal/security"
+	"airlink/internal/storage"
 	"context"
 	"errors"
 	"fmt"
@@ -31,6 +33,7 @@ type Manager struct {
 	emitAppEvent  event.EmitEventFunc
 	emitNodeEvent event.EmitEventFunc
 	peerIsTrusted CheckPeerIsTrustedFunc
+	settings      *storage.Document[documents.SettingsDocument]
 	generateID    generateIdTransferFunc
 }
 
@@ -92,6 +95,13 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		return "", err
 	}
 
+	settings, err := m.settings.Read()
+	if err != nil {
+		stream.Abort()
+		_ = stream.Close()
+		return "", err
+	}
+
 	ctx, cancel := context.WithCancel(m.ctx)
 	transfer := newReceiveTransfer(
 		stream,
@@ -100,7 +110,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		ctx,
 		cancel,
 		metadata.TransferAcceptTimeout,
-		!trusted,
+		!(trusted && settings.AutoAcceptTrustedPeers),
 	)
 
 	id, err := m.register(ctx, transfer)
@@ -293,6 +303,7 @@ func NewManager(
 	emitAppEvent event.EmitEventFunc,
 	emitNodeEvent event.EmitEventFunc,
 	peerIsTrusted CheckPeerIsTrustedFunc,
+	settings *storage.Document[documents.SettingsDocument],
 	ctx context.Context,
 	cancel context.CancelFunc,
 	logger *slog.Logger,
@@ -308,6 +319,7 @@ func NewManager(
 		emitAppEvent:  emitAppEvent,
 		emitNodeEvent: emitNodeEvent,
 		peerIsTrusted: peerIsTrusted,
+		settings:      settings,
 		generateID:    generateTransferId,
 	}
 }

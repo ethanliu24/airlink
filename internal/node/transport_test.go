@@ -138,6 +138,28 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	}, nodeTestTimeout, time.Millisecond)
 	require.Equal(t, transfer.TransferSucceeded, nextTransferOutcome(t, receiveEvents).Outcome)
 
+	require.NoError(t, receiver.settingsDocument.Update(func(settings *documents.SettingsDocument) error {
+		settings.AutoAcceptTrustedPeers = false
+		return nil
+	}))
+	_, err = sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), filePath)
+	require.NoError(t, err)
+	select {
+	case got := <-receiveEvents:
+		require.Equal(t, transfer.RequestTransferAcceptanceEvtName, got.Name())
+		payload, ok := got.Payload().(*transfer.RequestTransferAcceptancePayload)
+		require.True(t, ok)
+		require.NoError(t, receiver.SubmitTransferAcceptDecision(payload.TransferId, transfer.TransferDecline))
+	case <-time.After(nodeTestTimeout):
+		t.Fatal("trusted peer did not trigger approval with auto-accept disabled")
+	}
+	require.Equal(t, transfer.TransferDeclined, nextTransferOutcome(t, receiveEvents).Outcome)
+
+	require.NoError(t, receiver.settingsDocument.Update(func(settings *documents.SettingsDocument) error {
+		settings.AutoAcceptTrustedPeers = true
+		return nil
+	}))
+
 	removed, err := receiver.ForgetPeer(sender.nodeId)
 	require.NoError(t, err)
 	require.True(t, removed)
