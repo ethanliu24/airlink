@@ -2,9 +2,7 @@ package metadata
 
 import "time"
 
-const TransferRequestVersion = uint32(1)
-
-const TransferResponseVersion = uint32(1)
+const TransferProtocolVersion = uint32(1)
 
 const (
 	TransferAcceptTimeout      = 5 * time.Minute

@@ -200,6 +200,10 @@ func (r *receive) ingestRequst() error {
 		return err
 	}
 
+	if version := r.request.GetProtocolVersion(); version != metadata.TransferProtocolVersion {
+		return fmt.Errorf("unsupported transfer request protocol version: %d", version)
+	}
+
 	return nil
 }
 
@@ -326,8 +330,8 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 	r.decision = decision
 	accepted := decision == TransferAccept || decision == TransferAcceptAndTrust
 	response := &models.TransferResponse{
+		ProtocolVersion: metadata.TransferProtocolVersion,
 		Id:              r.request.Id,
-		ProtocolVersion: metadata.TransferResponseVersion,
 		Accepted:        accepted,
 	}
 

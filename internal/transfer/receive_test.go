@@ -186,12 +186,13 @@ func newReceiveTestTransferWithContext(
 
 func newValidReceiveRequest() *models.TransferRequest {
 	return &models.TransferRequest{
-		Id:        "request-123",
-		Filename:  "hello.txt",
-		Extension: ".txt",
-		FileSize:  5,
-		Mime:      "text/plain",
-		SenderIp:  "192.0.2.10",
+		ProtocolVersion: metadata.TransferProtocolVersion,
+		Id:              "request-123",
+		Filename:        "hello.txt",
+		Extension:       ".txt",
+		FileSize:        5,
+		Mime:            "text/plain",
+		SenderIp:        "192.0.2.10",
 	}
 }
 
@@ -1818,6 +1819,33 @@ func TestDuplicatedFileHandlingDecision(t *testing.T) {
 func TestReceiveRun(t *testing.T) {
 	t.Parallel()
 
+	for _, tc := range []struct {
+		name    string
+		version uint32
+	}{
+		{name: "missing protocol version"},
+		{name: "unsupported protocol version", version: metadata.TransferProtocolVersion + 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			request := newValidReceiveRequest()
+			request.ProtocolVersion = tc.version
+			incoming := newReceiveTestInput(t, request, nil)
+			stream, _, _ := newReceiveTestStream(incoming.Read, nil)
+			transfer := newReceiveTestTransfer(stream, func(event.Event) error {
+				t.Fatal("unsupported request must not prompt for approval")
+				return nil
+			})
+			transfer.setId("transfer-123")
+			result := transfer.run().(*ReceiveResult)
+
+			require.ErrorContains(t, result.Err, "unsupported transfer request protocol version")
+			assert.Nil(t, result.Response)
+			assert.Equal(t, receiveError, transfer.state)
+		})
+	}
+
 	t.Run("successful receive", func(t *testing.T) {
 		t.Parallel()
 
@@ -1905,7 +1933,7 @@ func TestReceiveRun(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.True(t, response.GetAccepted())
-		assert.Equal(t, uint32(metadata.TransferResponseVersion), response.GetProtocolVersion())
+		assert.Equal(t, uint32(metadata.TransferProtocolVersion), response.GetProtocolVersion())
 		assert.Equal(t, request.GetId(), response.GetId())
 	})
 
@@ -1960,7 +1988,7 @@ func TestReceiveRun(t *testing.T) {
 		require.NoError(t, wire.ReadMessage(bytes.NewReader(outgoing.Bytes()), response))
 
 		assert.False(t, response.GetAccepted())
-		assert.Equal(t, uint32(metadata.TransferResponseVersion), response.GetProtocolVersion())
+		assert.Equal(t, uint32(metadata.TransferProtocolVersion), response.GetProtocolVersion())
 	})
 
 	t.Run("approval timeout aborts and closes stream", func(t *testing.T) {

@@ -1,13 +1,11 @@
 syntax = "proto3";
 
-import "google/protobuf/timestamp.proto";
-
 option go_package = "airlink/internal/transfer/models";
 
 message TransferResponse {
-    string id = 1;
-	uint32 protocol_version = 2;
+	uint32 protocol_version = 1;
+	string id = 2;
 
-    bool accepted = 3;
-    optional string reject_reason = 4;
+	bool accepted = 3;
+	optional string reject_reason = 4;
 }

@@ -209,7 +209,8 @@ func TestManagerSend(t *testing.T) {
 
 		var response bytes.Buffer
 		require.NoError(t, wire.WriteMessage(&response, &models.TransferResponse{
-			Accepted: true,
+			ProtocolVersion: metadata.TransferProtocolVersion,
+			Accepted:        true,
 		}))
 
 		var written bytes.Buffer
@@ -277,7 +278,7 @@ func TestManagerSend(t *testing.T) {
 		require.NoError(t, wire.ReadMessage(out, request))
 
 		assert.Equal(t, "Kitchen PC", request.GetSenderName())
-		assert.Equal(t, uint32(metadata.TransferRequestVersion), request.GetProtocolVersion())
+		assert.Equal(t, uint32(metadata.TransferProtocolVersion), request.GetProtocolVersion())
 		assert.Equal(t, "report.txt", request.GetFilename())
 		assert.Equal(t, uint64(len(data)), request.GetFileSize())
 		assert.NotEmpty(t, request.GetMime())
@@ -652,7 +653,7 @@ func TestManagerCancelSend(t *testing.T) {
 			state.blockRead = !sending
 			blocked := state.readStarted
 			if sending {
-				state.readFrom = newSendTestResponseReader(t, &models.TransferResponse{Accepted: true})
+				state.readFrom = newSendTestResponseReader(t, &models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true})
 				state.blockWriteAfterRead = true
 				state.writeStarted = make(chan struct{})
 				blocked = state.writeStarted
@@ -707,7 +708,7 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 		name     string
 		response *models.TransferResponse
 	}{
-		{name: "rejected", response: &models.TransferResponse{RejectReason: &rejectReason}},
+		{name: "rejected", response: &models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, RejectReason: &rejectReason}},
 		{name: "missing response"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
