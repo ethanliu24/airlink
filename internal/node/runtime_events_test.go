@@ -2,7 +2,6 @@ package node
 
 import (
 	"airlink/internal/discovery"
-	"airlink/internal/documents"
 	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
@@ -26,7 +25,7 @@ func newRuntimeTestNode(t *testing.T, capture *diagnosticCapture, discover disco
 
 	addr, err := CreateUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
-	docs, err := documents.OpenDocumentsIn(t.TempDir(), "file")
+	docs, err := openDocumentsIn(t.TempDir(), "file")
 	require.NoError(t, err)
 
 	logger := slog.New(slog.NewJSONHandler(capture, nil))

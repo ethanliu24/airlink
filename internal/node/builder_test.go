@@ -137,7 +137,7 @@ func TestNewP2PNodeInternal(t *testing.T) {
 		addr, err := CreateUDPAddress(nodeTestIP, 1234)
 		require.NoError(t, err)
 
-		docs, err := documents.OpenDocumentsIn(t.TempDir(), "file")
+		docs, err := openDocumentsIn(t.TempDir(), "file")
 		require.NoError(t, err)
 		node, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
 		require.NoError(t, err)
@@ -217,7 +217,7 @@ func TestNodeDiagnosticIsolation(t *testing.T) {
 		t.Helper()
 
 		logger := slog.New(slog.NewJSONHandler(capture, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		docs, err := documents.OpenDocumentsIn(t.TempDir(), "file")
+		docs, err := openDocumentsIn(t.TempDir(), "file")
 		require.NoError(t, err)
 		n, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, logger)
 		require.NoError(t, err)
@@ -438,7 +438,7 @@ func TestIdentityRejectsCorruptStorageBeforeListening(t *testing.T) {
 			}
 			n, err := newP2PNode(&net.UDPAddr{}, testDocumentsIn(t, dir), listen, mockOpenReader, newNoopMDNSDiscovery, nil)
 			require.ErrorContains(t, err, tc.want)
-			require.NotErrorAs(t, err, new(*documents.IncompleteIdentityError))
+			require.NotErrorAs(t, err, new(*IncompleteIdentityError))
 			require.Nil(t, n)
 			got, err := os.ReadFile(path)
 			require.NoError(t, err)
@@ -448,16 +448,4 @@ func TestIdentityRejectsCorruptStorageBeforeListening(t *testing.T) {
 			require.Len(t, entries, 1)
 		})
 	}
-}
-
-func testDocuments(t *testing.T) *documents.Store {
-	t.Helper()
-	return testDocumentsIn(t, t.TempDir())
-}
-
-func testDocumentsIn(t *testing.T, dir string) *documents.Store {
-	t.Helper()
-	docs, err := documents.OpenDocumentsIn(dir, "file")
-	require.NoError(t, err)
-	return docs
 }

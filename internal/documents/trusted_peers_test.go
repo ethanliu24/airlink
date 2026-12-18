@@ -19,12 +19,12 @@ func TestTrustedPeersDocumentRoundTrip(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, metadata.TrustedPeersDocumentName)
-	docs, err := OpenDocumentsIn(dir, "file")
+	doc, err := OpenTrustedPeersDocument(dir)
 	require.NoError(t, err)
-	require.NotNil(t, docs.TrustedPeers)
+	require.NotNil(t, doc)
 	require.NoFileExists(t, path)
 
-	empty, err := docs.TrustedPeers.Read()
+	empty, err := doc.Read()
 	require.NoError(t, err)
 	require.NotNil(t, empty.Peers)
 	require.Empty(t, empty.Peers)
@@ -32,7 +32,7 @@ func TestTrustedPeersDocumentRoundTrip(t *testing.T) {
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.JSONEq(t, `{"version":1,"data":{"peers":{}}}`, string(raw))
-	require.False(t, docs.Profile.Exists())
+	require.NoFileExists(t, filepath.Join(dir, metadata.IdentityDocumentName))
 	require.NoFileExists(t, filepath.Join(dir, metadata.PrivateKeyDocumentName))
 
 	const laptop = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab"
@@ -45,18 +45,18 @@ func TestTrustedPeersDocumentRoundTrip(t *testing.T) {
 		Fingerprint: "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
 		TrustedAt:   first.TrustedAt.Add(time.Hour),
 	}
-	require.NoError(t, docs.TrustedPeers.Update(func(doc *TrustedPeersDocument) error {
+	require.NoError(t, doc.Update(func(doc *TrustedPeersDocument) error {
 		doc.Peers[laptop] = first
 		return nil
 	}))
-	require.NoError(t, docs.TrustedPeers.Update(func(doc *TrustedPeersDocument) error {
+	require.NoError(t, doc.Update(func(doc *TrustedPeersDocument) error {
 		doc.Peers[desktop] = second
 		return nil
 	}))
 
-	reopened, err := OpenDocumentsIn(dir, "file")
+	reopened, err := OpenTrustedPeersDocument(dir)
 	require.NoError(t, err)
-	got, err := reopened.TrustedPeers.Read()
+	got, err := reopened.Read()
 	require.NoError(t, err)
 	require.Equal(t, map[metadata.PeerId]TrustedPeer{laptop: first, desktop: second}, got.Peers)
 
@@ -96,14 +96,14 @@ func TestTrustedPeersDocumentPreservesUnreadableData(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, metadata.TrustedPeersDocumentName)
 			require.NoError(t, os.WriteFile(path, []byte(tc.raw), 0600))
-			docs, err := OpenDocumentsIn(dir, "file")
+			doc, err := OpenTrustedPeersDocument(dir)
 			require.NoError(t, err)
 
-			got, err := docs.TrustedPeers.Read()
+			got, err := doc.Read()
 			require.ErrorContains(t, err, tc.wantErr)
 			require.Nil(t, got)
 
-			err = docs.TrustedPeers.Update(func(*TrustedPeersDocument) error {
+			err = doc.Update(func(*TrustedPeersDocument) error {
 				t.Error("update callback ran for an unreadable trusted-peers document")
 				return nil
 			})
@@ -152,13 +152,13 @@ func TestCheckPeerTrust(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			docs, err := OpenDocumentsIn(dir, "file")
+			doc, err := OpenTrustedPeersDocument(dir)
 			require.NoError(t, err)
 			path := filepath.Join(dir, metadata.TrustedPeersDocumentName)
 			if tc.corrupt {
 				require.NoError(t, os.WriteFile(path, []byte("invalid JSON"), 0600))
 			} else if tc.peers != nil {
-				require.NoError(t, docs.TrustedPeers.Write(&TrustedPeersDocument{Peers: tc.peers}))
+				require.NoError(t, doc.Write(&TrustedPeersDocument{Peers: tc.peers}))
 			}
 
 			var before []byte
@@ -167,7 +167,7 @@ func TestCheckPeerTrust(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			trusted, err := docs.CheckPeerTrust(peer)
+			trusted, err := CheckPeerTrust(doc, peer)
 			require.Equal(t, tc.trusted, trusted)
 			if tc.wantErr == "" {
 				require.NoError(t, err)

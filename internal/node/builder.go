@@ -94,7 +94,7 @@ func getQuicConfig() *quic.Config {
 }
 
 func NewP2PNode(addr *net.UDPAddr, options NodeOptions) (*P2PNode, error) {
-	var docs *documents.Store
+	var docs *store
 	var err error
 
 	if options.ProfileDir == "" {
@@ -103,9 +103,9 @@ func NewP2PNode(addr *net.UDPAddr, options NodeOptions) (*P2PNode, error) {
 			keyStore = os.Getenv(metadata.KeyStoreEnvVar)
 		}
 
-		docs, err = documents.OpenDocuments(keyStore)
+		docs, err = openDocuments(keyStore)
 	} else {
-		docs, err = documents.OpenDocumentsIn(options.ProfileDir, options.KeyStore)
+		docs, err = openDocumentsIn(options.ProfileDir, options.KeyStore)
 	}
 
 	if err != nil {
@@ -151,7 +151,7 @@ func (n *P2PNode) attachDocumentHooks() error {
 
 func newP2PNode(
 	addr *net.UDPAddr,
-	docs *documents.Store,
+	docs *store,
 	listen udpListenFunc,
 	openReader file.OpenReaderFunc,
 	discoverMDNS discovery.DiscoverMDNSFunc,
@@ -221,13 +221,16 @@ func newP2PNode(
 	)
 
 	quicTransport := &quic.Transport{Conn: udpConn}
+	checkPeerTrust := func(peer *security.PeerIdentity) (bool, error) {
+		return documents.CheckPeerTrust(docs.TrustedPeers, peer)
+	}
 	transferManager := transfer.NewManager(
 		boundAddr,
 		profile.DisplayName,
 		openReader,
 		appEventManager.EmitEvent,
 		nodeEventManager.EmitEvent,
-		docs.CheckPeerTrust,
+		checkPeerTrust,
 		docs.Settings,
 		ctx,
 		cancel,
@@ -235,7 +238,7 @@ func newP2PNode(
 	)
 
 	verifyPeerTrust := func(peer *security.PeerIdentity) error {
-		_, err := docs.CheckPeerTrust(peer)
+		_, err := checkPeerTrust(peer)
 		return err
 	}
 

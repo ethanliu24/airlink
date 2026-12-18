@@ -50,7 +50,7 @@ func ValidateSettings(settings *SettingsDocument) error {
 	return nil
 }
 
-func openSettingsDocument(dir string) (*storage.Document[SettingsDocument], error) {
+func OpenSettingsDocument(dir string) (*storage.Document[SettingsDocument], error) {
 	settings, err := storage.OpenDocumentIn(
 		dir,
 		metadata.SettingsDocumentName,

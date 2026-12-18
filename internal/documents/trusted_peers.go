@@ -21,7 +21,7 @@ type TrustedPeer struct {
 	TrustedAt   time.Time `json:"trusted_at"`
 }
 
-func openTrustedPeersDocument(dir string) (*storage.Document[TrustedPeersDocument], error) {
+func OpenTrustedPeersDocument(dir string) (*storage.Document[TrustedPeersDocument], error) {
 	trustedPeers, err := storage.OpenDocumentIn(
 		dir,
 		metadata.TrustedPeersDocumentName,
@@ -35,8 +35,8 @@ func openTrustedPeersDocument(dir string) (*storage.Document[TrustedPeersDocumen
 	return trustedPeers, nil
 }
 
-func (d *Store) CheckPeerTrust(peer *security.PeerIdentity) (bool, error) {
-	trusted, err := d.TrustedPeers.Read()
+func CheckPeerTrust(doc *storage.Document[TrustedPeersDocument], peer *security.PeerIdentity) (bool, error) {
+	trusted, err := doc.Read()
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", security.ErrPeerTrustLookup, err)
 	}

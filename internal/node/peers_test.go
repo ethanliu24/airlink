@@ -17,9 +17,9 @@ func TestForgetPeer(t *testing.T) {
 	const id = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab"
 	const otherID = "0190a1b2-c3d4-7e5f-8a9b-0123456789ac"
 
-	openNode := func(t *testing.T, dir string) (*P2PNode, *documents.Store) {
+	openNode := func(t *testing.T, dir string) (*P2PNode, *store) {
 		t.Helper()
-		docs, err := documents.OpenDocumentsIn(dir, "file")
+		docs, err := openDocumentsIn(dir, "file")
 		require.NoError(t, err)
 		return &P2PNode{trustedPeersDocument: docs.TrustedPeers}, docs
 	}
@@ -36,7 +36,7 @@ func TestForgetPeer(t *testing.T) {
 		}}))
 
 		newKey := newTestPeerIdentity(t, id)
-		trusted, err := docs.CheckPeerTrust(newKey)
+		trusted, err := documents.CheckPeerTrust(docs.TrustedPeers, newKey)
 		require.ErrorContains(t, err, "fingerprint changed")
 		require.False(t, trusted)
 
@@ -47,7 +47,7 @@ func TestForgetPeer(t *testing.T) {
 		got, err := doc.Read()
 		require.NoError(t, err)
 		require.Equal(t, map[metadata.PeerId]documents.TrustedPeer{otherID: other}, got.Peers)
-		trusted, err = docs.CheckPeerTrust(newKey)
+		trusted, err = documents.CheckPeerTrust(docs.TrustedPeers, newKey)
 		require.NoError(t, err)
 		require.False(t, trusted)
 		require.NoFileExists(t, filepath.Join(dir, metadata.IdentityDocumentName))
