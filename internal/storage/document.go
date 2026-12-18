@@ -22,6 +22,7 @@ type Document[T any] struct {
 	openReader   file.OpenReaderFunc
 	openWriter   file.OpenWriterFunc
 	beforeWrite  DocumentHookFunc[T]
+	validate     DocumentHookFunc[T]
 	afterWrite   DocumentHookFunc[T]
 	beforeCreate DocumentHookFunc[T]
 	afterCreate  DocumentHookFunc[T]
@@ -66,7 +67,13 @@ func (d *Document[T]) read() (data *T, missing bool, err error) {
 	defer reader.Close()
 
 	data, err = d.decode(reader)
-	return data, false, err
+	if err != nil {
+		return data, false, err
+	}
+	if err := d.runValidateHook(data); err != nil {
+		return nil, false, err
+	}
+	return data, false, nil
 }
 
 func (d *Document[T]) decode(reader io.Reader) (*T, error) {
@@ -120,6 +127,10 @@ func (d *Document[T]) write(data *T, mode file.WriterCommitMode) error {
 		if err := d.runBeforeCreateHook(data); err != nil {
 			return err
 		}
+	}
+	
+	if err := d.runValidateHook(data); err != nil {
+		return err
 	}
 
 	writer, err := d.openWriter(d.path)
