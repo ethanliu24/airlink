@@ -166,6 +166,7 @@ func newReceiveTestTransfer(
 		true,
 		false,
 		"",
+		file.WriteCommitRaise,
 	)
 }
 
@@ -176,7 +177,7 @@ func newReceiveTestTransferWithContext(
 	cancel context.CancelFunc,
 	timeout time.Duration,
 ) *receive {
-	return newReceiveTransfer(stream, file.OpenWriter, emitEvent, ctx, cancel, timeout, true, false, "")
+	return newReceiveTransfer(stream, file.OpenWriter, emitEvent, ctx, cancel, timeout, true, false, "", file.WriteCommitRaise)
 }
 
 func newValidReceiveRequest() *models.TransferRequest {
@@ -1494,6 +1495,63 @@ func TestReceiveData(t *testing.T) {
 			file.WriteCommitRaise,
 			file.WriteCommitReplace,
 		}, writer.commitModes)
+	})
+
+	t.Run("aborts without retrying commit when duplicate is declined", func(t *testing.T) {
+		t.Parallel()
+
+		for _, policy := range []file.WriterCommitMode{file.WriteCommitRaise, file.WriteCommitAbort} {
+			t.Run(string(policy), func(t *testing.T) {
+				data := "hello"
+				stream, _, _ := newReceiveTestStream(bytes.NewReader([]byte(data)).Read, nil)
+				transfer := newReceiveTestTransfer(stream)
+				transfer.state = receiveReceiving
+				transfer.destinationPath = "test/hello.txt"
+				transfer.request = &models.TransferRequest{FileSize: uint64(len(data))}
+				transfer.dupFileAction = policy
+
+				writer := &mockWriter{commitErrors: []error{file.DuplicateFileFound}}
+				transfer.openWriter = func(string) (file.Writer, error) {
+					return writer, nil
+				}
+				if policy == file.WriteCommitRaise {
+					transfer.duplicatedFileHandlingDecision(file.WriteCommitAbort)
+				}
+
+				n, err := transfer.receiveData()
+				require.ErrorIs(t, err, context.Canceled)
+				assert.Equal(t, len(data), n)
+				assert.Equal(t, []string{"close", "commit", "abort"}, writer.calls)
+				assert.Equal(t, []file.WriterCommitMode{policy}, writer.commitModes)
+			})
+		}
+	})
+
+	t.Run("propagates terminal commit errors for every policy", func(t *testing.T) {
+		t.Parallel()
+
+		for _, policy := range []file.WriterCommitMode{file.WriteCommitRaise, file.WriteCommitReplace, file.WriteCommitAbort} {
+			t.Run(string(policy), func(t *testing.T) {
+				data := "hello"
+				stream, _, _ := newReceiveTestStream(bytes.NewReader([]byte(data)).Read, nil)
+				transfer := newReceiveTestTransfer(stream, func(event.Event) error {
+					t.Fatal("unexpected duplicate prompt")
+					return nil
+				})
+				transfer.state = receiveReceiving
+				transfer.request = &models.TransferRequest{FileSize: uint64(len(data))}
+				transfer.dupFileAction = policy
+
+				commitErr := errors.New("commit failed")
+				writer := &mockWriter{commitErrors: []error{commitErr}}
+				transfer.openWriter = func(string) (file.Writer, error) { return writer, nil }
+
+				_, err := transfer.receiveData()
+				require.ErrorIs(t, err, commitErr)
+				assert.Equal(t, []file.WriterCommitMode{policy}, writer.commitModes)
+				assert.Equal(t, []string{"close", "commit", "abort"}, writer.calls)
+			})
+		}
 	})
 
 	t.Run("cancels while waiting for duplicate handling", func(t *testing.T) {

@@ -714,6 +714,8 @@ func TestManagerReceiveCompletion(t *testing.T) {
 		missingDefaultDir bool
 		invalidDefaultDir bool
 		duplicate         file.WriterCommitMode
+		duplicateAction   file.WriterCommitMode
+		existingFile      bool
 	}{
 		{name: "accept once", decision: TransferAccept, accepted: true, data: fileData},
 		{name: "accept and trust", decision: TransferAcceptAndTrust, accepted: true, data: fileData},
@@ -728,6 +730,10 @@ func TestManagerReceiveCompletion(t *testing.T) {
 		{name: "auto-accepted trusted peer", decision: TransferAccept, accepted: true, data: fileData, trusted: true},
 		{name: "replace duplicate", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicate: file.WriteCommitReplace},
 		{name: "abort duplicate", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicate: file.WriteCommitAbort},
+		{name: "replace setting overwrites a duplicate without prompting", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicateAction: file.WriteCommitReplace, existingFile: true},
+		{name: "replace setting saves a new file", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicateAction: file.WriteCommitReplace},
+		{name: "abort setting preserves a duplicate without prompting", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicateAction: file.WriteCommitAbort, existingFile: true},
+		{name: "abort setting saves a new file", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicateAction: file.WriteCommitAbort},
 		{name: "auto-accepted truncated file fails", decision: TransferAccept, accepted: true, data: "hello", trusted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -787,6 +793,9 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				data.AutoAcceptTrustedPeers = !tc.disableAutoAccept
 				data.DownloadToDefaultLocation = tc.autoDownload
 				data.DefaultDownloadLocation = downloadDir
+				if tc.duplicateAction != "" {
+					data.DuplicateFileAction = tc.duplicateAction
+				}
 				return nil
 			}))
 
@@ -814,7 +823,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			if tc.autoDownload {
 				destination = filepath.Join(downloadDir, request.GetFilename())
 			}
-			if tc.duplicate != "" {
+			if tc.duplicate != "" || tc.existingFile {
 				require.NoError(t, os.WriteFile(destination, []byte("existing"), 0600))
 			}
 			if tc.accepted && !tc.autoDownload {
@@ -861,7 +870,9 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			} else {
 				assert.Empty(t, result.DestinationPath)
 			}
-			if tc.duplicate == file.WriteCommitAbort {
+			abortedDuplicate := tc.duplicate == file.WriteCommitAbort ||
+				(tc.duplicateAction == file.WriteCommitAbort && tc.existingFile)
+			if abortedDuplicate {
 				data, err := os.ReadFile(destination)
 				require.NoError(t, err)
 				assert.Equal(t, "existing", string(data))
@@ -872,7 +883,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			} else {
 				assert.NoFileExists(t, destination)
 			}
-			if tc.duplicate == file.WriteCommitAbort {
+			if abortedDuplicate {
 				assert.ErrorIs(t, result.Err, context.Canceled)
 			} else if tc.invalidDefaultDir {
 				assert.Error(t, result.Err)

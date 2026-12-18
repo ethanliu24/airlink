@@ -145,6 +145,12 @@ func TestFileWriterCommit(t *testing.T) {
 		stagedData, err := os.ReadFile(stagingPath)
 		require.NoError(t, err)
 		assert.Equal(t, data, stagedData)
+
+		require.NoError(t, writer.Commit(WriteCommitReplace))
+		got, err = os.ReadFile(destination)
+		require.NoError(t, err)
+		assert.Equal(t, data, got)
+		assert.NoFileExists(t, stagingPath)
 	})
 
 	t.Run("replaces existing destination when requested", func(t *testing.T) {
@@ -175,6 +181,41 @@ func TestFileWriterCommit(t *testing.T) {
 		assert.NoFileExists(t, stagingPath)
 	})
 
+	t.Run("abort policy saves a new file", func(t *testing.T) {
+		destination := filepath.Join(t.TempDir(), "hello.txt")
+		writer, err := OpenWriter(destination)
+		require.NoError(t, err)
+		stagingPath := writer.(*FileWriter).stagingPath
+		data := []byte("new contents")
+		_, err = writer.Write(data)
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+
+		require.NoError(t, writer.Commit(WriteCommitAbort))
+		got, err := os.ReadFile(destination)
+		require.NoError(t, err)
+		assert.Equal(t, data, got)
+		assert.NoFileExists(t, stagingPath)
+	})
+
+	t.Run("abort policy discards staging on a duplicate", func(t *testing.T) {
+		destination := filepath.Join(t.TempDir(), "hello.txt")
+		original := []byte("existing contents")
+		require.NoError(t, os.WriteFile(destination, original, 0600))
+		writer, err := OpenWriter(destination)
+		require.NoError(t, err)
+		stagingPath := writer.(*FileWriter).stagingPath
+		_, err = writer.Write([]byte("new contents"))
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+
+		require.ErrorIs(t, writer.Commit(WriteCommitAbort), DuplicateFileFound)
+		got, err := os.ReadFile(destination)
+		require.NoError(t, err)
+		assert.Equal(t, original, got)
+		assert.NoFileExists(t, stagingPath)
+	})
+
 	t.Run("returns error when commit mode is unrecognized", func(t *testing.T) {
 		destination := filepath.Join(t.TempDir(), "hello.txt")
 
@@ -192,7 +233,23 @@ func TestFileWriterCommit(t *testing.T) {
 		require.Error(t, err)
 
 		assert.NoFileExists(t, destination)
-		assert.FileExists(t, stagingPath)
+		assert.NoFileExists(t, stagingPath)
+	})
+
+	t.Run("aborts staging when the destination cannot be replaced", func(t *testing.T) {
+		destination := filepath.Join(t.TempDir(), "hello.txt")
+		writer, err := OpenWriter(destination)
+		require.NoError(t, err)
+		stagingPath := writer.(*FileWriter).stagingPath
+
+		_, err = writer.Write([]byte("hello world"))
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+		require.NoError(t, os.Mkdir(destination, 0755))
+
+		require.Error(t, writer.Commit(WriteCommitReplace))
+		assert.NoFileExists(t, stagingPath)
+		assert.DirExists(t, destination)
 	})
 }
 
