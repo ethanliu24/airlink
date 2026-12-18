@@ -220,13 +220,18 @@ func (s *send) initRequest() (*models.TransferRequest, error) {
 		return nil, err
 	}
 
+	var createdAt *timestamppb.Timestamp
+	if created := s.reader.CreationTime(); !created.IsZero() {
+		createdAt = timestamppb.New(created)
+	}
+
 	return &models.TransferRequest{
 		Id:              uuid.String(),
 		ProtocolVersion: metadata.TransferRequestVersion,
 		Filename:        stat.Name(),
 		Extension:       filepath.Ext(stat.Name()),
 		FileSize:        uint64(stat.Size()),
-		CreatedAt:       timestamppb.New(stat.ModTime()), // omit CreatedAt until you implement platform-specific retrieval
+		CreatedAt:       createdAt,
 		ModifiedAt:      timestamppb.New(stat.ModTime()),
 		Mime:            mimeType,
 		SenderIp:        host,

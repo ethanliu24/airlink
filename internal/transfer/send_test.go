@@ -59,6 +59,7 @@ type sendTestReader struct {
 	data       []byte
 	pos        int
 	stat       os.FileInfo
+	createdAt  time.Time
 	statErr    error
 	readErr    error
 	seekErr    error
@@ -98,6 +99,10 @@ func (r *sendTestReader) Stat() (os.FileInfo, error) {
 	}
 
 	return r.stat, nil
+}
+
+func (r *sendTestReader) CreationTime() time.Time {
+	return r.createdAt
 }
 
 func (r *sendTestReader) Seek(offset int64, whence int) (int64, error) {
@@ -500,6 +505,7 @@ func TestInitRequest(t *testing.T) {
 			0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
 		}
 		reader := newSendTestReader("picture.png", data)
+		reader.createdAt = reader.stat.ModTime().Add(-time.Hour)
 		sender := newTestSender(reader)
 
 		request, err := sender.initRequest()
@@ -519,7 +525,19 @@ func TestInitRequest(t *testing.T) {
 
 		require.NotNil(t, request.GetModifiedAt())
 		assert.Equal(t, reader.stat.ModTime(), request.GetModifiedAt().AsTime())
+		require.NotNil(t, request.GetCreatedAt())
+		assert.Equal(t, reader.createdAt, request.GetCreatedAt().AsTime())
 		assert.Zero(t, reader.pos)
+	})
+
+	t.Run("omits unavailable creation time", func(t *testing.T) {
+		t.Parallel()
+
+		reader := newSendTestReader("hello.txt", []byte("hello"))
+		request, err := newTestSender(reader).initRequest()
+		require.NoError(t, err)
+		assert.Nil(t, request.GetCreatedAt())
+		assert.Equal(t, reader.stat.ModTime(), request.GetModifiedAt().AsTime())
 	})
 
 	t.Run("rejects invalid state", func(t *testing.T) {

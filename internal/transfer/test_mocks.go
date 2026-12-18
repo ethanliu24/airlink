@@ -106,6 +106,10 @@ func (r *mockReader) Stat() (os.FileInfo, error) {
 	return mockFS.Stat("report.txt")
 }
 
+func (r *mockReader) CreationTime() time.Time {
+	return time.Time{}
+}
+
 func (r *mockReader) Seek(offset int64, whence int) (int64, error) {
 	var target int64
 

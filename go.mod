@@ -4,6 +4,7 @@ go 1.26.5
 
 require (
 	github.com/adrg/xdg v0.5.3
+	github.com/djherbis/times v1.6.0
 	github.com/google/uuid v1.6.0
 	github.com/hashicorp/mdns v1.0.7
 	github.com/quic-go/quic-go v0.62.0

@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
+
+	"github.com/djherbis/times"
 )
 
 const BYTES_TO_READ int = 1024 * 4
@@ -11,6 +14,8 @@ const BYTES_TO_READ int = 1024 * 4
 type Reader interface {
 	io.ReadCloser
 	Stat() (os.FileInfo, error)
+	// CreationTime returns the file's creation time, or zero when unavailable.
+	CreationTime() time.Time
 	Seek(int64, int) (int64, error)
 }
 
@@ -36,6 +41,19 @@ func (fr *FileReader) Close() error {
 
 func (fr *FileReader) Stat() (os.FileInfo, error) {
 	return fr.file.Stat()
+}
+
+func (fr *FileReader) CreationTime() time.Time {
+	if fr.file == nil {
+		return time.Time{}
+	}
+
+	timestamps, err := times.StatFile(fr.file)
+	if err != nil || !timestamps.HasBirthTime() {
+		return time.Time{}
+	}
+
+	return timestamps.BirthTime()
 }
 
 func (fr *FileReader) Seek(offset int64, whence int) (int64, error) {
