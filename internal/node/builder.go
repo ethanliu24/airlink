@@ -213,6 +213,7 @@ func newP2PNode(
 		appEventManager.EmitEvent,
 		nodeEventManager.EmitEvent,
 		docs.CheckPeerTrust,
+		docs.Settings,
 		ctx,
 		cancel,
 		logger,
