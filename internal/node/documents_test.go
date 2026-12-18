@@ -3,8 +3,11 @@ package node
 import (
 	"airlink/internal/documents"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"errors"
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -63,4 +66,59 @@ func TestUpdateSettings(t *testing.T) {
 	settings, err := node.GetSettings()
 	require.NoError(t, err)
 	require.Equal(t, &want, settings)
+}
+
+func TestOpenDocumentsRejectsUnknownKeyStore(t *testing.T) {
+	docs, err := openDocuments("unknown")
+	require.ErrorContains(t, err, "AIRLINK_KEY_STORE")
+	require.Nil(t, docs)
+}
+
+func TestOpenDocumentsUsesConfigDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("AppData", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("home", dir)
+	configDir, err := os.UserConfigDir()
+	require.NoError(t, err)
+	path := filepath.Join(configDir, metadata.StorageDirectoryName)
+
+	docs, err := openDocuments("file")
+	require.NoError(t, err)
+	require.NoDirExists(t, path)
+	_, _, err = docs.LoadOrCreateIdentity()
+	require.NoError(t, err)
+	_, err = docs.Settings.Read()
+	require.NoError(t, err)
+	_, err = docs.TrustedPeers.Read()
+	require.NoError(t, err)
+
+	require.FileExists(t, filepath.Join(path, metadata.IdentityDocumentName))
+	require.FileExists(t, filepath.Join(path, metadata.PrivateKeyDocumentName))
+	require.FileExists(t, filepath.Join(path, metadata.SettingsDocumentName))
+	require.FileExists(t, filepath.Join(path, metadata.TrustedPeersDocumentName))
+}
+
+func TestOpenDocumentsWithoutConfigDir(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("AppData", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("home", "")
+
+	docs, err := openDocuments("file")
+	require.Error(t, err)
+	require.Nil(t, docs)
+}
+
+func testDocuments(t *testing.T) *store {
+	t.Helper()
+	return testDocumentsIn(t, t.TempDir())
+}
+
+func testDocumentsIn(t *testing.T, dir string) *store {
+	t.Helper()
+	docs, err := openDocumentsIn(dir, "file")
+	require.NoError(t, err)
+	return docs
 }

@@ -26,9 +26,9 @@ import (
 
 func testManagerSettings(t *testing.T) *storage.Document[documents.SettingsDocument] {
 	t.Helper()
-	docs, err := documents.OpenDocumentsIn(t.TempDir(), "file")
+	settings, err := documents.OpenSettingsDocument(t.TempDir())
 	require.NoError(t, err)
-	return docs.Settings
+	return settings
 }
 
 func waitForManagerChannel(
@@ -604,7 +604,7 @@ func TestManagerReceive(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
-		docs, err := documents.OpenDocumentsIn(dir, "file")
+		settings, err := documents.OpenSettingsDocument(dir)
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, metadata.SettingsDocumentName), []byte("invalid JSON"), 0600))
 
@@ -619,7 +619,7 @@ func TestManagerReceive(t *testing.T) {
 		}
 		manager := &Manager{
 			peerIsTrusted: func(*security.PeerIdentity) (bool, error) { return true, nil },
-			settings:      docs.Settings,
+			settings:      settings,
 			generateID: func() (string, error) {
 				t.Fatal("registered a transfer with invalid settings")
 				return "", nil

@@ -18,11 +18,11 @@ func TestSettingsDocumentRoundTrip(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, metadata.SettingsDocumentName)
-	docs, err := OpenDocumentsIn(dir, "file")
+	doc, err := OpenSettingsDocument(dir)
 	require.NoError(t, err)
 	require.NoFileExists(t, path)
 
-	settings, err := docs.Settings.Read()
+	settings, err := doc.Read()
 	require.NoError(t, err)
 	require.Equal(t, &SettingsDocument{
 		AutoAcceptTrustedPeers:    true,
@@ -32,14 +32,14 @@ func TestSettingsDocumentRoundTrip(t *testing.T) {
 		VisibleOnNetwork:          true,
 	}, settings)
 	require.FileExists(t, path)
-	require.False(t, docs.Profile.Exists())
-	require.False(t, docs.TrustedPeers.Exists())
+	require.NoFileExists(t, filepath.Join(dir, metadata.IdentityDocumentName))
+	require.NoFileExists(t, filepath.Join(dir, metadata.TrustedPeersDocumentName))
 
 	custom := &SettingsDocument{
 		DefaultDownloadLocation: filepath.Join(dir, "downloads"),
 		DuplicateFileAction:     file.WriteCommitReplace,
 	}
-	require.NoError(t, docs.Settings.Write(custom))
+	require.NoError(t, doc.Write(custom))
 
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -56,9 +56,9 @@ func TestSettingsDocumentRoundTrip(t *testing.T) {
 		},
 	}, stored)
 
-	reopened, err := OpenDocumentsIn(dir, "file")
+	reopened, err := OpenSettingsDocument(dir)
 	require.NoError(t, err)
-	got, err := reopened.Settings.Read()
+	got, err := reopened.Read()
 	require.NoError(t, err)
 	require.Equal(t, custom, got)
 }
