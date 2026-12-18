@@ -45,9 +45,9 @@ type P2PNode struct {
 	peerManager      *discovery.PeerManager
 	discoveryLogger  *slog.Logger
 
-	profileDocument      *storage.Document[ProfileDocument]
-	trustedPeersDocument *storage.Document[TrustedPeersDocument]
-	settingsDocument     *storage.Document[SettingsDocument]
+	profileDocument      *storage.Document[storage.ProfileDocument]
+	trustedPeersDocument *storage.Document[storage.TrustedPeersDocument]
+	settingsDocument     *storage.Document[storage.SettingsDocument]
 
 	lifecycleMu         sync.Mutex
 	discoveryOps        sync.Mutex
@@ -240,9 +240,9 @@ func newP2PNode(
 		peerManager:      peerManager,
 		discoveryLogger:  logging.Component(logger, "discovery"),
 
-		profileDocument:      documents.profile,
-		trustedPeersDocument: documents.trustedPeers,
-		settingsDocument:     documents.settings,
+		profileDocument:      documents.Profile,
+		trustedPeersDocument: documents.TrustedPeers,
+		settingsDocument:     documents.Settings,
 
 		cancelRuntime: cancelRuntime,
 		trustWarnings: make(map[NodeId]time.Time),

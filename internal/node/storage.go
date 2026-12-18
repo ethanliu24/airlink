@@ -2,6 +2,7 @@ package node
 
 import (
 	"airlink/internal/security"
+	"airlink/internal/storage"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -32,7 +33,7 @@ func (e *IncompleteIdentityError) Unwrap() error {
 }
 
 // LoadOrCreateIdentityIn opens a profile without starting networking.
-func LoadOrCreateIdentityIn(dir, keyStore string) (*ProfileDocument, *security.Identity, error) {
+func LoadOrCreateIdentityIn(dir, keyStore string) (*storage.ProfileDocument, *security.Identity, error) {
 	docs, err := openDocumentsIn(dir, keyStore)
 	if err != nil {
 		return nil, nil, err
@@ -40,14 +41,14 @@ func LoadOrCreateIdentityIn(dir, keyStore string) (*ProfileDocument, *security.I
 	return docs.loadOrCreateIdentity()
 }
 
-func (d *documents) loadOrCreateIdentity() (*ProfileDocument, *security.Identity, error) {
-	profile, profileErr := d.profile.Read()
+func (d *documents) loadOrCreateIdentity() (*storage.ProfileDocument, *security.Identity, error) {
+	profile, profileErr := d.Profile.Read()
 	if profileErr != nil && !errors.Is(profileErr, os.ErrNotExist) {
 		return nil, nil, fmt.Errorf("read node profile: %w", profileErr)
 	}
 
 	identity, keyErr := d.privateKey.Load()
-	if keyErr != nil && !errors.Is(keyErr, ErrPrivateKeyNotFound) {
+	if keyErr != nil && !errors.Is(keyErr, security.ErrPrivateKeyNotFound) {
 		return nil, nil, fmt.Errorf("load private key: %w", keyErr)
 	}
 
@@ -57,13 +58,13 @@ func (d *documents) loadOrCreateIdentity() (*ProfileDocument, *security.Identity
 	case profileErr == nil:
 		return nil, nil, &IncompleteIdentityError{
 			Missing: IdentityPrivateKey,
-			Backend: d.privateKey.backend(),
+			Backend: d.privateKey.Backend(),
 			cause:   keyErr,
 		}
 	case keyErr == nil:
 		return nil, nil, &IncompleteIdentityError{
 			Missing: IdentityProfile,
-			Backend: d.privateKey.backend(),
+			Backend: d.privateKey.Backend(),
 			cause:   profileErr,
 		}
 	}
@@ -79,7 +80,7 @@ func (d *documents) loadOrCreateIdentity() (*ProfileDocument, *security.Identity
 	}
 
 	// Only the process that creates the profile may save a key or roll back.
-	if err := d.profile.Create(profile); err != nil {
+	if err := d.Profile.Create(profile); err != nil {
 		return nil, nil, fmt.Errorf("create node profile: %w", err)
 	}
 
@@ -90,16 +91,16 @@ func (d *documents) loadOrCreateIdentity() (*ProfileDocument, *security.Identity
 	return profile, identity, nil
 }
 
-func (d *documents) rollbackProfile(profile *ProfileDocument, identity *security.Identity) error {
+func (d *documents) rollbackProfile(profile *storage.ProfileDocument, identity *security.Identity) error {
 	// Verification or cleanup can fail after the key was committed.
 	saved, err := d.privateKey.Load()
-	if err != nil && !errors.Is(err, ErrPrivateKeyNotFound) {
+	if err != nil && !errors.Is(err, security.ErrPrivateKeyNotFound) {
 		return fmt.Errorf("kept profile because key state is unknown: %w", err)
 	}
 	if err == nil && saved.Fingerprint() == identity.Fingerprint() {
 		return nil
 	}
-	if err := d.profile.DeleteIf(func(current *ProfileDocument) bool {
+	if err := d.Profile.DeleteIf(func(current *storage.ProfileDocument) bool {
 		return *current == *profile
 	}); err != nil {
 		return fmt.Errorf("roll back node profile: %w", err)
@@ -108,7 +109,7 @@ func (d *documents) rollbackProfile(profile *ProfileDocument, identity *security
 }
 
 func (d *documents) checkPeerTrust(peer *security.PeerIdentity) (bool, error) {
-	trusted, err := d.trustedPeers.Read()
+	trusted, err := d.TrustedPeers.Read()
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", security.ErrPeerTrustLookup, err)
 	}

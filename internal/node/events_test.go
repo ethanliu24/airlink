@@ -105,7 +105,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	}
 	peer := newTestPeerIdentity(t, "laptop")
 	completed := newReceiveCompletedEvent(t, peer, result)
-	require.False(t, docs.trustedPeers.Exists())
+	require.False(t, docs.TrustedPeers.Exists())
 	require.NoError(t, node.nodeEventManager.EmitEvent(completed))
 	finished := nextTransferOutcome(t, appEvents)
 	require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
@@ -113,7 +113,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 
 	reopened, err := openDocumentsIn(dir, "file")
 	require.NoError(t, err)
-	saved, err := reopened.trustedPeers.Read()
+	saved, err := reopened.TrustedPeers.Read()
 	require.NoError(t, err)
 	fingerprint := peer.Fingerprint()
 	require.Len(t, saved.Peers, 1)
@@ -124,7 +124,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	secondPeer := newTestPeerIdentity(t, "desktop")
 	require.NoError(t, handler(newReceiveCompletedEvent(t, secondPeer, result)))
 	require.Empty(t, nextTransferOutcome(t, appEvents).WarningCode)
-	got, err := reopened.trustedPeers.Read()
+	got, err := reopened.TrustedPeers.Read()
 	require.NoError(t, err)
 	require.Len(t, got.Peers, 2)
 	require.Equal(t, saved.Peers[peer.PeerID()], got.Peers[peer.PeerID()])
@@ -170,12 +170,12 @@ func TestNodeEventSkipsTrustForOtherReceiveOutcomes(t *testing.T) {
 			node := &P2PNode{
 				logger:               slog.New(slog.DiscardHandler),
 				appEventManager:      event.NewManager(context.Background(), nil),
-				trustedPeersDocument: docs.trustedPeers,
+				trustedPeersDocument: docs.TrustedPeers,
 			}
 			appEvents := collectAppEvents(t, node)
 			require.NoError(t, node.nodeEventHandler()(newReceiveCompletedEvent(t, peer, tc.result)))
 			require.Empty(t, nextTransferOutcome(t, appEvents).WarningCode)
-			require.False(t, docs.trustedPeers.Exists())
+			require.False(t, docs.TrustedPeers.Exists())
 		})
 	}
 }
@@ -189,7 +189,7 @@ func TestNodeEventTrustErrors(t *testing.T) {
 	node := &P2PNode{
 		logger:               slog.New(slog.DiscardHandler),
 		appEventManager:      event.NewManager(context.Background(), nil),
-		trustedPeersDocument: docs.trustedPeers,
+		trustedPeersDocument: docs.TrustedPeers,
 	}
 	appEvents := collectAppEvents(t, node)
 	handler := node.nodeEventHandler()
@@ -202,7 +202,7 @@ func TestNodeEventTrustErrors(t *testing.T) {
 
 	require.ErrorContains(t, handler(newReceiveCompletedEvent(t, nil, &transfer.SendResult{})), "invalid receive completion result")
 	require.Empty(t, appEvents)
-	require.False(t, docs.trustedPeers.Exists())
+	require.False(t, docs.TrustedPeers.Exists())
 
 	path := filepath.Join(dir, metadata.TrustedPeersDocumentName)
 	const corrupt = "invalid JSON"

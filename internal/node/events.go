@@ -4,6 +4,7 @@ import (
 	"airlink/internal/event"
 	"airlink/internal/metadata"
 	"airlink/internal/security"
+	"airlink/internal/storage"
 	"airlink/internal/transfer"
 	"context"
 	"encoding/hex"
@@ -97,9 +98,9 @@ func (n *P2PNode) saveTransferTrust(peer *security.PeerIdentity) error {
 	fingerprint := peer.Fingerprint()
 	encodedFingerprint := hex.EncodeToString(fingerprint[:])
 	doc := n.trustedPeersDocument
-	err := doc.Update(func(data *TrustedPeersDocument) error {
+	err := doc.Update(func(data *storage.TrustedPeersDocument) error {
 		if data.Peers == nil {
-			data.Peers = make(map[metadata.PeerId]TrustedPeer)
+			data.Peers = make(map[metadata.PeerId]storage.TrustedPeer)
 			if doc.DefaultValue != nil {
 				maps.Copy(data.Peers, doc.DefaultValue.Peers)
 			}
@@ -113,7 +114,7 @@ func (n *P2PNode) saveTransferTrust(peer *security.PeerIdentity) error {
 			return errPeerAlreadyTrusted
 		}
 
-		data.Peers[id] = TrustedPeer{
+		data.Peers[id] = storage.TrustedPeer{
 			Fingerprint: encodedFingerprint,
 			TrustedAt:   time.Now().UTC(),
 		}

@@ -2,6 +2,7 @@ package node
 
 import (
 	"airlink/internal/metadata"
+	"airlink/internal/storage"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,15 +21,15 @@ func TestForgetPeer(t *testing.T) {
 		t.Helper()
 		docs, err := openDocumentsIn(dir, "file")
 		require.NoError(t, err)
-		return &P2PNode{trustedPeersDocument: docs.trustedPeers}, docs
+		return &P2PNode{trustedPeersDocument: docs.TrustedPeers}, docs
 	}
 
 	t.Run("removes every spelling of the peer ID", func(t *testing.T) {
 		dir := t.TempDir()
 		node, docs := openNode(t, dir)
-		doc := docs.trustedPeers
-		other := TrustedPeer{Fingerprint: "other key"}
-		require.NoError(t, doc.Write(&TrustedPeersDocument{Peers: map[metadata.PeerId]TrustedPeer{
+		doc := docs.TrustedPeers
+		other := storage.TrustedPeer{Fingerprint: "other key"}
+		require.NoError(t, doc.Write(&storage.TrustedPeersDocument{Peers: map[metadata.PeerId]storage.TrustedPeer{
 			id:                  {Fingerprint: "old key"},
 			strings.ToUpper(id): {Fingerprint: "older key"},
 			otherID:             other,
@@ -45,7 +46,7 @@ func TestForgetPeer(t *testing.T) {
 
 		got, err := doc.Read()
 		require.NoError(t, err)
-		require.Equal(t, map[metadata.PeerId]TrustedPeer{otherID: other}, got.Peers)
+		require.Equal(t, map[metadata.PeerId]storage.TrustedPeer{otherID: other}, got.Peers)
 		trusted, err = docs.checkPeerTrust(newKey)
 		require.NoError(t, err)
 		require.False(t, trusted)

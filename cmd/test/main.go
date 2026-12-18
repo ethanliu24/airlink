@@ -3,6 +3,7 @@ package main
 import (
 	"airlink/internal/metadata"
 	"airlink/internal/node"
+	"airlink/internal/security"
 	"context"
 	"errors"
 	"flag"
@@ -107,7 +108,7 @@ func run(args []string) int {
 	}
 
 	if backend == "" {
-		backend = node.DefaultKeyStore()
+		backend = security.DefaultKeyStore()
 	}
 
 	if backend != "file" && backend != "keyring" {

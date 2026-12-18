@@ -18,7 +18,7 @@ import (
 )
 
 type failingKeySave struct {
-	privateKeyStore
+	security.PrivateKeyStore
 	save func(*security.Identity) error
 }
 
@@ -26,19 +26,30 @@ func (s failingKeySave) Save(identity *security.Identity) error {
 	return s.save(identity)
 }
 
+// stubKeyStore exercises node's identity coordination independently of the
+// keyring and PEM implementations, which are tested in security.
+type stubKeyStore struct {
+	load func() (*security.Identity, error)
+	save func(*security.Identity) error
+}
+
+func (s stubKeyStore) Load() (*security.Identity, error)      { return s.load() }
+func (s stubKeyStore) Save(identity *security.Identity) error { return s.save(identity) }
+func (s stubKeyStore) Backend() string                        { return "keyring" }
+
 func TestIdentityRollbackAndRetry(t *testing.T) {
 	dir := t.TempDir()
 	docs := testDocumentsIn(t, dir)
 	denied := errors.New("key write denied")
 	docs.privateKey = failingKeySave{docs.privateKey, func(*security.Identity) error {
-		_, err := docs.profile.Read()
+		_, err := docs.Profile.Read()
 		require.NoError(t, err)
 		return denied
 	}}
 
 	_, _, err := docs.loadOrCreateIdentity()
 	require.ErrorIs(t, err, denied)
-	_, err = docs.profile.Read()
+	_, err = docs.Profile.Read()
 	require.ErrorIs(t, err, os.ErrNotExist)
 
 	_, _, err = testDocumentsIn(t, dir).loadOrCreateIdentity()
@@ -69,14 +80,14 @@ func TestIdentityRollbackPreservesChangedProfile(t *testing.T) {
 	require.NoError(t, err)
 	saveErr := errors.New("save failed")
 	docs.privateKey = failingKeySave{docs.privateKey, func(*security.Identity) error {
-		require.NoError(t, docs.profile.Write(other))
+		require.NoError(t, docs.Profile.Write(other))
 		return saveErr
 	}}
 	_, _, err = docs.loadOrCreateIdentity()
 	require.ErrorIs(t, err, saveErr)
 	require.NotErrorAs(t, err, new(*IncompleteIdentityError))
 	require.ErrorContains(t, err, "roll back node profile")
-	got, err := docs.profile.Read()
+	got, err := docs.Profile.Read()
 	require.NoError(t, err)
 	require.Equal(t, other, got)
 }
@@ -85,11 +96,10 @@ func TestIdentityRollbackWhenKeyringBecomesUnavailable(t *testing.T) {
 	docs := testDocuments(t)
 	saveErr := errors.New("keyring write interrupted")
 	readErr := errors.New("keyring unavailable")
-	var lookupErr error = keyring.ErrNotFound
-	docs.privateKey = &keyringStore{
-		dir: t.TempDir(),
-		get: func(_, _ string) (string, error) { return "", lookupErr },
-		set: func(_, _, _ string) error {
+	var lookupErr error = security.ErrPrivateKeyNotFound
+	docs.privateKey = stubKeyStore{
+		load: func() (*security.Identity, error) { return nil, lookupErr },
+		save: func(*security.Identity) error {
 			lookupErr = readErr
 			return saveErr
 		},
@@ -98,7 +108,7 @@ func TestIdentityRollbackWhenKeyringBecomesUnavailable(t *testing.T) {
 	require.ErrorIs(t, err, saveErr)
 	require.ErrorIs(t, err, readErr)
 	require.NotErrorAs(t, err, new(*IncompleteIdentityError))
-	_, err = docs.profile.Read()
+	_, err = docs.Profile.Read()
 	require.NoError(t, err)
 }
 
@@ -107,20 +117,20 @@ func TestIncompleteIdentityIsPreserved(t *testing.T) {
 		docs := testDocuments(t)
 		profile, err := newProfileDocument()
 		require.NoError(t, err)
-		require.NoError(t, docs.profile.Create(profile))
+		require.NoError(t, docs.Profile.Create(profile))
 		_, _, err = docs.loadOrCreateIdentity()
-		require.ErrorIs(t, err, ErrPrivateKeyNotFound)
+		require.ErrorIs(t, err, security.ErrPrivateKeyNotFound)
 
 		var incomplete *IncompleteIdentityError
 		require.ErrorAs(t, err, &incomplete)
 		require.Equal(t, IdentityPrivateKey, incomplete.Missing)
 		require.Equal(t, "file", incomplete.Backend)
 
-		got, err := docs.profile.Read()
+		got, err := docs.Profile.Read()
 		require.NoError(t, err)
 		require.Equal(t, profile, got)
 		_, err = docs.privateKey.Load()
-		require.ErrorIs(t, err, ErrPrivateKeyNotFound)
+		require.ErrorIs(t, err, security.ErrPrivateKeyNotFound)
 	})
 	t.Run("key only", func(t *testing.T) {
 		docs := testDocuments(t)
@@ -138,13 +148,13 @@ func TestIncompleteIdentityIsPreserved(t *testing.T) {
 		got, err := docs.privateKey.Load()
 		require.NoError(t, err)
 		require.Equal(t, id.Fingerprint(), got.Fingerprint())
-		_, err = docs.profile.Read()
+		_, err = docs.Profile.Read()
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 }
 
 func TestIdentityBackendSwitchPreservesOriginal(t *testing.T) {
-	if DefaultKeyStore() != "keyring" {
+	if security.DefaultKeyStore() != "keyring" {
 		t.Skip("keyring backend unavailable on this platform")
 	}
 
@@ -156,17 +166,17 @@ func TestIdentityBackendSwitchPreservesOriginal(t *testing.T) {
 	require.NoError(t, err)
 
 	_, _, err = LoadOrCreateIdentityIn(dir, "")
-	require.ErrorIs(t, err, ErrPrivateKeyNotFound)
+	require.ErrorIs(t, err, security.ErrPrivateKeyNotFound)
 
 	var incomplete *IncompleteIdentityError
 	require.ErrorAs(t, err, &incomplete)
 	require.Equal(t, IdentityPrivateKey, incomplete.Missing)
 	require.Equal(t, "keyring", incomplete.Backend)
 
-	keys, err := openPrivateKeyStore(dir, "keyring")
+	keys, err := security.OpenPrivateKeyStore(dir, "keyring")
 	require.NoError(t, err)
 	_, err = keys.Load()
-	require.ErrorIs(t, err, ErrPrivateKeyNotFound)
+	require.ErrorIs(t, err, security.ErrPrivateKeyNotFound)
 
 	reopened, restored, err := LoadOrCreateIdentityIn(dir, "file")
 	require.NoError(t, err)
@@ -180,7 +190,7 @@ func TestIdentityRestartPreservesProfileAndFiles(t *testing.T) {
 	profile, id, err := docs.loadOrCreateIdentity()
 	require.NoError(t, err)
 	profile.DisplayName = "Custom device name"
-	require.NoError(t, docs.profile.Write(profile))
+	require.NoError(t, docs.Profile.Write(profile))
 
 	// Whitespace makes a redundant profile rewrite observable.
 	path := filepath.Join(dir, metadata.IdentityDocumentName)
@@ -217,9 +227,9 @@ func TestIdentityProfileCreationFailureSkipsKeySave(t *testing.T) {
 	dir := t.TempDir()
 	docs := testDocumentsIn(t, dir)
 	// Fail encoding after opening the staging file.
-	bad, err := storage.OpenDocumentIn(dir, metadata.IdentityDocumentName, &storage.JSONCodec[ProfileDocument]{}, nil)
+	bad, err := storage.OpenDocumentIn(dir, metadata.IdentityDocumentName, &storage.JSONCodec[storage.ProfileDocument]{}, nil)
 	require.NoError(t, err)
-	docs.profile = bad
+	docs.Profile = bad
 	docs.privateKey = failingKeySave{docs.privateKey, func(*security.Identity) error {
 		t.Fatal("saved a key before creating the profile")
 		return nil
@@ -246,7 +256,7 @@ func TestIdentityRollbackKeepsCompetingKey(t *testing.T) {
 	}}
 	_, _, err = docs.loadOrCreateIdentity()
 	require.ErrorIs(t, err, os.ErrExist)
-	_, err = other.profile.Read()
+	_, err = other.Profile.Read()
 	require.ErrorIs(t, err, os.ErrNotExist)
 	saved, err := other.privateKey.Load()
 	require.NoError(t, err)
@@ -255,24 +265,23 @@ func TestIdentityRollbackKeepsCompetingKey(t *testing.T) {
 
 func TestIdentityKeyringFailureAndRestart(t *testing.T) {
 	dir := t.TempDir()
-	var value string
+	var value *security.Identity
 	var writes int
 	locked := errors.New("locked")
 	readErr, writeErr := locked, os.ErrPermission
 	open := func() *documents {
 		docs := testDocumentsIn(t, dir)
-		docs.privateKey = &keyringStore{
-			dir: dir,
-			get: func(_, _ string) (string, error) {
+		docs.privateKey = stubKeyStore{
+			load: func() (*security.Identity, error) {
 				if readErr != nil {
-					return "", readErr
+					return nil, readErr
 				}
-				if value == "" {
-					return "", keyring.ErrNotFound
+				if value == nil {
+					return nil, security.ErrPrivateKeyNotFound
 				}
 				return value, nil
 			},
-			set: func(_, _, v string) error {
+			save: func(v *security.Identity) error {
 				writes++
 				if writeErr == nil {
 					value = v
@@ -285,7 +294,7 @@ func TestIdentityKeyringFailureAndRestart(t *testing.T) {
 	_, _, err := open().loadOrCreateIdentity()
 	require.ErrorIs(t, err, locked)
 	require.Zero(t, writes)
-	require.False(t, open().profile.Exists())
+	require.False(t, open().Profile.Exists())
 
 	readErr = nil
 	_, _, err = open().loadOrCreateIdentity()
@@ -312,19 +321,19 @@ func TestIdentityKeyringFailureAndRestart(t *testing.T) {
 	}
 
 	require.Equal(t, 2, writes)
-	saved, err := open().profile.Read()
+	saved, err := open().Profile.Read()
 	require.NoError(t, err)
 	require.Equal(t, profile, saved)
 }
 
 // Both starters must observe empty storage before either can create the profile.
 type concurrentKeyLoad struct {
-	privateKeyStore
+	security.PrivateKeyStore
 	ready *sync.WaitGroup
 }
 
 func (s concurrentKeyLoad) Load() (*security.Identity, error) {
-	id, err := s.privateKeyStore.Load()
+	id, err := s.PrivateKeyStore.Load()
 	s.ready.Done()
 	s.ready.Wait()
 	return id, err
@@ -335,7 +344,7 @@ func TestIdentityConcurrentFirstStart(t *testing.T) {
 	var ready sync.WaitGroup
 	ready.Add(2)
 	type result struct {
-		profile *ProfileDocument
+		profile *storage.ProfileDocument
 		id      *security.Identity
 		err     error
 	}
@@ -368,22 +377,22 @@ func TestCheckPeerTrust(t *testing.T) {
 	const id = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab"
 	peer := newTestPeerIdentity(t, id)
 	fingerprint := peer.Fingerprint()
-	pin := TrustedPeer{Fingerprint: hex.EncodeToString(fingerprint[:])}
+	pin := storage.TrustedPeer{Fingerprint: hex.EncodeToString(fingerprint[:])}
 	otherKey := newTestPeerIdentity(t, id).Fingerprint()
-	changedPin := TrustedPeer{Fingerprint: hex.EncodeToString(otherKey[:])}
+	changedPin := storage.TrustedPeer{Fingerprint: hex.EncodeToString(otherKey[:])}
 	for _, tc := range []struct {
 		name    string
-		peers   map[metadata.PeerId]TrustedPeer
+		peers   map[metadata.PeerId]storage.TrustedPeer
 		corrupt bool
 		wantErr string
 		trusted bool
 	}{
 		{name: "unknown with no document"},
-		{name: "unknown with unrelated pin", peers: map[metadata.PeerId]TrustedPeer{"another-peer": changedPin}},
-		{name: "matching pin", peers: map[metadata.PeerId]TrustedPeer{id: pin}, trusted: true},
-		{name: "changed fingerprint", peers: map[metadata.PeerId]TrustedPeer{id: changedPin}, wantErr: "fingerprint changed"},
-		{name: "legacy UUID spelling", peers: map[metadata.PeerId]TrustedPeer{strings.ToUpper(id): pin}, trusted: true},
-		{name: "changed key with legacy UUID spelling", peers: map[metadata.PeerId]TrustedPeer{strings.ToUpper(id): changedPin}, wantErr: "fingerprint changed"},
+		{name: "unknown with unrelated pin", peers: map[metadata.PeerId]storage.TrustedPeer{"another-peer": changedPin}},
+		{name: "matching pin", peers: map[metadata.PeerId]storage.TrustedPeer{id: pin}, trusted: true},
+		{name: "changed fingerprint", peers: map[metadata.PeerId]storage.TrustedPeer{id: changedPin}, wantErr: "fingerprint changed"},
+		{name: "legacy UUID spelling", peers: map[metadata.PeerId]storage.TrustedPeer{strings.ToUpper(id): pin}, trusted: true},
+		{name: "changed key with legacy UUID spelling", peers: map[metadata.PeerId]storage.TrustedPeer{strings.ToUpper(id): changedPin}, wantErr: "fingerprint changed"},
 		{name: "corrupt document", corrupt: true, wantErr: "read trusted peers"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -395,7 +404,7 @@ func TestCheckPeerTrust(t *testing.T) {
 			if tc.corrupt {
 				require.NoError(t, os.WriteFile(path, []byte("invalid JSON"), 0600))
 			} else if tc.peers != nil {
-				require.NoError(t, docs.trustedPeers.Write(&TrustedPeersDocument{Peers: tc.peers}))
+				require.NoError(t, docs.TrustedPeers.Write(&storage.TrustedPeersDocument{Peers: tc.peers}))
 			}
 
 			var before []byte

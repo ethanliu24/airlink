@@ -6,6 +6,7 @@ import (
 	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"airlink/internal/security/models"
+	"airlink/internal/storage"
 	"airlink/internal/transfer"
 	"airlink/internal/transport"
 	"airlink/internal/wire"
@@ -94,8 +95,8 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	sender := newLoopbackTestNode(t, func(event.Event) error { return nil })
 	pin := func(local, remote *P2PNode) {
 		fingerprint := remote.identity.Fingerprint()
-		require.NoError(t, local.trustedPeersDocument.Write(&TrustedPeersDocument{
-			Peers: map[metadata.PeerId]TrustedPeer{
+		require.NoError(t, local.trustedPeersDocument.Write(&storage.TrustedPeersDocument{
+			Peers: map[metadata.PeerId]storage.TrustedPeer{
 				remote.nodeId: {Fingerprint: hex.EncodeToString(fingerprint[:])},
 			},
 		}))
@@ -153,8 +154,8 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	}
 	require.Equal(t, transfer.TransferDeclined, nextTransferOutcome(t, receiveEvents).Outcome)
 
-	require.NoError(t, sender.trustedPeersDocument.Write(&TrustedPeersDocument{
-		Peers: map[metadata.PeerId]TrustedPeer{
+	require.NoError(t, sender.trustedPeersDocument.Write(&storage.TrustedPeersDocument{
+		Peers: map[metadata.PeerId]storage.TrustedPeer{
 			receiver.nodeId: {Fingerprint: hex.EncodeToString(make([]byte, 32))},
 		},
 	}))

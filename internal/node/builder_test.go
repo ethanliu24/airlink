@@ -144,10 +144,10 @@ func TestNewP2PNodeInternal(t *testing.T) {
 
 		assert.Equal(t, fmt.Sprintf("%s:1234", nodeTestIP), node.addr.String())
 		require.NotNil(t, node.trustedPeersDocument)
-		require.Same(t, docs.trustedPeers, node.trustedPeersDocument)
+		require.Same(t, docs.TrustedPeers, node.trustedPeersDocument)
 		require.False(t, node.trustedPeersDocument.Exists())
 		require.NotNil(t, node.settingsDocument)
-		require.Same(t, docs.settings, node.settingsDocument)
+		require.Same(t, docs.Settings, node.settingsDocument)
 		require.False(t, node.settingsDocument.Exists())
 	})
 }
@@ -376,7 +376,7 @@ func TestNewP2PNodeRestoresIdentity(t *testing.T) {
 
 	assert.Equal(t, node1.NodeID(), node2.NodeID())
 	assert.Equal(t, node1.identity.Fingerprint(), node2.identity.Fingerprint())
-	saved, err := docs.profile.Read()
+	saved, err := docs.Profile.Read()
 	require.NoError(t, err)
 	require.Equal(t, node2.NodeID(), saved.NodeId)
 }
