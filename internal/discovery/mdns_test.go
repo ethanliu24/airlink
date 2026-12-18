@@ -4,6 +4,7 @@ import (
 	"airlink/internal/metadata"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"testing"
 
@@ -26,7 +27,7 @@ func validMDNSInfo(id string) []string {
 	return []string{
 		metadata.MDNSPeerIDTXTKey + "=" + id,
 		metadata.MDNSPeerNameTXTKey + "=SomeDevice",
-		metadata.MDNSProtocolVersionTXTKey + "=" + metadata.MDNSProtocolVersion,
+		fmt.Sprintf("%s=%d", metadata.MDNSProtocolVersionTXTKey, metadata.MDNSProtocolVersion),
 	}
 }
 
@@ -309,7 +310,7 @@ func TestMDNSEntryToPeerRejectsMissingOrInvalidMetadata(t *testing.T) {
 				AddrV4: net.ParseIP("192.0.2.10"),
 				Port:   1111,
 				InfoFields: []string{
-					metadata.MDNSProtocolVersionTXTKey + "=" + metadata.MDNSProtocolVersion,
+					fmt.Sprintf("%s=%d", metadata.MDNSProtocolVersionTXTKey, metadata.MDNSProtocolVersion),
 				},
 			},
 		},
@@ -330,6 +331,7 @@ func TestMDNSEntryToPeerRejectsMissingOrInvalidMetadata(t *testing.T) {
 				Port:   1111,
 				InfoFields: []string{
 					metadata.MDNSPeerIDTXTKey + "=peer-123",
+					metadata.MDNSPeerNameTXTKey + "=SomeDevice",
 					metadata.MDNSProtocolVersionTXTKey + "=999",
 				},
 			},
@@ -347,6 +349,26 @@ func TestMDNSEntryToPeerRejectsMissingOrInvalidMetadata(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, ok := mdnsEntryToPeer(tt.entry)
+			assert.False(t, ok)
+		})
+	}
+}
+
+func TestMDNSEntryToPeerRejectsInvalidProtocolVersion(t *testing.T) {
+	for _, version := range []string{"", "abc", "0", "-1", "4294967297"} {
+		t.Run(version, func(t *testing.T) {
+			entry := &MDNSServiceEntry{
+				Name:   "SomeDevice._airlink._udp.local.",
+				AddrV4: net.ParseIP("192.0.2.10"),
+				Port:   1111,
+				InfoFields: []string{
+					metadata.MDNSPeerIDTXTKey + "=peer-123",
+					metadata.MDNSPeerNameTXTKey + "=SomeDevice",
+					metadata.MDNSProtocolVersionTXTKey + "=" + version,
+				},
+			}
+
+			_, ok := mdnsEntryToPeer(entry)
 			assert.False(t, ok)
 		})
 	}
