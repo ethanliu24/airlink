@@ -97,11 +97,11 @@ func TestP2PNodeVisibilitySetting(t *testing.T) {
 			t.Cleanup(n.Cleanup)
 
 			if tc.updateHidden {
-				require.NoError(t, docs.Settings.Update(func(settings *documents.SettingsDocument) error {
+				require.NoError(t, n.UpdateSettings(func(settings *documents.SettingsDocument) error {
 					settings.VisibleOnNetwork = true
 					return nil
 				}))
-				require.NoError(t, docs.Settings.Update(setHidden))
+				require.NoError(t, n.UpdateSettings(setHidden))
 			}
 			require.Zero(t, starts)
 			require.Zero(t, stops)
@@ -113,20 +113,20 @@ func TestP2PNodeVisibilitySetting(t *testing.T) {
 			}
 			require.Zero(t, stops)
 
-			require.NoError(t, docs.Settings.Update(func(settings *documents.SettingsDocument) error {
+			require.NoError(t, n.UpdateSettings(func(settings *documents.SettingsDocument) error {
 				settings.VisibleOnNetwork = true
 				return nil
 			}))
 			require.Equal(t, 1, starts)
-			require.NoError(t, docs.Settings.Update(func(settings *documents.SettingsDocument) error {
+			require.NoError(t, n.UpdateSettings(func(settings *documents.SettingsDocument) error {
 				settings.AutoAcceptTrustedPeers = !settings.AutoAcceptTrustedPeers
 				return nil
 			}))
 			require.NoError(t, n.GoOnline())
 			require.Equal(t, 1, starts)
 
-			require.NoError(t, docs.Settings.Update(setHidden))
-			require.NoError(t, docs.Settings.Update(setHidden))
+			require.NoError(t, n.UpdateSettings(setHidden))
+			require.NoError(t, n.UpdateSettings(setHidden))
 			require.Equal(t, 1, stops)
 			n.StartPeerDiscovery(time.Millisecond)
 			require.Eventually(t, func() bool { return polls.Load() > 0 }, nodeTestTimeout, time.Millisecond)

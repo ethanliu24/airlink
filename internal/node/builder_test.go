@@ -174,18 +174,18 @@ func TestNewP2PNodeValidatesSettings(t *testing.T) {
 	require.NoError(t, docs.Settings.Create(valid))
 
 	require.ErrorContains(t, docs.Settings.Write(&invalid), "duplicate file action")
-	require.ErrorContains(t, docs.Settings.Update(func(settings *documents.SettingsDocument) error {
+	require.ErrorContains(t, node.UpdateSettings(func(settings *documents.SettingsDocument) error {
 		settings.DefaultDownloadLocation = "relative"
 		return nil
 	}), "default download path must be absolute")
-	stored, err := docs.Settings.Read()
+	stored, err := node.GetSettings()
 	require.NoError(t, err)
 	require.Equal(t, valid, stored)
 
 	// Simulate invalid persisted settings written outside the node.
 	reopened := testDocumentsIn(t, dir)
 	require.NoError(t, reopened.Settings.Write(&invalid))
-	stored, err = docs.Settings.Read()
+	stored, err = node.GetSettings()
 	require.ErrorContains(t, err, "duplicate file action")
 	require.Nil(t, stored)
 }

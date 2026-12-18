@@ -142,7 +142,7 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	}, nodeTestTimeout, time.Millisecond)
 	require.Equal(t, transfer.TransferSucceeded, nextTransferOutcome(t, receiveEvents).Outcome)
 
-	require.NoError(t, receiver.settingsDocument.Update(func(settings *documents.SettingsDocument) error {
+	require.NoError(t, receiver.UpdateSettings(func(settings *documents.SettingsDocument) error {
 		settings.AutoAcceptTrustedPeers = false
 		return nil
 	}))
@@ -159,7 +159,7 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 	}
 	require.Equal(t, transfer.TransferDeclined, nextTransferOutcome(t, receiveEvents).Outcome)
 
-	require.NoError(t, receiver.settingsDocument.Update(func(settings *documents.SettingsDocument) error {
+	require.NoError(t, receiver.UpdateSettings(func(settings *documents.SettingsDocument) error {
 		settings.AutoAcceptTrustedPeers = true
 		return nil
 	}))
