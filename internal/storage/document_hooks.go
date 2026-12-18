@@ -37,6 +37,17 @@ func (e *AfterCreateHookError) Unwrap() error {
 	return e.Err
 }
 
+func (d *Document[T]) ValidateHook(cb DocumentHookFunc[T]) error {
+	if cb == nil {
+		return errors.New("storage document validate hook registration callback empty")
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.validate = cb
+	return nil
+}
+
 func (d *Document[T]) BeforeWriteHook(cb DocumentHookFunc[T]) error {
 	if cb == nil {
 		return errors.New("storage document before write hook registration callback empty")
@@ -78,6 +89,16 @@ func (d *Document[T]) AfterCreateHook(cb DocumentHookFunc[T]) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.afterCreate = cb
+	return nil
+}
+
+func (d *Document[T]) runValidateHook(data *T) error {
+	if d.validate != nil {
+		if err := d.validate(data); err != nil {
+			return fmt.Errorf("validate storage document %q: %w", d.path, err)
+		}
+	}
+
 	return nil
 }
 

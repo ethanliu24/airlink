@@ -267,3 +267,104 @@ func TestDocumentCreateHookPreservesDefault(t *testing.T) {
 		require.NoError(t, os.Remove(doc.path))
 	}
 }
+
+func TestDocumentValidateHook(t *testing.T) {
+	doc, err := OpenDocumentIn(t.TempDir(), "number.json", testJSONCodec[int]{}, nil)
+	require.NoError(t, err)
+	require.Error(t, doc.ValidateHook(nil))
+
+	validationErr := errors.New("number must be greater than five")
+	require.NoError(t, doc.ValidateHook(func(data *int) error {
+		if *data <= 5 {
+			return validationErr
+		}
+		return nil
+	}))
+
+	require.ErrorIs(t, doc.Create(testValuePtr(5)), validationErr)
+	require.NoFileExists(t, doc.path)
+	require.NoError(t, doc.Create(testValuePtr(6)))
+	require.ErrorIs(t, doc.Write(testValuePtr(4)), validationErr)
+	require.ErrorIs(t, doc.Update(func(data *int) error {
+		*data = 5
+		return nil
+	}), validationErr)
+
+	data, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, 6, *data)
+
+	require.NoError(t, os.WriteFile(doc.path, []byte("4"), 0600))
+	data, err = doc.Read()
+	require.ErrorIs(t, err, validationErr)
+	require.Nil(t, data)
+	require.ErrorIs(t, doc.Update(func(*int) error {
+		t.Fatal("update callback called with invalid stored data")
+		return nil
+	}), validationErr)
+	onDisk, err := os.ReadFile(doc.path)
+	require.NoError(t, err)
+	require.Equal(t, "4", string(onDisk))
+}
+
+func TestDocumentValidateHookRunsAfterBeforeHooks(t *testing.T) {
+	doc, err := OpenDocumentIn(t.TempDir(), "number.json", testJSONCodec[int]{}, testValuePtr(1))
+	require.NoError(t, err)
+	var calls []string
+	require.NoError(t, doc.ValidateHook(func(data *int) error {
+		calls = append(calls, "validate")
+		require.Equal(t, 7, *data)
+		return nil
+	}))
+	require.NoError(t, doc.BeforeWriteHook(func(data *int) error {
+		calls = append(calls, "before write")
+		*data += 2
+		return nil
+	}))
+	require.NoError(t, doc.BeforeCreateHook(func(data *int) error {
+		calls = append(calls, "before create")
+		*data += 3
+		return nil
+	}))
+	require.NoError(t, doc.AfterCreateHook(func(*int) error {
+		calls = append(calls, "after create")
+		return nil
+	}))
+	require.NoError(t, doc.Update(func(data *int) error {
+		*data++
+		return nil
+	}))
+	require.Equal(t, []string{"before write", "before create", "validate", "after create"}, calls)
+	require.Equal(t, 1, *doc.DefaultValue)
+
+	data, err := doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, 7, *data)
+	require.Equal(t, []string{"before write", "before create", "validate", "after create", "validate"}, calls)
+}
+
+func TestDocumentValidateHookRejectsInvalidDefault(t *testing.T) {
+	doc, err := OpenDocumentIn(t.TempDir(), "number.json", testJSONCodec[int]{}, testValuePtr(5))
+	require.NoError(t, err)
+	validationErr := errors.New("number must be greater than five")
+	require.NoError(t, doc.ValidateHook(func(data *int) error {
+		if *data <= 5 {
+			return validationErr
+		}
+		return nil
+	}))
+
+	data, err := doc.Read()
+	require.ErrorIs(t, err, validationErr)
+	require.Nil(t, data)
+	require.NoFileExists(t, doc.path)
+
+	require.NoError(t, doc.Update(func(data *int) error {
+		*data = 6
+		return nil
+	}))
+	data, err = doc.Read()
+	require.NoError(t, err)
+	require.Equal(t, 6, *data)
+	require.Equal(t, 5, *doc.DefaultValue)
+}
