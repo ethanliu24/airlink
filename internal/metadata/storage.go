@@ -14,4 +14,7 @@ const (
 
 	TrustedPeersDocumentName    = "trusted_peers.json"
 	TrustedPeersDocumentVersion = 1
+
+	SettingsDocumentName    = "settings.json"
+	SettingsDocumentVersion = 1
 )

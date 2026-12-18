@@ -146,6 +146,9 @@ func TestNewP2PNodeInternal(t *testing.T) {
 		require.NotNil(t, node.trustedPeersDocument)
 		require.Same(t, docs.trustedPeers, node.trustedPeersDocument)
 		require.False(t, node.trustedPeersDocument.Exists())
+		require.NotNil(t, node.settingsDocument)
+		require.Same(t, docs.settings, node.settingsDocument)
+		require.False(t, node.settingsDocument.Exists())
 	})
 }
 

@@ -6,8 +6,11 @@ import (
 	"path/filepath"
 	"time"
 
+	"airlink/internal/file"
 	"airlink/internal/metadata"
 	"airlink/internal/storage"
+
+	"github.com/adrg/xdg"
 )
 
 type ProfileDocument struct {
@@ -23,6 +26,23 @@ type TrustedPeersDocument struct {
 type TrustedPeer struct {
 	Fingerprint string    `json:"fingerprint"`
 	TrustedAt   time.Time `json:"trusted_at"`
+}
+
+type SettingsDocument struct {
+	// if enabled, don't ask user to accept file or not if peer is trusted
+	AutoAcceptTrustedPeers bool `json:"auto_accept_trusted_peers"`
+
+	// the default location to download files
+	DefaultDownloadLocation string `json:"default_download_location"`
+
+	// if enabled, download to default location without asking user for location
+	DownloadToDefaultLocation bool `json:"download_to_default_location"`
+
+	// what to do when received file has duplicate in destination
+	DuplicateFileAction file.WriterCommitMode `json:"duplicate_file_action"`
+
+	// if enabled, then can be discovered by peers
+	VisibleOnNetwork bool `json:"visible_on_network"`
 }
 
 func newProfileDocument() (*ProfileDocument, error) {
@@ -43,10 +63,21 @@ func newProfileDocument() (*ProfileDocument, error) {
 	}, nil
 }
 
+func newSettingsDocument() *SettingsDocument {
+	return &SettingsDocument{
+		AutoAcceptTrustedPeers:    true,
+		DefaultDownloadLocation:   xdg.UserDirs.Download,
+		DownloadToDefaultLocation: true,
+		DuplicateFileAction:       file.WriteCommitRaise, // ask user
+		VisibleOnNetwork:          true,
+	}
+}
+
 type documents struct {
 	profile      *storage.Document[ProfileDocument]
 	privateKey   privateKeyStore
 	trustedPeers *storage.Document[TrustedPeersDocument]
+	settings     *storage.Document[SettingsDocument]
 }
 
 func openDocuments(keyStore string) (*documents, error) {
@@ -67,7 +98,7 @@ func openDocumentsIn(dir, keyStore string) (*documents, error) {
 	)
 
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open node profile document: %w", err)
 	}
 
 	privateKey, err := openPrivateKeyStore(dir, keyStore)
@@ -86,9 +117,21 @@ func openDocumentsIn(dir, keyStore string) (*documents, error) {
 		return nil, fmt.Errorf("open trusted peers document: %w", err)
 	}
 
+	settings, err := storage.OpenDocumentIn(
+		dir,
+		metadata.SettingsDocumentName,
+		&storage.JSONCodec[SettingsDocument]{Version: metadata.SettingsDocumentVersion},
+		newSettingsDocument(),
+	)
+
+	if err != nil {
+		return nil, fmt.Errorf("open settings document: %w", err)
+	}
+
 	return &documents{
 		profile:      profile,
 		privateKey:   privateKey,
 		trustedPeers: trustedPeers,
+		settings:     settings,
 	}, nil
 }
