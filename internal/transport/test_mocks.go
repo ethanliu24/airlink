@@ -17,6 +17,10 @@ type mockStream struct {
 	setDeadlineFunc func(time.Time) error
 }
 
+func (s *mockStream) Context() context.Context {
+	return context.Background()
+}
+
 func (s *mockStream) Read(data []byte) (int, error) {
 	return s.readFunc(data)
 }

@@ -148,6 +148,10 @@ func newReceiveTestTransfer(
 	stream TransferStream,
 	handlers ...event.EmitEventFunc,
 ) *receive {
+	if stream == nil {
+		stream = &mockStream{}
+	}
+
 	emitEvent := event.EmitEventFunc(func(event.Event) error {
 		return nil
 	})

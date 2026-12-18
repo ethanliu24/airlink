@@ -7,7 +7,7 @@ go run ./cmd/test --sender=false --identity=file
 go run ./cmd/test --sender=true --identity=file
 ```
 
-At the sender, enter `cmd/test/file.txt`, `127.0.0.1:2222`, and the node ID printed by the receiver. Accept or decline in the receiver terminal. For an accepted transfer, enter a destination path. Each role prints a final status for its local transfer ID. The sender listens on port `1111`. Enter `q` at the idle prompt or press Ctrl+C to stop either role.
+At the sender, enter `cmd/test/file.txt`, `127.0.0.1:2222`, and the node ID printed by the receiver. Accept or decline in the receiver terminal. For an accepted transfer, enter a destination path. To cancel an active send, enter `cancel <transfer ID>` using the ID printed when the send starts. Each role prints a final status for its local transfer ID. The sender listens on port `1111`. Enter `q` at the idle prompt or press Ctrl+C to stop either role.
 
 ## Diagnostics
 

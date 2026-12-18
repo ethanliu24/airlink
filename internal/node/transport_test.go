@@ -425,3 +425,52 @@ func TestCanceledReceivePublishesOutcomeWithoutTimeoutAdvisory(t *testing.T) {
 	receiver.appEventManager.CleanUp()
 	require.Empty(t, events)
 }
+
+func TestCanceledSendDismissesReceiverApproval(t *testing.T) {
+	t.Parallel()
+
+	received := make(chan event.Event, 4)
+	receiver := newLoopbackTestNode(t, func(e event.Event) error {
+		received <- e
+		return nil
+	})
+	sent := make(chan event.Event, 4)
+	sender := newLoopbackTestNode(t, func(e event.Event) error {
+		sent <- e
+		return nil
+	})
+
+	path := filepath.Join(t.TempDir(), "source.txt")
+	require.NoError(t, os.WriteFile(path, []byte("hello"), 0600))
+	id, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), path)
+	require.NoError(t, err)
+
+	request := nextAppEvent(t, received)
+	require.Equal(t, transfer.RequestTransferAcceptanceEvtName, request.Name())
+	approval := request.Payload().(*transfer.RequestTransferAcceptancePayload)
+	require.Error(t, receiver.CancelSend(approval.TransferId))
+	require.Error(t, sender.CancelReceive(id))
+	require.NoError(t, sender.CancelSend(id))
+
+	finished := nextTransferOutcome(t, sent)
+	require.Equal(t, id, finished.TransferId)
+	require.Equal(t, transfer.TransferCanceled, finished.Outcome)
+	require.Equal(t, transfer.TransferSend, finished.Direction)
+	require.Error(t, sender.CancelSend(id))
+
+	finished = nextTransferOutcome(t, received)
+	require.Equal(t, approval.TransferId, finished.TransferId)
+	require.Equal(t, transfer.TransferCanceled, finished.Outcome)
+	require.Equal(t, transfer.TransferReceive, finished.Direction)
+	require.Error(t, receiver.CancelReceive(approval.TransferId))
+	select {
+	case <-approval.Done:
+	default:
+		t.Fatal("receiver approval is still active")
+	}
+
+	sender.appEventManager.CleanUp()
+	receiver.appEventManager.CleanUp()
+	require.Empty(t, sent)
+	require.Empty(t, received)
+}

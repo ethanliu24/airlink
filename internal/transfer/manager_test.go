@@ -634,6 +634,71 @@ func TestManagerReceive(t *testing.T) {
 	})
 }
 
+func TestManagerCancelSend(t *testing.T) {
+	t.Parallel()
+
+	for _, sending := range []bool{false, true} {
+		name := "waiting for approval"
+		if sending {
+			name = "sending file data"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			reader := newSendTestReader("hello.txt", []byte("hello"))
+			stream, state := newSendTestStream()
+			state.readStarted = make(chan struct{})
+			state.blockRead = !sending
+			blocked := state.readStarted
+			if sending {
+				state.readFrom = newSendTestResponseReader(t, &models.TransferResponse{Accepted: true})
+				state.blockWriteAfterRead = true
+				state.writeStarted = make(chan struct{})
+				blocked = state.writeStarted
+			}
+
+			nodeEvents := make(chan event.Event, 2)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			manager := &Manager{
+				transfers: make(map[string]transfer),
+				ctx:       ctx,
+				addr:      testAddr(),
+				openReader: func(string) (file.Reader, error) {
+					return reader, nil
+				},
+				generateID: generateTransferId,
+				emitNodeEvent: func(e event.Event) error {
+					nodeEvents <- e
+					return nil
+				},
+			}
+
+			id, err := manager.Send(context.Background(), stream, "hello.txt")
+			require.NoError(t, err)
+			waitForManagerChannel(t, blocked, "blocked send")
+			require.NoError(t, manager.CancelSend(id))
+
+			completed := waitForReceiveEvent(t, nodeEvents)
+			require.Equal(t, SendTransferCompletedEvtName, completed.Name())
+			payload := completed.Payload().(*SendTransferCompletedPayload)
+			require.Equal(t, id, payload.TransferId)
+			result := payload.Result.(*SendResult)
+			require.ErrorIs(t, result.Err, context.Canceled)
+			require.Equal(t, sending, result.Accepted)
+			require.NoError(t, ctx.Err())
+			require.Error(t, manager.CancelSend(id))
+			require.Empty(t, nodeEvents)
+
+			_, abortCalls, closeCalls, _ := state.stats()
+			require.Equal(t, 1, abortCalls)
+			require.Equal(t, 1, closeCalls)
+			require.Equal(t, 1, reader.closeCalls)
+		})
+	}
+}
+
 func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 	t.Parallel()
 

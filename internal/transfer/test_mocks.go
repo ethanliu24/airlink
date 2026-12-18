@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"airlink/internal/file"
+	"context"
 	"io"
 	"net"
 	"os"
@@ -22,6 +23,10 @@ type mockStream struct {
 	closeFunc       func() error
 	abortFunc       func()
 	setDeadlineFunc func(t time.Time) error
+}
+
+func (s *mockStream) Context() context.Context {
+	return context.Background()
 }
 
 func (s *mockStream) Read(data []byte) (int, error) {

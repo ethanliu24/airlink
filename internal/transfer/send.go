@@ -45,6 +45,7 @@ type send struct {
 	stream          TransferStream
 	streamAbortOnce sync.Once
 	ctx             context.Context
+	cancel          context.CancelFunc
 
 	senderAddr           net.Addr
 	senderName           string
@@ -100,6 +101,10 @@ func (s *send) run() TransferResult {
 		defer func() {
 			if s.ctx.Err() != nil || !stopAbort() {
 				<-abortDone
+				if result.Err == nil {
+					result.Err = s.ctx.Err()
+					s.state = sendError
+				}
 			}
 
 			_ = s.reader.Close()
@@ -116,6 +121,11 @@ func (s *send) run() TransferResult {
 
 outer:
 	for {
+		if err := s.ctx.Err(); err != nil && s.state != sendError {
+			sendErr = err
+			s.state = sendError
+		}
+
 		switch s.state {
 		case sendInit:
 			request, err := s.initRequest()
@@ -321,6 +331,7 @@ func (s *send) sendData() error {
 // Assume caller will handle opening and closing the file and stream
 func newSendTransfer(
 	ctx context.Context,
+	cancel context.CancelFunc,
 	reader file.Reader,
 	stream TransferStream,
 	senderAddr net.Addr,
@@ -333,6 +344,7 @@ func newSendTransfer(
 		reader:               reader,
 		stream:               stream,
 		ctx:                  ctx,
+		cancel:               cancel,
 		senderAddr:           senderAddr,
 		senderName:           senderName,
 		acceptWaitTimeoutDur: acceptWaitTimeoutDur,

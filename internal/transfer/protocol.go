@@ -13,6 +13,7 @@ type TransferId = string
 
 type TransferStream interface {
 	io.ReadWriteCloser
+	Context() context.Context
 	Abort()
 	SetDeadline(time.Time) error
 }
