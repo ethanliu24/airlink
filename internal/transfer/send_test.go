@@ -520,8 +520,8 @@ func TestInitRequest(t *testing.T) {
 		assert.Equal(t, "192.0.2.10", request.GetSenderIp())
 
 		assert.Equal(t, testSenderName, request.GetSenderName())
-		assert.Equal(t, metadata.AppName, request.GetClientName())
-		assert.Equal(t, metadata.NodeVersion, request.GetClientVersion())
+		assert.Equal(t, metadata.EngineName, request.GetEngineName())
+		assert.Equal(t, metadata.EngineVersion, request.GetEngineVersion())
 
 		require.NotNil(t, request.GetModifiedAt())
 		assert.Equal(t, reader.stat.ModTime(), request.GetModifiedAt().AsTime())

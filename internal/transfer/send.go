@@ -236,8 +236,8 @@ func (s *send) initRequest() (*models.TransferRequest, error) {
 		Mime:            mimeType,
 		SenderIp:        host,
 		SenderName:      s.senderName,
-		ClientName:      metadata.AppName,
-		ClientVersion:   metadata.NodeVersion,
+		EngineName:      metadata.EngineName,
+		EngineVersion:   metadata.EngineVersion,
 	}, nil
 }
 

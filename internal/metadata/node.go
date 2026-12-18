@@ -2,9 +2,9 @@ package metadata
 
 import "time"
 
-const AppName = "airlink"
+const EngineName = "airlink"
 
-const NodeVersion = "0.0.1"
+const EngineVersion = "0.0.1"
 
 const (
 	QUICMaxIdleTimeout  = 30 * time.Second
