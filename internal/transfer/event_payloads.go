@@ -86,6 +86,6 @@ const ProgressReportEvtName = moduleEventPrefix + "." + "progressReport"
 type ProgressReportPayload struct {
 	TransferId     TransferId
 	Direction      TransferDirection
-	BytesProcessed int
-	TotalBytes     int
+	BytesProcessed uint64
+	TotalBytes     uint64
 }
