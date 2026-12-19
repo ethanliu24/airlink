@@ -452,6 +452,7 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 	totalBytesRead := 0
 	totalBytesWrote := 0
 	buf := make([]byte, metadata.TransferReceiveBufferBytes)
+	reporter := newProgressReporter(r.id, TransferReceive, r.request.FileSize, r.emitAppEvent)
 
 	for {
 		bytesRead, readErr := r.stream.Read(buf)
@@ -468,6 +469,8 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 		if bytesRead > 0 {
 			bytesWrote, wErr := writer.Write(buf[:bytesRead])
 			totalBytesWrote += bytesWrote
+			reporter.report(uint64(bytesWrote))
+
 			writeErr = wErr
 			if writeErr == nil && bytesWrote != bytesRead {
 				writeErr = io.ErrShortWrite
