@@ -4,7 +4,7 @@ import "time"
 
 const EngineName = "airlink"
 
-const EngineVersion = "0.0.1"
+const EngineVersion = "0.1.0"
 
 const (
 	QUICMaxIdleTimeout  = 30 * time.Second
