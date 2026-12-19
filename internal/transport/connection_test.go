@@ -92,24 +92,24 @@ func exchangeWithResponse(
 }
 
 func startSimulatedServer(
-    conn net.Conn,
-    response *models.PeerHello,
+	conn net.Conn,
+	response *models.PeerHello,
 ) <-chan error {
-    done := make(chan error, 1)
+	done := make(chan error, 1)
 
-    go func() {
-        defer conn.Close()
+	go func() {
+		defer conn.Close()
 
-        var hello models.PeerHello
-        if err := wire.ReadMessage(conn, &hello); err != nil {
-            done <- err
-            return
-        }
+		var hello models.PeerHello
+		if err := wire.ReadMessage(conn, &hello); err != nil {
+			done <- err
+			return
+		}
 
-        done <- wire.WriteMessage(conn, response)
-    }()
+		done <- wire.WriteMessage(conn, response)
+	}()
 
-    return done
+	return done
 }
 
 func allowTestPeer(*security.PeerIdentity) error { return nil }

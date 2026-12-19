@@ -60,7 +60,7 @@ func TestGenerateIdentity(t *testing.T) {
 
 	if leaf.Subject.CommonName != metadata.SecuritySubjectName {
 		t.Errorf("expected subject name %q, got %q",
-		metadata.SecuritySubjectName, leaf.Subject.CommonName)
+			metadata.SecuritySubjectName, leaf.Subject.CommonName)
 	}
 
 	// Check public key matches private key.

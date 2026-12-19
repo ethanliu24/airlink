@@ -69,7 +69,7 @@ func (n *P2PNode) applySettingsVisibility(visible bool) error {
 		n.pendingVisibility = &visible
 		return nil
 	}
-	
+
 	return n.setAdvertising(visible)
 }
 
