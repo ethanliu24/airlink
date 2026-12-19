@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	StreamSuccess    quic.StreamErrorCode = 0
-	StreamCancelCode quic.StreamErrorCode = 1
+	StreamSuccess        quic.StreamErrorCode      = 0
+	StreamCancelCode     quic.StreamErrorCode      = 1
+	ConnectionCancelCode quic.ApplicationErrorCode = 1
 )
 
 type quicConn struct {

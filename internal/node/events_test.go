@@ -7,6 +7,7 @@ import (
 	"airlink/internal/security"
 	"airlink/internal/transfer"
 	"airlink/internal/transfer/models"
+	"airlink/internal/transport"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -242,6 +244,7 @@ func TestNodeTransferOutcomes(t *testing.T) {
 		{"receive declined", &transfer.ReceiveResult{Response: declined}, transfer.TransferDeclined, "transfer_declined", "INFO"},
 		{"receive missing response", &transfer.ReceiveResult{}, transfer.TransferFailed, "transfer_failed", "WARN"},
 		{"receive canceled", &transfer.ReceiveResult{Err: errors.Join(failure, context.Canceled)}, transfer.TransferCanceled, "transfer_canceled", "INFO"},
+		{"receive canceled by connection close", &transfer.ReceiveResult{Err: &quic.ApplicationError{Remote: true, ErrorCode: transport.ConnectionCancelCode}}, transfer.TransferCanceled, "transfer_canceled", "INFO"},
 		{"receive timeout", &transfer.ReceiveResult{Err: context.DeadlineExceeded}, transfer.TransferTimedOut, "transfer_timed_out", "WARN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

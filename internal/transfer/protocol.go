@@ -31,7 +31,7 @@ type transfer interface {
 
 type ReceiveFunc func(TransferStream, *security.PeerIdentity) (TransferId, error)
 
-type SendFunc func(context.Context, TransferStream, string) (TransferId, error)
+type SendFunc func(ctx context.Context, stream TransferStream, filename string, onComplete func(error)) (TransferId, error)
 
 type CheckPeerIsTrustedFunc func(*security.PeerIdentity) (bool, error)
 

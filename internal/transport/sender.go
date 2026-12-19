@@ -85,6 +85,28 @@ func (s *sender) forget(conn Conn) bool {
 	return tracked
 }
 
+func (s *sender) closeCompletedConnection(conn Conn, transferErr error) {
+	if !s.forget(conn) {
+		return
+	}
+
+	code := quic.ApplicationErrorCode(0)
+	if errors.Is(transferErr, context.Canceled) {
+		code = ConnectionCancelCode
+	}
+
+	if err := conn.CloseWithError(code, "send transfer finished"); err != nil {
+		logging.Failure(
+			s.logger,
+			slog.LevelWarn,
+			"Could not close sender connection",
+			"cleanup",
+			"connection_close_failed",
+			err,
+		)
+	}
+}
+
 func (s *sender) Send(
 	expectedPeerID metadata.PeerId,
 	receiverAddr *net.UDPAddr,
@@ -143,7 +165,9 @@ func (s *sender) Send(
 		return "", fmt.Errorf("open data stream: %w", err)
 	}
 
-	id, err := s.send(s.ctx, stream, filename)
+	id, err := s.send(s.ctx, stream, filename, func(transferErr error) {
+		s.closeCompletedConnection(conn, transferErr)
+	})
 	if err != nil {
 		return "", err
 	}

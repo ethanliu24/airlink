@@ -8,12 +8,14 @@ import (
 	"airlink/internal/security"
 	"airlink/internal/security/models"
 	"airlink/internal/transfer"
+	transferModels "airlink/internal/transfer/models"
 	"airlink/internal/transport"
 	"airlink/internal/wire"
 	"context"
 	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -298,7 +300,7 @@ func TestSendFileReturnsStreamAndRegistrationErrors(t *testing.T) {
 			sender.sender = transport.NewSender(
 				sender.nodeId,
 				sender.transport,
-				func(_ context.Context, stream transfer.TransferStream, _ string) (transfer.TransferId, error) {
+				func(_ context.Context, stream transfer.TransferStream, _ string, _ func(error)) (transfer.TransferId, error) {
 					registrationAttempted = true
 					_ = stream.Close()
 					return "", generateErr
@@ -542,6 +544,81 @@ func TestSendWaitsForReceiverCommit(t *testing.T) {
 	data, err := os.ReadFile(destination)
 	require.NoError(t, err)
 	require.Equal(t, "hello", string(data))
+}
+
+func TestOutgoingConnectionClosesAfterReceipt(t *testing.T) {
+	t.Parallel()
+
+	peer := newBoundTestNode(t)
+	listener, err := peer.transport.Listen(peer.serverTLS, peer.quicConfig)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	outcomes := make(chan event.Event, 1)
+	sender := newLoopbackTestNode(t, func(e event.Event) error {
+		if e.Name() == transfer.TransferFinishedEvtName {
+			outcomes <- e
+		}
+		return nil
+	})
+	source := filepath.Join(t.TempDir(), "source.txt")
+	require.NoError(t, os.WriteFile(source, []byte("hello"), 0600))
+
+	ctx, cancel := context.WithTimeout(context.Background(), nodeTestTimeout)
+	defer cancel()
+	registration := make(chan error, 1)
+	go func() {
+		_, err := sender.SendFile(peer.nodeId, peer.addr.(*net.UDPAddr), source)
+		registration <- err
+	}()
+
+	conn, err := listener.Accept(ctx)
+	require.NoError(t, err)
+	authStream, err := conn.AcceptStream(ctx)
+	require.NoError(t, err)
+	deadline, _ := ctx.Deadline()
+	require.NoError(t, authStream.SetDeadline(deadline))
+	var hello models.PeerHello
+	require.NoError(t, wire.ReadMessage(authStream, &hello))
+	require.NoError(t, wire.WriteMessage(authStream, &models.PeerHello{
+		PeerId:          peer.nodeId,
+		ProtocolVersion: metadata.HelloProtocolVersion,
+	}))
+	require.NoError(t, authStream.Close())
+
+	stream, err := conn.AcceptStream(ctx)
+	require.NoError(t, err)
+	require.NoError(t, stream.SetDeadline(deadline))
+	var request transferModels.TransferRequest
+	require.NoError(t, wire.ReadMessage(stream, &request))
+	require.NoError(t, wire.WriteMessage(stream, &transferModels.TransferResponse{
+		ProtocolVersion: metadata.TransferProtocolVersion,
+		Id:              request.GetId(),
+		Accepted:        true,
+	}))
+	data, err := io.ReadAll(stream)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(data))
+	require.NoError(t, conn.Context().Err())
+	require.Empty(t, outcomes)
+
+	require.NoError(t, wire.WriteMessage(stream, &transferModels.TransferReceipt{
+		ProtocolVersion: metadata.TransferProtocolVersion,
+		Committed:       true,
+	}))
+	_ = stream.Close()
+	select {
+	case <-conn.Context().Done():
+	case <-ctx.Done():
+		t.Fatal("outgoing connection did not close after the receipt")
+	}
+	select {
+	case err := <-registration:
+		require.NoError(t, err)
+	case <-ctx.Done():
+		t.Fatal("send registration did not finish")
+	}
+	require.Equal(t, transfer.TransferSucceeded, nextTransferOutcome(t, outcomes).Outcome)
 }
 
 func TestCanceledReceivePublishesOutcomeWithoutTimeoutAdvisory(t *testing.T) {

@@ -77,10 +77,14 @@ func (n *P2PNode) nodeEventHandler() event.EventHandlerFunc {
 func transferOutcome(accepted bool, err error) (transfer.TransferOutcome, string) {
 	_, idleTimeout := errors.AsType[*quic.IdleTimeoutError](err)
 	streamError, streamCanceled := errors.AsType[*quic.StreamError](err)
+	connectionError, connectionCanceled := errors.AsType[*quic.ApplicationError](err)
+
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded), idleTimeout:
 		return transfer.TransferTimedOut, "transfer_timed_out"
-	case errors.Is(err, context.Canceled), streamCanceled && streamError.Remote && streamError.ErrorCode == transport.StreamCancelCode:
+	case errors.Is(err, context.Canceled),
+		streamCanceled && streamError.Remote && streamError.ErrorCode == transport.StreamCancelCode,
+		connectionCanceled && connectionError.Remote && connectionError.ErrorCode == transport.ConnectionCancelCode:
 		return transfer.TransferCanceled, "transfer_canceled"
 	case err != nil:
 		return transfer.TransferFailed, "transfer_failed"
