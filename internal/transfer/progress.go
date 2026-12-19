@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"airlink/internal/event"
+	"io"
 	"time"
 )
 
@@ -17,17 +18,17 @@ type progressReporter struct {
 }
 
 func (pr *progressReporter) report(processed uint64) error {
-	pr.bytesProcessed = min(pr.bytesProcessed + processed, pr.totalBytes)
+	pr.bytesProcessed = min(pr.bytesProcessed+processed, pr.totalBytes)
 
 	if pr.bytesProcessed != pr.totalBytes && time.Since(pr.lastEmittedAt) < debounceDuration {
 		return nil
 	}
 
 	payload := &ProgressReportPayload{
-		TransferId: pr.transferId,
-		Direction: pr.direction,
+		TransferId:     pr.transferId,
+		Direction:      pr.direction,
 		BytesProcessed: pr.bytesProcessed,
-		TotalBytes: pr.totalBytes,
+		TotalBytes:     pr.totalBytes,
 	}
 
 	event, err := event.NewEvent(ProgressReportEvtName, payload)
@@ -50,10 +51,34 @@ func newProgressReporter(
 	reportProgress event.EmitEventFunc,
 ) *progressReporter {
 	return &progressReporter{
-		transferId: transferId,
-		direction: direction,
+		transferId:     transferId,
+		direction:      direction,
 		bytesProcessed: 0,
-		totalBytes: totalBytes,
+		totalBytes:     totalBytes,
 		reportProgress: reportProgress,
+	}
+}
+
+type progressWriter struct {
+	writer   io.Writer
+	reporter *progressReporter
+}
+
+func (pw *progressWriter) Write(b []byte) (int, error) {
+	n, err := pw.writer.Write(b)
+
+	if n > 0 {
+		if err := pw.reporter.report(uint64(n)); err != nil {
+			return n, err
+		}
+	}
+
+	return n, err
+}
+
+func newProgressWriter(writer io.Writer, reporter *progressReporter) *progressWriter {
+	return &progressWriter{
+		writer: writer,
+		reporter: reporter,
 	}
 }
