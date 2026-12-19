@@ -28,6 +28,7 @@
 - Handle duplicate destination files through configurable policies.
 - Stage received files and commit them after successful writes.
 - Validate transfer data against the advertised file size.
+- Verify file integrity with SHA-256 and confirm successful destination commits to the sender.
 - Include file metadata and filesystem creation timestamps in transfer requests.
 - Support concurrent transfers with independent transfer IDs.
 - Expose transfer progress and final outcomes through application events.

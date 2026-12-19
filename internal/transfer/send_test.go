@@ -141,11 +141,11 @@ func (r *sendTestReader) Close() error {
 type failAfterRewindReader struct {
 	*sendTestReader
 	err     error
-	rewound bool
+	rewinds int
 }
 
 func (r *failAfterRewindReader) Read(p []byte) (int, error) {
-	if r.rewound {
+	if r.rewinds >= 2 {
 		return 0, r.err
 	}
 
@@ -155,7 +155,7 @@ func (r *failAfterRewindReader) Read(p []byte) (int, error) {
 func (r *failAfterRewindReader) Seek(offset int64, whence int) (int64, error) {
 	n, err := r.sendTestReader.Seek(offset, whence)
 	if err == nil && offset == 0 && whence == io.SeekStart {
-		r.rewound = true
+		r.rewinds++
 	}
 
 	return n, err
@@ -179,11 +179,9 @@ type sendTestStreamState struct {
 	blockRead   bool
 	readStarted chan struct{}
 
-	blockWriteAt        int
-	blockWriteAfterRead bool
-	blockWrites         bool
-	writeStarted        chan struct{}
-	releaseWrite        chan struct{}
+	blockWriteAt int
+	writeStarted chan struct{}
+	releaseWrite chan struct{}
 
 	readStartedOnce  sync.Once
 	writeStartedOnce sync.Once
@@ -231,17 +229,7 @@ func (s *sendTestStreamState) read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 
-	n, err := readFrom.Read(p)
-
-	if s.blockWriteAfterRead {
-		if remaining, ok := readFrom.(interface{ Len() int }); ok && remaining.Len() == 0 {
-			s.mu.Lock()
-			s.blockWrites = true
-			s.mu.Unlock()
-		}
-	}
-
-	return n, err
+	return readFrom.Read(p)
 }
 
 func (s *sendTestStreamState) write(p []byte) (int, error) {
@@ -252,7 +240,6 @@ func (s *sendTestStreamState) write(p []byte) (int, error) {
 	writeErr := s.writeErr
 	failWriteAt := s.failWriteAt
 	blockWriteAt := s.blockWriteAt
-	blockWrites := s.blockWrites
 	writeStarted := s.writeStarted
 	releaseWrite := s.releaseWrite
 	s.mu.Unlock()
@@ -269,7 +256,7 @@ func (s *sendTestStreamState) write(p []byte) (int, error) {
 		return 0, writeErr
 	}
 
-	if blockWrites || (blockWriteAt > 0 && writeCalls >= blockWriteAt) {
+	if blockWriteAt > 0 && writeCalls >= blockWriteAt {
 		if writeStarted != nil {
 			s.writeStartedOnce.Do(func() {
 				close(writeStarted)
@@ -328,6 +315,9 @@ func newSendTestResponseReader(
 
 	var buf bytes.Buffer
 	require.NoError(t, wire.WriteMessage(&buf, response))
+	if response.GetAccepted() {
+		require.NoError(t, wire.WriteMessage(&buf, &models.TransferReceipt{ProtocolVersion: metadata.TransferProtocolVersion, Committed: true}))
+	}
 
 	return bytes.NewReader(buf.Bytes())
 }
@@ -519,6 +509,7 @@ func TestInitRequest(t *testing.T) {
 		assert.Equal(t, "picture.png", request.GetFilename())
 		assert.Equal(t, ".png", request.GetExtension())
 		assert.Equal(t, uint64(len(data)), request.GetFileSize())
+		assert.Equal(t, testChecksum(data), request.GetSha256())
 		assert.Equal(t, "image/png", request.GetMime())
 		assert.Equal(t, "192.0.2.10", request.GetSenderIp())
 
@@ -860,6 +851,23 @@ func TestRecieveTransferResponse(t *testing.T) {
 func TestSendData(t *testing.T) {
 	t.Parallel()
 
+	t.Run("rejects source size changes", func(t *testing.T) {
+		t.Parallel()
+		for _, size := range []uint64{3, 7} {
+			reader := newSendTestReader("hello.txt", []byte("hello"))
+			stream, state := newSendTestStream()
+			sender := newTestSenderWithStream(context.Background(), reader, stream, testAcceptWaitTimeout)
+			sender.state = sendSending
+			sender.request = &models.TransferRequest{FileSize: size}
+			require.ErrorContains(t, sender.sendData(), "source file size changed during transfer")
+			_, aborts, _, written := state.stats()
+			assert.Equal(t, []byte("hello")[:min(size, 5)], written)
+			if size < 5 {
+				assert.Equal(t, 1, aborts)
+			}
+		}
+	})
+
 	t.Run("sends complete file contents", func(t *testing.T) {
 		t.Parallel()
 
@@ -985,6 +993,35 @@ func TestSendData(t *testing.T) {
 
 func TestTransferSendRun(t *testing.T) {
 	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		receipt *models.TransferReceipt
+		want    string
+	}{
+		{name: "missing receipt", want: "wait for receiver receipt"},
+		{name: "uncommitted receipt", receipt: &models.TransferReceipt{ProtocolVersion: metadata.TransferProtocolVersion}, want: "receiver did not commit the transfer"},
+		{name: "unsupported receipt version", receipt: &models.TransferReceipt{ProtocolVersion: metadata.TransferProtocolVersion + 1, Committed: true}, want: "unsupported transfer receipt protocol version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var input bytes.Buffer
+			require.NoError(t, wire.WriteMessage(&input, &models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true}))
+			if tc.receipt != nil {
+				require.NoError(t, wire.WriteMessage(&input, tc.receipt))
+			}
+			stream, state := newSendTestStream()
+			state.readFrom = &input
+			sender := newTestSenderWithStream(context.Background(), newSendTestReader("hello.txt", []byte("hello")), stream, testAcceptWaitTimeout)
+			sender.setId("test")
+			result := requireSendResult(t, sender.run())
+			require.ErrorContains(t, result.Err, tc.want)
+			assert.True(t, result.Accepted)
+			assert.Equal(t, sendError, sender.state)
+			_, _, closed, _ := state.stats()
+			assert.Equal(t, 1, closed)
+		})
+	}
 
 	for _, tc := range []struct {
 		name    string
@@ -1333,7 +1370,7 @@ func TestTransferSendRun(t *testing.T) {
 		)
 		stream, state := newSendTestStream()
 		state.readFrom = responseReader
-		state.blockWriteAfterRead = true
+		state.blockWriteAt = 3
 		state.writeStarted = make(chan struct{})
 		state.releaseWrite = make(chan struct{})
 
@@ -1383,7 +1420,7 @@ func TestTransferSendRun(t *testing.T) {
 		)
 		stream, state := newSendTestStream()
 		state.readFrom = responseReader
-		state.blockWriteAfterRead = true
+		state.blockWriteAt = 3
 		state.writeStarted = make(chan struct{})
 
 		sender := newTestSenderWithStream(

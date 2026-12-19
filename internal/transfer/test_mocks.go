@@ -60,7 +60,7 @@ func (s *mockStream) Abort() {
 }
 
 func (s *mockStream) SetDeadline(time time.Time) error {
-	if s.setDeadlineFunc != nil {
+	if s.setDeadlineFunc == nil {
 		return nil
 	}
 
@@ -98,7 +98,7 @@ func (r *mockReader) Close() error {
 func (r *mockReader) Stat() (os.FileInfo, error) {
 	mockFS := fstest.MapFS{
 		"report.txt": &fstest.MapFile{
-			Data: []byte("hello world"),
+			Data: []byte(r.data),
 			Mode: 0644,
 		},
 	}

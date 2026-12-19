@@ -10,6 +10,7 @@ import (
 
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
@@ -184,6 +185,11 @@ func newReceiveTestTransferWithContext(
 	return newReceiveTransfer(stream, file.OpenWriter, emitEvent, ctx, cancel, timeout, true, false, "", file.WriteCommitRaise)
 }
 
+func testChecksum(data []byte) []byte {
+	sum := sha256.Sum256(data)
+	return sum[:]
+}
+
 func newValidReceiveRequest() *models.TransferRequest {
 	return &models.TransferRequest{
 		ProtocolVersion: metadata.TransferProtocolVersion,
@@ -191,6 +197,7 @@ func newValidReceiveRequest() *models.TransferRequest {
 		Filename:        "hello.txt",
 		Extension:       ".txt",
 		FileSize:        5,
+		Sha256:          testChecksum([]byte("hello")),
 		Mime:            "text/plain",
 		SenderIp:        "192.0.2.10",
 	}
@@ -309,6 +316,19 @@ func TestReceiveSetID(t *testing.T) {
 
 func TestReceiveIngestRequest(t *testing.T) {
 	t.Parallel()
+
+	t.Run("rejects missing or invalid checksum", func(t *testing.T) {
+		t.Parallel()
+		for _, checksum := range [][]byte{nil, {1, 2, 3}} {
+			request := newValidReceiveRequest()
+			request.Sha256 = checksum
+			incoming := newReceiveTestInput(t, request, nil)
+			stream, _, _ := newReceiveTestStream(incoming.Read, nil)
+			transfer := newReceiveTestTransfer(stream)
+			transfer.state = receiveIngestingRequest
+			require.ErrorContains(t, transfer.ingestRequst(), "invalid transfer SHA-256 checksum length")
+		}
+	})
 
 	t.Run("success", func(t *testing.T) {
 		t.Parallel()
@@ -1206,6 +1226,7 @@ func TestReceiveData(t *testing.T) {
 		transfer.state = receiveReceiving
 		transfer.request = &models.TransferRequest{
 			FileSize: uint64(len(data)),
+			Sha256:   testChecksum([]byte(data)),
 		}
 
 		n, err := transfer.receiveData()
@@ -1226,6 +1247,7 @@ func TestReceiveData(t *testing.T) {
 		transfer.state = receiveReceiving
 		transfer.request = &models.TransferRequest{
 			FileSize: uint64(len(data)),
+			Sha256:   testChecksum([]byte(data)),
 		}
 
 		writer, err := newMockWriter("test/")
@@ -1268,7 +1290,7 @@ func TestReceiveData(t *testing.T) {
 				})
 				transfer.setId("receive-data")
 				transfer.state = receiveReceiving
-				transfer.request = &models.TransferRequest{FileSize: uint64(len(data))}
+				transfer.request = &models.TransferRequest{FileSize: uint64(len(data)), Sha256: testChecksum([]byte(data))}
 
 				writer := &mockWriter{}
 				transfer.openWriter = func(string) (file.Writer, error) {
@@ -1371,6 +1393,7 @@ func TestReceiveData(t *testing.T) {
 		transfer.state = receiveReceiving
 		transfer.request = &models.TransferRequest{
 			FileSize: uint64(len(data)),
+			Sha256:   testChecksum([]byte(data)),
 		}
 
 		writer, err := newMockWriter("test/")
@@ -1493,6 +1516,7 @@ func TestReceiveData(t *testing.T) {
 		transfer.setId("test-transfer-id")
 		transfer.request = &models.TransferRequest{
 			FileSize: uint64(len(data)),
+			Sha256:   testChecksum([]byte(data)),
 		}
 		transfer.handleDupDestination = make(chan file.WriterCommitMode, 1)
 
@@ -1530,7 +1554,7 @@ func TestReceiveData(t *testing.T) {
 				transfer := newReceiveTestTransfer(stream)
 				transfer.state = receiveReceiving
 				transfer.destinationPath = "test/hello.txt"
-				transfer.request = &models.TransferRequest{FileSize: uint64(len(data))}
+				transfer.request = &models.TransferRequest{FileSize: uint64(len(data)), Sha256: testChecksum([]byte(data))}
 				transfer.dupFileAction = policy
 
 				writer := &mockWriter{commitErrors: []error{file.DuplicateFileFound}}
@@ -1562,7 +1586,7 @@ func TestReceiveData(t *testing.T) {
 					return nil
 				})
 				transfer.state = receiveReceiving
-				transfer.request = &models.TransferRequest{FileSize: uint64(len(data))}
+				transfer.request = &models.TransferRequest{FileSize: uint64(len(data)), Sha256: testChecksum([]byte(data))}
 				transfer.dupFileAction = policy
 
 				commitErr := errors.New("commit failed")
@@ -1599,7 +1623,7 @@ func TestReceiveData(t *testing.T) {
 		)
 		transfer.state = receiveReceiving
 		transfer.destinationPath = "test/hello.txt"
-		transfer.request = &models.TransferRequest{FileSize: uint64(len(data))}
+		transfer.request = &models.TransferRequest{FileSize: uint64(len(data)), Sha256: testChecksum([]byte(data))}
 
 		writer := &mockWriter{commitErrors: []error{file.DuplicateFileFound}}
 		transfer.openWriter = func(string) (file.Writer, error) {
@@ -1623,7 +1647,7 @@ func TestReceiveData(t *testing.T) {
 		transfer := newReceiveTestTransfer(stream)
 		transfer.state = receiveReceiving
 		transfer.destinationPath = "test/hello.txt"
-		transfer.request = &models.TransferRequest{FileSize: uint64(len(data))}
+		transfer.request = &models.TransferRequest{FileSize: uint64(len(data)), Sha256: testChecksum([]byte(data))}
 		transfer.handleDupDestination = make(chan file.WriterCommitMode)
 		close(transfer.handleDupDestination)
 
@@ -1654,6 +1678,7 @@ func TestReceiveData(t *testing.T) {
 		transfer.destinationPath = ""
 		transfer.request = &models.TransferRequest{
 			FileSize: uint64(len(data)),
+			Sha256:   testChecksum([]byte(data)),
 		}
 
 		writer := &mockWriter{
@@ -1746,6 +1771,7 @@ func TestReceiveData(t *testing.T) {
 		transfer.state = receiveReceiving
 		transfer.request = &models.TransferRequest{
 			FileSize: uint64(len(data)),
+			Sha256:   testChecksum([]byte(data)),
 		}
 
 		writer := &mockWriter{
@@ -2061,6 +2087,7 @@ func TestReceiveRun(t *testing.T) {
 		approvalTimeout := 30 * time.Millisecond
 		request := newValidReceiveRequest()
 		request.FileSize = 0
+		request.Sha256 = testChecksum(nil)
 		incoming := newReceiveTestInput(t, request, nil)
 		blockingReader := &receiveBlockingReader{
 			input:       incoming,

@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+option go_package = "airlink/internal/transfer/models";
+
+message TransferReceipt {
+	uint32 protocol_version = 1;
+	bool committed = 2;
+}
