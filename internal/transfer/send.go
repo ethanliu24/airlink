@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
 	"airlink/internal/transfer/models"
@@ -46,6 +47,7 @@ type send struct {
 	streamAbortOnce sync.Once
 	ctx             context.Context
 	cancel          context.CancelFunc
+	emitAppEvent    event.EmitEventFunc
 
 	senderAddr           net.Addr
 	senderName           string
@@ -332,8 +334,12 @@ func (s *send) sendData() error {
 	}
 
 	buf := make([]byte, metadata.TransferSendBufferBytes)
+	reporter := newProgressReporter(s.id, TransferSend, s.request.FileSize, s.emitAppEvent)
+	writer := newProgressWriter(s.stream, reporter)
+	reporter.emit()
+	defer reporter.emit()
 
-	_, err := io.CopyBuffer(s.stream, s.reader, buf)
+	_, err := io.CopyBuffer(writer, s.reader, buf)
 	if err != nil {
 		return fmt.Errorf("failed to send file data: %w", err)
 	}
@@ -345,6 +351,7 @@ func (s *send) sendData() error {
 func newSendTransfer(
 	ctx context.Context,
 	cancel context.CancelFunc,
+	emitAppEvent event.EmitEventFunc,
 	reader file.Reader,
 	stream TransferStream,
 	senderAddr net.Addr,
@@ -358,6 +365,7 @@ func newSendTransfer(
 		stream:               stream,
 		ctx:                  ctx,
 		cancel:               cancel,
+		emitAppEvent:         emitAppEvent,
 		senderAddr:           senderAddr,
 		senderName:           senderName,
 		acceptWaitTimeoutDur: acceptWaitTimeoutDur,

@@ -50,9 +50,18 @@ func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename
 	}
 
 	ctx, cancel := context.WithCancel(m.ctx)
-	transfer := newSendTransfer(ctx, cancel, reader, stream, m.addr, m.senderName, metadata.TransferAcceptTimeout)
-	id, err := m.register(setupCtx, transfer)
+	transfer := newSendTransfer(
+		ctx,
+		cancel,
+		m.emitAppEvent,
+		reader,
+		stream,
+		m.addr,
+		m.senderName,
+		metadata.TransferAcceptTimeout,
+	)
 
+	id, err := m.register(setupCtx, transfer)
 	if err != nil {
 		cancel()
 		_ = reader.Close()

@@ -452,11 +452,14 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 	totalBytesRead := 0
 	totalBytesWrote := 0
 	buf := make([]byte, metadata.TransferReceiveBufferBytes)
+	reporter := newProgressReporter(r.id, TransferReceive, r.request.FileSize, r.emitAppEvent)
+	reporter.emit()
 
 	for {
 		bytesRead, readErr := r.stream.Read(buf)
 		totalBytesRead += bytesRead
 		if uint64(totalBytesRead) > r.request.FileSize {
+			reporter.emit()
 			return totalBytesWrote, fmt.Errorf(
 				"file size exceeded: expected at most %d bytes, received %d",
 				r.request.FileSize,
@@ -468,6 +471,10 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 		if bytesRead > 0 {
 			bytesWrote, wErr := writer.Write(buf[:bytesRead])
 			totalBytesWrote += bytesWrote
+			if bytesWrote > 0 {
+				reporter.report(uint64(bytesWrote))
+			}
+
 			writeErr = wErr
 			if writeErr == nil && bytesWrote != bytesRead {
 				writeErr = io.ErrShortWrite
@@ -479,13 +486,16 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 		}
 
 		if writeErr != nil {
+			reporter.emit()
 			return totalBytesWrote, writeErr
 		}
 
 		if readErr != nil {
+			reporter.emit()
 			return totalBytesWrote, readErr
 		}
 	}
+	reporter.emit()
 
 	// TODO add checksum check
 

@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"airlink/internal/event"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
 	"airlink/internal/transfer/models"
@@ -344,6 +345,7 @@ func newTestSender(reader file.Reader) *send {
 	return newSendTransfer(
 		context.Background(),
 		nil,
+		nil,
 		reader,
 		stream,
 		sendTestAddr(),
@@ -360,6 +362,7 @@ func newTestSenderWithStream(
 ) *send {
 	return newSendTransfer(
 		ctx,
+		nil,
 		nil,
 		reader,
 		stream,
@@ -591,6 +594,7 @@ func TestInitRequest(t *testing.T) {
 
 		sender := newSendTransfer(
 			context.Background(),
+			nil,
 			nil,
 			reader,
 			stream,
@@ -872,6 +876,13 @@ func TestSendData(t *testing.T) {
 			testAcceptWaitTimeout,
 		)
 		sender.state = sendSending
+		sender.request = &models.TransferRequest{FileSize: uint64(len(reader.data))}
+		sender.setId("send-data")
+		var reports []event.Event
+		sender.emitAppEvent = func(e event.Event) error {
+			reports = append(reports, e)
+			return errors.New("progress publishing failed")
+		}
 
 		err := sender.sendData()
 
@@ -881,6 +892,7 @@ func TestSendData(t *testing.T) {
 		assert.Equal(t, data, written)
 		assert.Greater(t, writeCalls, 1)
 		assert.Equal(t, len(data), reader.pos)
+		assertProgressReports(t, reports, "send-data", TransferSend, uint64(len(data)), uint64(len(data)))
 	})
 
 	t.Run("empty file sends no data", func(t *testing.T) {
@@ -895,6 +907,13 @@ func TestSendData(t *testing.T) {
 			testAcceptWaitTimeout,
 		)
 		sender.state = sendSending
+		sender.request = &models.TransferRequest{FileSize: uint64(len(reader.data))}
+		sender.setId("empty-send")
+		var reports []event.Event
+		sender.emitAppEvent = func(e event.Event) error {
+			reports = append(reports, e)
+			return nil
+		}
 
 		err := sender.sendData()
 
@@ -903,6 +922,8 @@ func TestSendData(t *testing.T) {
 		writeCalls, _, _, written := state.stats()
 		assert.Zero(t, writeCalls)
 		assert.Empty(t, written)
+		require.Len(t, reports, 2)
+		assertProgressReports(t, reports, "empty-send", TransferSend, 0, 0)
 	})
 
 	t.Run("rejects invalid state", func(t *testing.T) {
@@ -932,6 +953,7 @@ func TestSendData(t *testing.T) {
 			testAcceptWaitTimeout,
 		)
 		sender.state = sendSending
+		sender.request = &models.TransferRequest{FileSize: uint64(len(reader.data))}
 
 		err := sender.sendData()
 
@@ -953,6 +975,7 @@ func TestSendData(t *testing.T) {
 			testAcceptWaitTimeout,
 		)
 		sender.state = sendSending
+		sender.request = &models.TransferRequest{FileSize: uint64(len(reader.data))}
 
 		err := sender.sendData()
 

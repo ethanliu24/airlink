@@ -38,7 +38,8 @@ func TestCommandNoticeKeepsPromptInPlace(t *testing.T) {
 }
 
 func TestConsoleShowsOnlyFinalTransferOutcome(t *testing.T) {
-	console := newPromptConsole(io.Discard, io.Discard)
+	var terminal, output bytes.Buffer
+	console := newPromptConsole(&terminal, &output)
 	handle := console.eventHandler(nil)
 
 	timeout, err := event.NewEvent(transfer.TransferTimedOutEvtName, &transfer.TransferTimedOutPayload{
@@ -50,6 +51,7 @@ func TestConsoleShowsOnlyFinalTransferOutcome(t *testing.T) {
 
 	for _, result := range []*transfer.TransferFinishedPayload{
 		{TransferId: "test-timeout", Direction: transfer.TransferSend, Outcome: transfer.TransferTimedOut},
+		{TransferId: "test-send", Direction: transfer.TransferSend, Outcome: transfer.TransferSucceeded},
 		{TransferId: "test-trust", Direction: transfer.TransferReceive, Outcome: transfer.TransferSucceeded, WarningCode: transfer.TrustSaveFailedWarningCode},
 	} {
 		finished, err := event.NewEvent(transfer.TransferFinishedEvtName, result)
@@ -57,9 +59,54 @@ func TestConsoleShowsOnlyFinalTransferOutcome(t *testing.T) {
 		require.NoError(t, handle(finished))
 	}
 
-	require.Len(t, console.notices, 2)
-	require.Equal(t, "Transfer test-timeout (send) timed out.", (<-console.notices).message)
-	require.Equal(t, "Transfer test-trust (receive) completed. Could not save peer trust. You may be asked again.", (<-console.notices).message)
+	require.Len(t, console.notices, 3)
+	for _, want := range []string{
+		"Transfer test-timeout (send) timed out.",
+		"Transfer test-send (send) completed.",
+		"Transfer test-trust (receive) completed. Could not save peer trust. You may be asked again.",
+	} {
+		notice := <-console.notices
+		require.False(t, notice.command)
+		console.printNotice(notice, "Enter file path: ")
+		require.Equal(t, "\n"+want+"\nEnter file path: ", terminal.String())
+		require.Empty(t, output.String())
+		terminal.Reset()
+	}
+}
+
+func TestConsoleShowsTransferProgress(t *testing.T) {
+	var terminal, output bytes.Buffer
+	console := newPromptConsole(&terminal, &output)
+	handle := console.eventHandler(nil)
+
+	for _, tc := range []struct {
+		payload transfer.ProgressReportPayload
+		want    string
+	}{
+		{
+			payload: transfer.ProgressReportPayload{TransferId: "test-send", Direction: transfer.TransferSend, BytesProcessed: 25, TotalBytes: 100},
+			want:    "Transfer test-send (send) 25/100 bytes (25.0%)",
+		},
+		{
+			payload: transfer.ProgressReportPayload{TransferId: "empty", Direction: transfer.TransferReceive},
+			want:    "Transfer empty (receive) 0/0 bytes (100.0%)",
+		},
+		{
+			payload: transfer.ProgressReportPayload{TransferId: "test-receive", Direction: transfer.TransferReceive, BytesProcessed: 101, TotalBytes: 100},
+			want:    "Transfer test-receive (receive) 101/100 bytes (100.0%)",
+		},
+	} {
+		e, err := event.NewEvent(transfer.ProgressReportEvtName, &tc.payload)
+		require.NoError(t, err)
+		require.NoError(t, handle(e))
+		require.Len(t, console.notices, 1)
+		notice := <-console.notices
+		require.False(t, notice.command)
+		console.printNotice(notice, "Enter file path: ")
+		require.Equal(t, "\n"+tc.want+"\nEnter file path: ", terminal.String())
+		require.Empty(t, output.String())
+		terminal.Reset()
+	}
 }
 
 type promptOutput chan string

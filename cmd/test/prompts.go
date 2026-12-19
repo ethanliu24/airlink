@@ -179,6 +179,22 @@ func (c *promptConsole) eventHandler(n *node.P2PNode) event.EventHandlerFunc {
 				cancel: func() error { return n.CancelReceive(payload.TransferId) },
 			})
 
+		case transfer.ProgressReportEvtName:
+			payload, ok := e.Payload().(*transfer.ProgressReportPayload)
+			if !ok || payload == nil {
+				return errors.New("invalid transfer progress payload")
+			}
+
+			percent := 100.0
+			if payload.TotalBytes > 0 {
+				percent = min(100, float64(payload.BytesProcessed)/float64(payload.TotalBytes)*100)
+			}
+
+			return c.notify(terminalNotice{
+				message: fmt.Sprintf("Transfer %s (%s) %d/%d bytes (%.1f%%)",
+					payload.TransferId, payload.Direction, payload.BytesProcessed, payload.TotalBytes, percent),
+			})
+
 		case transfer.TransferFinishedEvtName:
 			payload, ok := e.Payload().(*transfer.TransferFinishedPayload)
 			if !ok || payload == nil {
@@ -230,7 +246,7 @@ func (c *promptConsole) showTransferOutcome(payload *transfer.TransferFinishedPa
 		message += " Could not save peer trust. You may be asked again."
 	}
 
-	return c.notify(terminalNotice{message: message, command: true})
+	return c.notify(terminalNotice{message: message})
 }
 
 func promptExpired(done <-chan struct{}) bool {
