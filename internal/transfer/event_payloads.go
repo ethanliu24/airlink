@@ -66,17 +66,26 @@ type TransferFinishedPayload struct {
 	WarningCode string
 }
 
-const SendTransferCompletedEvtName = moduleEventPrefix + "." + "SendTransferCompleted"
+const SendTransferCompletedEvtName = moduleEventPrefix + "." + "sendTransferCompleted"
 
 type SendTransferCompletedPayload struct {
 	TransferId TransferId
 	Result     TransferResult
 }
 
-const ReceiveTransferCompletedEvtName = moduleEventPrefix + "." + "ReceiveTransferCompleted"
+const ReceiveTransferCompletedEvtName = moduleEventPrefix + "." + "receiveTransferCompleted"
 
 type ReceiveTransferCompletedPayload struct {
 	TransferId TransferId
 	Result     TransferResult
 	Peer       *security.PeerIdentity
+}
+
+const ProgressReportEvtName = moduleEventPrefix + "." + "progressReport"
+
+type ProgressReportPayload struct {
+	TransferId     TransferId
+	Direction      TransferDirection
+	BytesProcessed int
+	TotalBytes     int
 }
