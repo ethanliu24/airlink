@@ -9,11 +9,10 @@ import (
 )
 
 type Manager struct {
-	publishCtx  context.Context
-	logger      *slog.Logger
-	bus         *bus
-	handler     *handler
-	knownEvents map[string]struct{}
+	publishCtx context.Context
+	logger     *slog.Logger
+	bus        *bus
+	handler    *handler
 
 	startOnce sync.Once
 	done      chan struct{}
@@ -53,13 +52,8 @@ func (m *Manager) listen() {
 			return
 		case event := <-m.bus.Events():
 			if err := m.handler.handleEvent(event); err != nil {
-				name := event.Name()
-				if _, known := m.knownEvents[name]; !known {
-					name = "unknown"
-				}
-
 				logging.Failure(m.logger, slog.LevelError, "Event handler failed",
-					"dispatch", "event_handler_failed", err, slog.String("event", name))
+					"dispatch", "event_handler_failed", err, slog.String("event", event.Name()))
 			}
 		}
 	}
@@ -81,18 +75,12 @@ func (m *Manager) CleanUp() {
 	<-m.done
 }
 
-func NewManager(publishCtx context.Context, logger *slog.Logger, eventNames ...string) *Manager {
-	knownEvents := make(map[string]struct{}, len(eventNames))
-	for _, name := range eventNames {
-		knownEvents[name] = struct{}{}
-	}
-
+func NewManager(publishCtx context.Context, logger *slog.Logger) *Manager {
 	return &Manager{
-		publishCtx:  publishCtx,
-		logger:      logging.Component(logger, "event"),
-		bus:         newBus(),
-		handler:     &handler{},
-		knownEvents: knownEvents,
-		done:        make(chan struct{}),
+		publishCtx: publishCtx,
+		logger:     logging.Component(logger, "event"),
+		bus:        newBus(),
+		handler:    &handler{},
+		done:       make(chan struct{}),
 	}
 }

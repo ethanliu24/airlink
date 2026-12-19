@@ -204,20 +204,11 @@ func newP2PNode(
 	nodeEventManager := event.NewManager(
 		runtimeCtx,
 		logger.With("manager_role", "node"),
-		transfer.SendTransferCompletedEvtName,
-		transfer.ReceiveTransferCompletedEvtName,
 	)
 
 	appEventManager := event.NewManager(
 		runtimeCtx,
 		logger.With("manager_role", "app"),
-		transfer.RequestTransferAcceptanceEvtName,
-		transfer.RequestDownloadDestinationEvtName,
-		transfer.ReceiveDuplicateFileNameEvtName,
-		transfer.TransferFinishedEvtName,
-		transfer.TransferTimedOutEvtName,
-		ReceivingUnavailableEvtName,
-		PeerTrustWarningEvtName,
 	)
 
 	quicTransport := &quic.Transport{Conn: udpConn}

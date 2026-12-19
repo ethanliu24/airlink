@@ -346,7 +346,7 @@ func TestFailedHandlerDoesNotStopDispatch(t *testing.T) {
 
 	var output bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&output, nil)).With("manager_role", "app")
-	manager := NewManager(context.Background(), logger, "known.failure")
+	manager := NewManager(context.Background(), logger)
 	delivered := make(chan struct{})
 
 	require.NoError(t, manager.RegisterEventHandler(func(e Event) error {
@@ -361,8 +361,8 @@ func TestFailedHandlerDoesNotStopDispatch(t *testing.T) {
 	manager.StartListening()
 	defer manager.CleanUp()
 
-	require.NoError(t, manager.EmitEvent(newTestEvent(t, "known.failure")))
-	require.NoError(t, manager.EmitEvent(newTestEvent(t, "private event name")))
+	require.NoError(t, manager.EmitEvent(newTestEvent(t, "first.failure")))
+	require.NoError(t, manager.EmitEvent(newTestEvent(t, "second.failure")))
 	require.NoError(t, manager.EmitEvent(newTestEvent(t, "next")))
 
 	select {
@@ -374,7 +374,7 @@ func TestFailedHandlerDoesNotStopDispatch(t *testing.T) {
 	manager.CleanUp()
 
 	decoder := json.NewDecoder(&output)
-	for _, name := range []string{"known.failure", "unknown"} {
+	for _, name := range []string{"first.failure", "second.failure"} {
 		var record map[string]any
 		require.NoError(t, decoder.Decode(&record))
 		assert.Equal(t, "ERROR", record["level"])

@@ -158,7 +158,7 @@ func TestEventCleanupWithIdlePrompt(t *testing.T) {
 		close(consoleDone)
 	}()
 
-	manager := event.NewManager(context.Background(), nil, "decision")
+	manager := event.NewManager(context.Background(), nil)
 	require.NoError(t, manager.RegisterEventHandler(func(event.Event) error {
 		return console.enqueue(promptRequest{question: "Approve transfer?"})
 	}))
