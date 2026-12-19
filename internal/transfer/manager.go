@@ -37,7 +37,7 @@ type Manager struct {
 	generateID    generateIdTransferFunc
 }
 
-func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename string) (TransferId, error) {
+func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename string, onComplete func(error)) (TransferId, error) {
 	if err := setupCtx.Err(); err != nil {
 		_ = stream.Close()
 		return "", err
@@ -72,9 +72,13 @@ func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename
 	go func() {
 		defer m.workers.Done()
 
-		result := transfer.run()
+		result := transfer.run().(*SendResult)
 		m.unregister(id)
 		cancel()
+
+		if onComplete != nil {
+			onComplete(result.Err)
+		}
 
 		m.emitTransferCompletedEvent(
 			SendTransferCompletedEvtName,

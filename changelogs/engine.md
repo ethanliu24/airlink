@@ -33,6 +33,7 @@
 - Support concurrent transfers with independent transfer IDs.
 - Expose transfer progress and final outcomes through application events.
 - Support cancellation and timeouts for transfers.
+- Close outgoing connections when transfers finish.
 
 #### 🛠️ Protocol and Configuration
 

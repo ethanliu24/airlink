@@ -257,12 +257,19 @@ func TestManagerSend(t *testing.T) {
 			},
 		}
 
-		gotID, err := manager.Send(context.Background(), stream, filename)
+		completion := make(chan error, 1)
+		gotID, err := manager.Send(context.Background(), stream, filename, func(err error) {
+			assert.EqualValues(t, 1, streamCloseCount.Load())
+			assert.EqualValues(t, 1, readerCloseCount.Load())
+			completion <- err
+		})
 
 		require.NoError(t, err)
 		assert.Equal(t, id, string(gotID))
 
 		completed := waitForReceiveEvent(t, nodeEvents)
+		require.Len(t, completion, 1)
+		require.NoError(t, <-completion)
 		assert.Equal(t, SendTransferCompletedEvtName, completed.Name())
 		assert.Equal(t, &SendTransferCompletedPayload{
 			TransferId: gotID,
@@ -329,11 +336,15 @@ func TestManagerSend(t *testing.T) {
 			},
 		}
 
-		id, err := manager.Send(context.Background(), stream, "test.txt")
+		completion := make(chan error, 1)
+		id, err := manager.Send(context.Background(), stream, "test.txt", func(err error) {
+			completion <- err
+		})
 
 		require.ErrorIs(t, err, expectedErr)
 		assert.Empty(t, id)
 		assert.Zero(t, generateIDCalls.Load())
+		assert.Empty(t, completion)
 
 		waitForManagerChannel(t, streamClosed, "stream")
 		assert.EqualValues(t, 1, streamCloseCount.Load())
@@ -392,7 +403,7 @@ func TestManagerSend(t *testing.T) {
 			},
 		}
 
-		id, err := manager.Send(context.Background(), stream, "test.txt")
+		id, err := manager.Send(context.Background(), stream, "test.txt", nil)
 
 		require.ErrorIs(t, err, generateErr)
 		require.ErrorContains(t, err, "register send transfer")
@@ -440,7 +451,7 @@ func TestManagerSend(t *testing.T) {
 			generateID: func() (string, error) { return "unused-id", nil },
 		}
 
-		id, err := manager.Send(ctx, stream, "test.txt")
+		id, err := manager.Send(ctx, stream, "test.txt", nil)
 		require.ErrorIs(t, err, context.Canceled)
 		require.Empty(t, id)
 		require.Empty(t, manager.transfers)
@@ -690,12 +701,17 @@ func TestManagerCancelSend(t *testing.T) {
 				},
 			}
 
-			id, err := manager.Send(context.Background(), stream, "hello.txt")
+			completion := make(chan error, 1)
+			id, err := manager.Send(context.Background(), stream, "hello.txt", func(err error) {
+				completion <- err
+			})
 			require.NoError(t, err)
 			waitForManagerChannel(t, blocked, "blocked send")
 			require.NoError(t, manager.CancelSend(id))
 
 			completed := waitForReceiveEvent(t, nodeEvents)
+			require.Len(t, completion, 1)
+			require.ErrorIs(t, <-completion, context.Canceled)
 			require.Equal(t, SendTransferCompletedEvtName, completed.Name())
 			payload := completed.Payload().(*SendTransferCompletedPayload)
 			require.Equal(t, id, payload.TransferId)
@@ -761,7 +777,7 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 				nil,
 			)
 
-			id, err := manager.Send(context.Background(), stream, "test.txt")
+			id, err := manager.Send(context.Background(), stream, "test.txt", nil)
 			require.NoError(t, err)
 
 			completed := waitForReceiveEvent(t, nodeEvents)
