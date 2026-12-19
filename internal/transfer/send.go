@@ -306,7 +306,7 @@ func (s *send) calculateChecksum(size int64) ([]byte, error) {
 	if _, err := s.reader.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	
+
 	return hash.Sum(nil), nil
 }
 

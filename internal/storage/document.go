@@ -128,7 +128,7 @@ func (d *Document[T]) write(data *T, mode file.WriterCommitMode) error {
 			return err
 		}
 	}
-	
+
 	if err := d.runValidateHook(data); err != nil {
 		return err
 	}

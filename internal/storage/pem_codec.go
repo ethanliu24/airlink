@@ -44,6 +44,6 @@ func (PEMCodec) Decode(r io.Reader) (*pem.Block, error) {
 	if block == nil || len(bytes.TrimSpace(rest)) != 0 {
 		return nil, errors.New("decode PEM document: invalid block or trailing data")
 	}
-	
+
 	return block, nil
 }

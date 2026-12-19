@@ -77,7 +77,7 @@ func TestIdentityTLSConfig(t *testing.T) {
 
 	if leaf.Subject.CommonName != metadata.SecuritySubjectName {
 		t.Errorf("expected subject %q, got %q",
-		metadata.SecuritySubjectName, leaf.Subject.CommonName)
+			metadata.SecuritySubjectName, leaf.Subject.CommonName)
 	}
 
 	// Verify the certificate fingerprint matches the identity.
