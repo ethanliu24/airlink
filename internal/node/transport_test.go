@@ -88,6 +88,21 @@ func newLoopbackTestNode(t *testing.T, handler event.EventHandlerFunc) *P2PNode 
 	return node
 }
 
+func assertNodeProgress(t *testing.T, reports []*transfer.ProgressReportPayload, id transfer.TransferId, direction transfer.TransferDirection, total uint64) {
+	t.Helper()
+	require.GreaterOrEqual(t, len(reports), 2)
+	var previous uint64
+	for _, report := range reports {
+		require.Equal(t, id, report.TransferId)
+		require.Equal(t, direction, report.Direction)
+		require.Equal(t, total, report.TotalBytes)
+		require.GreaterOrEqual(t, report.BytesProcessed, previous)
+		previous = report.BytesProcessed
+	}
+	require.Zero(t, reports[0].BytesProcessed)
+	require.Equal(t, total, previous)
+}
+
 func TestTrustedPeerReceiveApproval(t *testing.T) {
 	t.Parallel()
 
@@ -140,7 +155,19 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 		data, err := os.ReadFile(destination)
 		return err == nil && string(data) == "hello"
 	}, nodeTestTimeout, time.Millisecond)
-	require.Equal(t, transfer.TransferSucceeded, nextTransferOutcome(t, receiveEvents).Outcome)
+	var progress []*transfer.ProgressReportPayload
+	for {
+		e := nextAppEvent(t, receiveEvents)
+		if e.Name() == transfer.ProgressReportEvtName {
+			progress = append(progress, e.Payload().(*transfer.ProgressReportPayload))
+			continue
+		}
+		require.Equal(t, transfer.TransferFinishedEvtName, e.Name())
+		finished := e.Payload().(*transfer.TransferFinishedPayload)
+		require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
+		assertNodeProgress(t, progress, finished.TransferId, transfer.TransferReceive, 5)
+		break
+	}
 
 	require.NoError(t, receiver.UpdateSettings(func(settings *documents.SettingsDocument) error {
 		settings.AutoAcceptTrustedPeers = false
@@ -306,17 +333,28 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 
 	requests := make(chan event.Event, 4)
 	received := make(chan event.Event, 2)
+	receiveProgress := make(map[transfer.TransferId][]*transfer.ProgressReportPayload)
 	receiver := newLoopbackTestNode(t, func(e event.Event) error {
-		if e.Name() == transfer.TransferFinishedEvtName {
+		switch e.Name() {
+		case transfer.ProgressReportEvtName:
+			payload := e.Payload().(*transfer.ProgressReportPayload)
+			receiveProgress[payload.TransferId] = append(receiveProgress[payload.TransferId], payload)
+		case transfer.TransferFinishedEvtName:
 			received <- e
-		} else {
+		default:
 			requests <- e
 		}
 		return nil
 	})
 	sent := make(chan event.Event, 2)
+	sendProgress := make(map[transfer.TransferId][]*transfer.ProgressReportPayload)
 	sender := newLoopbackTestNode(t, func(e event.Event) error {
-		sent <- e
+		if e.Name() == transfer.ProgressReportEvtName {
+			payload := e.Payload().(*transfer.ProgressReportPayload)
+			sendProgress[payload.TransferId] = append(sendProgress[payload.TransferId], payload)
+		} else {
+			sent <- e
+		}
 		return nil
 	})
 
@@ -379,22 +417,36 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 		}
 	}
 
+	finishedSendIDs := make([]transfer.TransferId, 0, 2)
+	finishedReceiveIDs := make([]transfer.TransferId, 0, 2)
 	for range 2 {
 		finished := nextTransferOutcome(t, sent)
 		require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
 		require.Equal(t, transfer.TransferSend, finished.Direction)
 		require.Contains(t, ids, finished.TransferId)
+		finishedSendIDs = append(finishedSendIDs, finished.TransferId)
 		delete(ids, finished.TransferId)
 
 		finished = nextTransferOutcome(t, received)
 		require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
 		require.Equal(t, transfer.TransferReceive, finished.Direction)
+		finishedReceiveIDs = append(finishedReceiveIDs, finished.TransferId)
 	}
 
 	sender.appEventManager.CleanUp()
 	receiver.appEventManager.CleanUp()
 	require.Empty(t, sent)
 	require.Empty(t, received)
+	require.Empty(t, requests)
+	require.Len(t, sendProgress, 2)
+	require.Len(t, receiveProgress, 2)
+	require.ElementsMatch(t, approvals, finishedReceiveIDs)
+	for _, id := range finishedSendIDs {
+		assertNodeProgress(t, sendProgress[id], id, transfer.TransferSend, 5)
+	}
+	for _, id := range finishedReceiveIDs {
+		assertNodeProgress(t, receiveProgress[id], id, transfer.TransferReceive, 5)
+	}
 }
 
 func TestCanceledReceivePublishesOutcomeWithoutTimeoutAdvisory(t *testing.T) {

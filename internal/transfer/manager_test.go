@@ -233,6 +233,7 @@ func TestManagerSend(t *testing.T) {
 		}
 
 		nodeEvents := make(chan event.Event, 2)
+		var progressEvents []event.Event
 		manager := &Manager{
 			transfers:  make(map[string]transfer),
 			ctx:        context.Background(),
@@ -244,6 +245,10 @@ func TestManagerSend(t *testing.T) {
 			},
 			generateID: func() (string, error) {
 				return id, nil
+			},
+			emitAppEvent: func(e event.Event) error {
+				progressEvents = append(progressEvents, e)
+				return nil
 			},
 			emitNodeEvent: func(e event.Event) error {
 				nodeEvents <- e
@@ -262,6 +267,7 @@ func TestManagerSend(t *testing.T) {
 			TransferId: gotID,
 			Result:     &SendResult{Accepted: true},
 		}, completed.Payload())
+		assertProgressReports(t, progressEvents, gotID, TransferSend, uint64(len(data)), uint64(len(data)))
 		assert.Empty(t, nodeEvents)
 		_, registered := manager.getTransfer(id)
 		require.False(t, registered)
@@ -647,19 +653,22 @@ func TestManagerCancelSend(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			reader := newSendTestReader("hello.txt", []byte("hello"))
+			data := bytes.Repeat([]byte("x"), metadata.TransferSendBufferBytes+1)
+			reader := newSendTestReader("hello.txt", data)
 			stream, state := newSendTestStream()
 			state.readStarted = make(chan struct{})
 			state.blockRead = !sending
 			blocked := state.readStarted
 			if sending {
 				state.readFrom = newSendTestResponseReader(t, &models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true})
-				state.blockWriteAfterRead = true
+				// The request uses two writes, followed by the first file chunk.
+				state.blockWriteAt = 4
 				state.writeStarted = make(chan struct{})
 				blocked = state.writeStarted
 			}
 
 			nodeEvents := make(chan event.Event, 2)
+			var progressEvents []event.Event
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			manager := &Manager{
@@ -670,6 +679,10 @@ func TestManagerCancelSend(t *testing.T) {
 					return reader, nil
 				},
 				generateID: generateTransferId,
+				emitAppEvent: func(e event.Event) error {
+					progressEvents = append(progressEvents, e)
+					return nil
+				},
 				emitNodeEvent: func(e event.Event) error {
 					nodeEvents <- e
 					return nil
@@ -691,6 +704,11 @@ func TestManagerCancelSend(t *testing.T) {
 			require.NoError(t, ctx.Err())
 			require.Error(t, manager.CancelSend(id))
 			require.Empty(t, nodeEvents)
+			if sending {
+				assertProgressReports(t, progressEvents, id, TransferSend, uint64(len(data)), uint64(metadata.TransferSendBufferBytes))
+			} else {
+				assert.Empty(t, progressEvents)
+			}
 
 			_, abortCalls, closeCalls, _ := state.stats()
 			require.Equal(t, 1, abortCalls)
@@ -720,13 +738,17 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 			}
 			stream := &mockStream{readFunc: response.Read, writeFunc: io.Discard.Write}
 			nodeEvents := make(chan event.Event, 2)
+			var progressEvents []event.Event
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			manager := NewManager(
 				testAddr(),
 				testSenderName,
 				newMockReader,
-				func(event.Event) error { return nil },
+				func(e event.Event) error {
+					progressEvents = append(progressEvents, e)
+					return nil
+				},
 				func(e event.Event) error {
 					nodeEvents <- e
 					return nil
@@ -761,6 +783,7 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 				assert.Equal(t, rejectReason, *result.RejectReason)
 			}
 			assert.Empty(t, nodeEvents)
+			assert.Empty(t, progressEvents)
 		})
 	}
 }
@@ -816,6 +839,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			stream, streamClosed, _ := newReceiveTestStream(incoming.Read, io.Discard.Write)
 			appEvents := make(chan event.Event, 4)
 			nodeEvents := make(chan event.Event, 2)
+			var progressEvents []event.Event
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
@@ -825,7 +849,11 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				testSenderName,
 				newMockReader,
 				func(e event.Event) error {
-					appEvents <- e
+					if e.Name() == ProgressReportEvtName {
+						progressEvents = append(progressEvents, e)
+					} else {
+						appEvents <- e
+					}
 					return nil
 				},
 				func(e event.Event) error {
@@ -905,6 +933,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			if tc.duplicate != "" {
 				duplicateEvent := waitForReceiveEvent(t, appEvents)
 				require.Equal(t, ReceiveDuplicateFileNameEvtName, duplicateEvent.Name())
+				assertProgressReports(t, progressEvents, id, TransferReceive, request.FileSize, uint64(len(tc.data)))
 				assert.Equal(t, &ReceiveDuplicateFileNamePayload{
 					TransferId: id, DestinationPath: destination, Done: started.(*receive).ctx.Done(),
 				}, duplicateEvent.Payload())
@@ -960,6 +989,11 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			}
 			assert.Empty(t, nodeEvents)
 			assert.Empty(t, appEvents)
+			if tc.accepted && !tc.invalidDefaultDir {
+				assertProgressReports(t, progressEvents, id, TransferReceive, request.FileSize, uint64(len(tc.data)))
+			} else {
+				assert.Empty(t, progressEvents)
+			}
 		})
 	}
 }

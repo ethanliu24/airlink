@@ -1261,7 +1261,12 @@ func TestReceiveData(t *testing.T) {
 				data := bytes.Repeat([]byte("x"), testCase.size)
 				incoming := bytes.NewReader(data)
 				stream, _, _ := newReceiveTestStream(incoming.Read, nil)
-				transfer := newReceiveTestTransfer(stream)
+				var reports []event.Event
+				transfer := newReceiveTestTransfer(stream, func(e event.Event) error {
+					reports = append(reports, e)
+					return errors.New("progress publishing failed")
+				})
+				transfer.setId("receive-data")
 				transfer.state = receiveReceiving
 				transfer.request = &models.TransferRequest{FileSize: uint64(len(data))}
 
@@ -1277,6 +1282,7 @@ func TestReceiveData(t *testing.T) {
 				assert.Equal(t, string(data), writer.data)
 				assert.Equal(t, []string{"close", "commit"}, writer.calls)
 				assert.Equal(t, []file.WriterCommitMode{file.WriteCommitRaise}, writer.commitModes)
+				assertProgressReports(t, reports, "receive-data", TransferReceive, uint64(len(data)), uint64(len(data)))
 			})
 		}
 	})
@@ -1337,14 +1343,20 @@ func TestReceiveData(t *testing.T) {
 			nil,
 		)
 
-		transfer := newReceiveTestTransfer(stream)
+		var reports []event.Event
+		transfer := newReceiveTestTransfer(stream, func(e event.Event) error {
+			reports = append(reports, e)
+			return nil
+		})
+		transfer.setId("interrupted-receive")
 		transfer.state = receiveReceiving
-		transfer.request = &models.TransferRequest{FileSize: 5}
+		transfer.request = &models.TransferRequest{FileSize: 10}
 
 		n, err := transfer.receiveData()
 
 		require.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, 5, n)
+		assertProgressReports(t, reports, "interrupted-receive", TransferReceive, 10, 5)
 	})
 
 	t.Run("commits writer after receiving data", func(t *testing.T) {
@@ -1545,8 +1557,8 @@ func TestReceiveData(t *testing.T) {
 			t.Run(string(policy), func(t *testing.T) {
 				data := "hello"
 				stream, _, _ := newReceiveTestStream(bytes.NewReader([]byte(data)).Read, nil)
-				transfer := newReceiveTestTransfer(stream, func(event.Event) error {
-					t.Fatal("unexpected duplicate prompt")
+				transfer := newReceiveTestTransfer(stream, func(e event.Event) error {
+					require.Equal(t, ProgressReportEvtName, e.Name())
 					return nil
 				})
 				transfer.state = receiveReceiving
@@ -1575,8 +1587,10 @@ func TestReceiveData(t *testing.T) {
 		defer cancel()
 		transfer := newReceiveTestTransferWithContext(
 			stream,
-			event.EmitEventFunc(func(event.Event) error {
-				cancel()
+			event.EmitEventFunc(func(e event.Event) error {
+				if e.Name() == ReceiveDuplicateFileNameEvtName {
+					cancel()
+				}
 				return nil
 			}),
 			ctx,
@@ -1723,7 +1737,12 @@ func TestReceiveData(t *testing.T) {
 
 		stream, _, _ := newReceiveTestStream(incoming.Read, nil)
 
-		transfer := newReceiveTestTransfer(stream)
+		var reports []event.Event
+		transfer := newReceiveTestTransfer(stream, func(e event.Event) error {
+			reports = append(reports, e)
+			return nil
+		})
+		transfer.setId("short-write")
 		transfer.state = receiveReceiving
 		transfer.request = &models.TransferRequest{
 			FileSize: uint64(len(data)),
@@ -1744,6 +1763,7 @@ func TestReceiveData(t *testing.T) {
 		assert.Equal(t, len(data)-1, n)
 		assert.Equal(t, data[:len(data)-1], writer.data)
 		assert.Equal(t, []string{"abort"}, writer.calls)
+		assertProgressReports(t, reports, "short-write", TransferReceive, uint64(len(data)), uint64(len(data)-1))
 	})
 }
 
