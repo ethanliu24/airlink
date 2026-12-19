@@ -29,6 +29,8 @@ See the [local transfer harness guide](docs/local-transfer-harness.md) for setup
 
 See the [logging and reporting guide](docs/logging.md) for errors, events, user feedback, and diagnostics.
 
+See the [node lifecycle guide](docs/node-lifecycle.md) for startup, resource ownership, and shutdown behavior.
+
 ## Testing
 
 ```

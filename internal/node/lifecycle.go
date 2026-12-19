@@ -9,8 +9,9 @@ import (
 )
 
 var (
-	ErrNodeClosed  = errors.New("node is closed")
-	ErrNodeStarted = errors.New("node is already started")
+	ErrNodeClosed     = errors.New("node is closed")
+	ErrNodeStarted    = errors.New("node is already started")
+	ErrNodeNotStarted = errors.New("node has not started")
 )
 
 func (n *P2PNode) Start() error {
@@ -53,7 +54,7 @@ func (n *P2PNode) Start() error {
 		if n.pendingVisibility != nil && n.pendingVisibility != previousVisibility {
 			visible = *n.pendingVisibility
 		}
-		
+
 		n.pendingVisibility = nil
 		err = n.setAdvertising(visible)
 	}
@@ -90,30 +91,29 @@ func (n *P2PNode) Cleanup() {
 		n.closing = true
 		n.listening = false
 		n.cancelRuntime()
-		n.transferManager.StopAdmitting()
+		n.transferManager.CleanUp()
 		if n.cancelPeerDiscovery != nil {
 			n.cancelPeerDiscovery()
 		}
 		n.lifecycleMu.Unlock()
 
+		n.sender.CleanUp()
+		n.receiver.CleanUp()
+
 		n.discoveryOps.Lock()
 		discoveryErr := n.peerManager.Stop()
 		n.discoveryOps.Unlock()
 
-		n.transferManager.CleanUp()
-		n.sender.CleanUp()
-		n.receiver.CleanUp()
+		n.workers.Wait()
+		n.transferManager.Wait()
+		n.nodeEventManager.CleanUp()
+		n.appEventManager.CleanUp()
 
 		transportErr := n.transport.Close()
 		var socketErr error
 		if n.transport.Conn.LocalAddr() != nil {
 			socketErr = n.transport.Conn.Close()
 		}
-
-		n.workers.Wait()
-		n.transferManager.Wait()
-		n.nodeEventManager.CleanUp()
-		n.appEventManager.CleanUp()
 
 		failures := []struct {
 			code string

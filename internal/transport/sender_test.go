@@ -585,7 +585,7 @@ func TestSendClosesCompletedConnection(t *testing.T) {
 		{name: "success"},
 		{name: "failure", err: errors.New("transfer failed")},
 		{name: "canceled", err: context.Canceled, code: ConnectionCancelCode},
-		{name: "sender cleanup happened first", err: context.Canceled, cleanupFirst: true},
+		{name: "sender cleanup happened first", err: context.Canceled, code: ConnectionCancelCode, cleanupFirst: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -849,8 +849,8 @@ func TestCleanup(t *testing.T) {
 			closedConnections = append(closedConnections, "conn1")
 			mu.Unlock()
 
-			assert.Equal(t, quic.ApplicationErrorCode(0), code)
-			assert.Equal(t, "sender connection closed gracefully", msg)
+			assert.Equal(t, ConnectionCancelCode, code)
+			assert.Equal(t, "sender shutting down", msg)
 
 			return nil
 		},
@@ -865,8 +865,8 @@ func TestCleanup(t *testing.T) {
 			closedConnections = append(closedConnections, "conn2")
 			mu.Unlock()
 
-			assert.Equal(t, quic.ApplicationErrorCode(0), code)
-			assert.Equal(t, "sender connection closed gracefully", msg)
+			assert.Equal(t, ConnectionCancelCode, code)
+			assert.Equal(t, "sender shutting down", msg)
 
 			return nil
 		},

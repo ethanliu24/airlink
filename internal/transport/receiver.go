@@ -97,7 +97,7 @@ func (r *receiver) startWorker(work func()) bool {
 }
 
 func (r *receiver) handleConnection(ctx context.Context, conn Conn, peer *security.PeerIdentity) {
-	defer r.closeConnection(conn, "receiver connection closed normally")
+	defer r.closeConnection(ctx, conn, "receiver connection closed normally")
 
 	for {
 		stream, err := conn.AcceptStream(ctx)
@@ -151,14 +151,19 @@ func (r *receiver) trackConnection(conn Conn) bool {
 	return true
 }
 
-func (r *receiver) closeConnection(conn Conn, reason string) {
+func (r *receiver) closeConnection(ctx context.Context, conn Conn, reason string) {
 	r.mu.Lock()
 	_, tracked := r.conns[conn]
 	delete(r.conns, conn)
 	r.mu.Unlock()
 
 	if tracked {
-		r.logCloseError("connection_close_failed", conn.CloseWithError(0, reason))
+		code := quic.ApplicationErrorCode(0)
+		if ctx.Err() != nil {
+			code = ConnectionCancelCode
+			reason = "receiver tearing down"
+		}
+		r.logCloseError("connection_close_failed", conn.CloseWithError(code, reason))
 	}
 }
 
@@ -171,7 +176,7 @@ func (r *receiver) receiveLoop(ctx context.Context, listener Listener) {
 		}
 
 		if !r.trackConnection(conn) {
-			r.logCloseError("connection_close_failed", conn.CloseWithError(1, "receiver tearing down"))
+			r.logCloseError("connection_close_failed", conn.CloseWithError(ConnectionCancelCode, "receiver tearing down"))
 			return
 		}
 
@@ -180,7 +185,7 @@ func (r *receiver) receiveLoop(ctx context.Context, listener Listener) {
 			logging.Failure(r.logger, slog.LevelDebug, "Peer authentication failed",
 				"authenticate_peer", "authentication_failed", err)
 
-			r.closeConnection(conn, "peer identity exchange failed")
+			r.closeConnection(ctx, conn, "peer identity exchange failed")
 			continue
 		}
 
@@ -189,7 +194,7 @@ func (r *receiver) receiveLoop(ctx context.Context, listener Listener) {
 				r.reportTrustError(peer, err)
 			}
 
-			r.closeConnection(conn, "peer trust check failed")
+			r.closeConnection(ctx, conn, "peer trust check failed")
 			continue
 		}
 
@@ -277,7 +282,7 @@ func (r *receiver) CleanUp() {
 	}
 
 	for conn := range conns {
-		r.logCloseError("connection_close_failed", conn.CloseWithError(1, "receiver tearing down"))
+		r.logCloseError("connection_close_failed", conn.CloseWithError(ConnectionCancelCode, "receiver tearing down"))
 	}
 
 	r.workers.Wait()

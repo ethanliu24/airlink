@@ -2,8 +2,10 @@ package node
 
 import (
 	"airlink/internal/discovery"
+	"airlink/internal/file"
 	"airlink/internal/metadata"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -36,6 +38,45 @@ func TestP2PNodeStart(t *testing.T) {
 
 		require.NotNil(t, node.appEventManager)
 	})
+}
+
+func TestNodeLifecycleReleasesSocketForNewNode(t *testing.T) {
+	t.Parallel()
+
+	profileDir := t.TempDir()
+	addr := &net.UDPAddr{IP: net.ParseIP(nodeTestIP)}
+	var id NodeId
+
+	for range 3 {
+		docs, err := openDocumentsIn(profileDir, "file")
+		require.NoError(t, err)
+		n, err := newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newNoopMDNSDiscovery, nil)
+		if errors.Is(err, os.ErrPermission) {
+			t.Skipf("loopback UDP unavailable: %v", err)
+		}
+		require.NoError(t, err)
+		t.Cleanup(n.Cleanup)
+
+		if id == "" {
+			id = n.NodeID()
+		}
+		require.Equal(t, id, n.NodeID())
+		addr = n.addr.(*net.UDPAddr)
+
+		_, err = n.SendFile(id, addr, "unused.txt")
+		require.ErrorIs(t, err, ErrNodeNotStarted)
+		require.NoError(t, n.Start())
+		n.Cleanup()
+		n.Cleanup()
+		require.ErrorIs(t, n.Start(), ErrNodeClosed)
+		_, err = n.SendFile(id, addr, "unused.txt")
+		require.ErrorIs(t, err, ErrNodeClosed)
+	}
+
+	// The last node also releases the address before Cleanup returns.
+	socket, err := net.ListenUDP("udp", addr)
+	require.NoError(t, err)
+	require.NoError(t, socket.Close())
 }
 
 func TestP2PNodeCleanupLogsFailureAfterCleanup(t *testing.T) {
