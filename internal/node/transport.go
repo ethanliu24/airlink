@@ -13,6 +13,11 @@ func (n *P2PNode) SendFile(expectedPeerID NodeId, receiverAddr *net.UDPAddr, fil
 		return "", ErrNodeClosed
 	}
 
+	if !n.started {
+		n.lifecycleMu.Unlock()
+		return "", ErrNodeNotStarted
+	}
+
 	n.workers.Add(1)
 	n.lifecycleMu.Unlock()
 	defer n.workers.Done()

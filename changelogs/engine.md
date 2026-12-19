@@ -11,6 +11,7 @@
 - Support network visibility settings.
 - Expose node APIs for settings, peer discovery, and transfer decisions.
 - Clean up active transfers, connections, and discovery on node shutdown.
+- Wait for transfer and discovery workers before releasing the node's UDP socket.
 
 #### 🔐 Identity and Security
 

@@ -132,7 +132,7 @@ func (s *sender) Send(
 	}
 
 	if err := s.track(conn); err != nil {
-		_ = conn.CloseWithError(0, "sender connection closed gracefully")
+		_ = conn.CloseWithError(ConnectionCancelCode, "sender shutting down")
 		return "", fmt.Errorf("sender closed: %w", err)
 	}
 
@@ -188,7 +188,7 @@ func (s *sender) CleanUp() {
 		s.mu.Unlock()
 
 		for conn := range conns {
-			err := conn.CloseWithError(0, "sender connection closed gracefully")
+			err := conn.CloseWithError(ConnectionCancelCode, "sender shutting down")
 			if err != nil {
 				logging.Failure(s.logger, slog.LevelWarn, "Could not close sender connection",
 					"cleanup", "connection_close_failed", err)

@@ -1214,6 +1214,31 @@ func TestReceiveSendResponse(t *testing.T) {
 func TestReceiveData(t *testing.T) {
 	t.Parallel()
 
+	t.Run("cancellation before commit aborts verified staging file", func(t *testing.T) {
+		t.Parallel()
+
+		data := []byte("hello")
+		stream, _, _ := newReceiveTestStream(bytes.NewReader(data).Read, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		transfer := newReceiveTestTransferWithContext(stream, func(e event.Event) error {
+			if e.Name() == ProgressReportEvtName && e.Payload().(*ProgressReportPayload).BytesProcessed == uint64(len(data)) {
+				cancel()
+			}
+			return nil
+		}, ctx, cancel, receiveStateTestTimeout)
+		transfer.state = receiveReceiving
+		transfer.request = &models.TransferRequest{FileSize: uint64(len(data)), Sha256: testChecksum(data)}
+		writer := &mockWriter{}
+		transfer.openWriter = func(string) (file.Writer, error) { return writer, nil }
+
+		n, err := transfer.receiveData()
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, len(data), n)
+		assert.Equal(t, []string{"close", "abort"}, writer.calls)
+		assert.Empty(t, writer.commitModes)
+	})
+
 	t.Run("receives data", func(t *testing.T) {
 		t.Parallel()
 

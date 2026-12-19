@@ -315,13 +315,6 @@ func (m *Manager) CleanUp() {
 	m.cancel()
 }
 
-func (m *Manager) StopAdmitting() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	m.closing = true
-}
-
 // Wait waits for admitted transfers after CleanUp closes worker admission.
 func (m *Manager) Wait() {
 	m.workers.Wait()

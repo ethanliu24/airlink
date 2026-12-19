@@ -464,6 +464,10 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 		)
 	}
 
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+
 	writer, err := r.openWriter(r.destinationPath)
 	if err != nil {
 		return 0, err
@@ -551,6 +555,10 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 
 	err = writer.Close()
 	if err != nil {
+		return totalBytesWrote, err
+	}
+
+	if err := r.ctx.Err(); err != nil {
 		return totalBytesWrote, err
 	}
 

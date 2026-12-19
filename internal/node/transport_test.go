@@ -308,6 +308,7 @@ func TestSendFileReturnsStreamAndRegistrationErrors(t *testing.T) {
 				func(*security.PeerIdentity) error { return nil },
 				sender.logger,
 			)
+			require.NoError(t, sender.Start())
 
 			id, err := sender.SendFile(peer.nodeId, peer.addr.(*net.UDPAddr), "unused.txt")
 			require.Empty(t, id)
