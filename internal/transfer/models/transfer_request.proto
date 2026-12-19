@@ -19,4 +19,5 @@ message TransferRequest {
 	string sender_name = 10;
 	string engine_name = 11;
 	string engine_version = 12;
+	bytes sha256 = 13;
 }

@@ -449,6 +449,101 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 	}
 }
 
+func TestTransferRejectsSourceChangedAfterChecksum(t *testing.T) {
+	t.Parallel()
+
+	received := make(chan event.Event, 4)
+	receiver := newLoopbackTestNode(t, func(e event.Event) error {
+		if e.Name() != transfer.ProgressReportEvtName {
+			received <- e
+		}
+		return nil
+	})
+	sent := make(chan event.Event, 4)
+	sender := newLoopbackTestNode(t, func(e event.Event) error {
+		if e.Name() != transfer.ProgressReportEvtName {
+			sent <- e
+		}
+		return nil
+	})
+
+	source := filepath.Join(t.TempDir(), "source.txt")
+	destination := filepath.Join(t.TempDir(), "received.txt")
+	require.NoError(t, os.WriteFile(source, []byte("hello"), 0600))
+	id, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), source)
+	require.NoError(t, err)
+
+	request := nextAppEvent(t, received)
+	require.Equal(t, transfer.RequestTransferAcceptanceEvtName, request.Name())
+	approval := request.Payload().(*transfer.RequestTransferAcceptancePayload)
+	// Keep the size and open file unchanged while altering the contents.
+	require.NoError(t, os.WriteFile(source, []byte("world"), 0600))
+	require.NoError(t, receiver.SubmitTransferAcceptDecision(approval.TransferId, transfer.TransferAccept))
+
+	destinationRequest := nextAppEvent(t, received)
+	require.Equal(t, transfer.RequestDownloadDestinationEvtName, destinationRequest.Name())
+	require.NoError(t, receiver.SubmitDownloadDestination(approval.TransferId, destination))
+
+	receiveOutcome := nextTransferOutcome(t, received)
+	require.Equal(t, approval.TransferId, receiveOutcome.TransferId)
+	require.Equal(t, transfer.TransferFailed, receiveOutcome.Outcome)
+	require.NoFileExists(t, destination)
+
+	sendOutcome := nextTransferOutcome(t, sent)
+	require.Equal(t, id, sendOutcome.TransferId)
+	require.Equal(t, transfer.TransferFailed, sendOutcome.Outcome)
+}
+
+func TestSendWaitsForReceiverCommit(t *testing.T) {
+	t.Parallel()
+
+	received := make(chan event.Event, 4)
+	receiver := newLoopbackTestNode(t, func(e event.Event) error {
+		if e.Name() != transfer.ProgressReportEvtName {
+			received <- e
+		}
+		return nil
+	})
+	sent := make(chan event.Event, 4)
+	sender := newLoopbackTestNode(t, func(e event.Event) error {
+		if e.Name() != transfer.ProgressReportEvtName {
+			sent <- e
+		}
+		return nil
+	})
+
+	source := filepath.Join(t.TempDir(), "source.txt")
+	destination := filepath.Join(t.TempDir(), "received.txt")
+	require.NoError(t, os.WriteFile(source, []byte("hello"), 0600))
+	require.NoError(t, os.WriteFile(destination, []byte("existing"), 0600))
+	id, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), source)
+	require.NoError(t, err)
+
+	request := nextAppEvent(t, received)
+	require.Equal(t, transfer.RequestTransferAcceptanceEvtName, request.Name())
+	approval := request.Payload().(*transfer.RequestTransferAcceptancePayload)
+	require.NoError(t, receiver.SubmitTransferAcceptDecision(approval.TransferId, transfer.TransferAccept))
+	require.Equal(t, transfer.RequestDownloadDestinationEvtName, nextAppEvent(t, received).Name())
+	require.NoError(t, receiver.SubmitDownloadDestination(approval.TransferId, destination))
+	require.Equal(t, transfer.ReceiveDuplicateFileNameEvtName, nextAppEvent(t, received).Name())
+
+	// The sender must stay active while the receiver is waiting to commit.
+	select {
+	case <-sent:
+		t.Fatal("sender finished before the receiver committed the file")
+	case <-time.After(50 * time.Millisecond):
+	}
+	require.NoError(t, receiver.SubmitDuplicatedDestinationHandling(approval.TransferId, file.WriteCommitReplace))
+	receiveOutcome := nextTransferOutcome(t, received)
+	require.Equal(t, transfer.TransferSucceeded, receiveOutcome.Outcome)
+	sendOutcome := nextTransferOutcome(t, sent)
+	require.Equal(t, id, sendOutcome.TransferId)
+	require.Equal(t, transfer.TransferSucceeded, sendOutcome.Outcome)
+	data, err := os.ReadFile(destination)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(data))
+}
+
 func TestCanceledReceivePublishesOutcomeWithoutTimeoutAdvisory(t *testing.T) {
 	t.Parallel()
 

@@ -212,6 +212,7 @@ func TestManagerSend(t *testing.T) {
 			ProtocolVersion: metadata.TransferProtocolVersion,
 			Accepted:        true,
 		}))
+		require.NoError(t, wire.WriteMessage(&response, &models.TransferReceipt{ProtocolVersion: metadata.TransferProtocolVersion, Committed: true}))
 
 		var written bytes.Buffer
 
@@ -824,6 +825,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 		{name: "abort setting preserves a duplicate without prompting", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicateAction: file.WriteCommitAbort, existingFile: true},
 		{name: "abort setting saves a new file", decision: TransferAccept, accepted: true, data: fileData, trusted: true, duplicateAction: file.WriteCommitAbort},
 		{name: "auto-accepted truncated file fails", decision: TransferAccept, accepted: true, data: "hello", trusted: true},
+		{name: "same-size corrupted file fails", decision: TransferAcceptAndTrust, accepted: true, data: "hello WORLD"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -835,8 +837,10 @@ func TestManagerReceiveCompletion(t *testing.T) {
 
 			request := newValidReceiveRequest()
 			request.FileSize = uint64(len(fileData))
+			request.Sha256 = testChecksum([]byte(fileData))
 			incoming := newReceiveTestInput(t, request, []byte(tc.data))
-			stream, streamClosed, _ := newReceiveTestStream(incoming.Read, io.Discard.Write)
+			var outgoing bytes.Buffer
+			stream, streamClosed, _ := newReceiveTestStream(incoming.Read, outgoing.Write)
 			appEvents := make(chan event.Event, 4)
 			nodeEvents := make(chan event.Event, 2)
 			var progressEvents []event.Event
@@ -983,9 +987,23 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			} else if tc.invalidDefaultDir {
 				assert.Error(t, result.Err)
 			} else if tc.accepted && tc.data != fileData {
-				assert.ErrorContains(t, result.Err, "file size mismatch")
+				if len(tc.data) == len(fileData) {
+					assert.ErrorContains(t, result.Err, "file SHA-256 checksum mismatch")
+				} else {
+					assert.ErrorContains(t, result.Err, "file size mismatch")
+				}
 			} else {
 				assert.NoError(t, result.Err)
+			}
+			var response models.TransferResponse
+			require.NoError(t, wire.ReadMessage(&outgoing, &response))
+			var receipt models.TransferReceipt
+			if tc.accepted && result.Err == nil {
+				require.NoError(t, wire.ReadMessage(&outgoing, &receipt))
+				assert.True(t, receipt.GetCommitted())
+				assert.Equal(t, metadata.TransferProtocolVersion, receipt.GetProtocolVersion())
+			} else {
+				assert.Empty(t, outgoing.Bytes())
 			}
 			assert.Empty(t, nodeEvents)
 			assert.Empty(t, appEvents)

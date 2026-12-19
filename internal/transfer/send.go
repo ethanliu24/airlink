@@ -7,6 +7,7 @@ import (
 	"airlink/internal/transfer/models"
 	"airlink/internal/wire"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,7 @@ const (
 	sendWaitingResponse sendState = "waitingResponse"
 	sendRejected        sendState = "rejected"
 	sendSending         sendState = "sending"
+	sendWaitingReceipt  sendState = "waitingReceipt"
 	sendDone            sendState = "done"
 	sendError           sendState = "error"
 )
@@ -82,6 +84,7 @@ func (s *send) run() TransferResult {
 	var accepted bool
 	var rejectReason *string
 	var sendErr error
+	writeClosed := false
 
 	if s.getId() == "" {
 		sendErr = fmt.Errorf("transfer send cannot start, id not set - call setId(id) to set")
@@ -110,6 +113,9 @@ func (s *send) run() TransferResult {
 			}
 
 			_ = s.reader.Close()
+			if writeClosed {
+				return
+			}
 			if err := s.stream.Close(); err != nil && result.Accepted && result.Err == nil {
 				if cause := s.ctx.Err(); cause != nil {
 					err = errors.Join(err, cause)
@@ -172,6 +178,22 @@ outer:
 				continue outer
 			}
 
+			writeClosed = true
+			if err := s.stream.Close(); err != nil {
+				sendErr = fmt.Errorf("finish send stream: %w", err)
+				s.state = sendError
+				continue outer
+			}
+
+			s.state = sendWaitingReceipt
+		case sendWaitingReceipt:
+			if err := s.receiveReceipt(); err != nil {
+				s.abortStream()
+				sendErr = err
+				s.state = sendError
+				continue outer
+			}
+
 			s.state = sendDone
 		case sendDone, sendRejected, sendError:
 			break outer
@@ -212,6 +234,11 @@ func (s *send) initRequest() (*models.TransferRequest, error) {
 		return nil, err
 	}
 
+	checksum, err := s.calculateChecksum(stat.Size())
+	if err != nil {
+		return nil, err
+	}
+
 	host, _, err := net.SplitHostPort(s.senderAddr.String())
 	if err != nil {
 		return nil, err
@@ -240,7 +267,47 @@ func (s *send) initRequest() (*models.TransferRequest, error) {
 		SenderName:      s.senderName,
 		EngineName:      metadata.EngineName,
 		EngineVersion:   metadata.EngineVersion,
+		Sha256:          checksum,
 	}, nil
+}
+
+func (s *send) calculateChecksum(size int64) ([]byte, error) {
+	hash := sha256.New()
+	buf := make([]byte, metadata.TransferSendBufferBytes)
+
+	var total int64
+	for {
+		if err := s.ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		n, err := s.reader.Read(buf)
+		if n > 0 {
+			hash.Write(buf[:n])
+			total += int64(n)
+			if total > size {
+				return nil, fmt.Errorf("source file size changed while calculating checksum")
+			}
+		}
+
+		if errors.Is(err, io.EOF) {
+			break
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("calculate source checksum: %w", err)
+		}
+	}
+
+	if total != size {
+		return nil, fmt.Errorf("source file size changed while calculating checksum")
+	}
+
+	if _, err := s.reader.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	
+	return hash.Sum(nil), nil
 }
 
 func (s *send) detectMIME() (string, error) {
@@ -339,9 +406,41 @@ func (s *send) sendData() error {
 	reporter.emit()
 	defer reporter.emit()
 
-	_, err := io.CopyBuffer(writer, s.reader, buf)
+	n, err := io.CopyBuffer(writer, io.LimitReader(s.reader, int64(s.request.FileSize)), buf)
 	if err != nil {
 		return fmt.Errorf("failed to send file data: %w", err)
+	}
+	if uint64(n) != s.request.FileSize {
+		return fmt.Errorf("source file size changed during transfer: expected %d bytes, sent %d", s.request.FileSize, n)
+	}
+	var extra [1]byte
+	if _, err := io.ReadFull(s.reader, extra[:]); err != io.EOF {
+		s.abortStream()
+		if err != nil {
+			return fmt.Errorf("read end of source file: %w", err)
+		}
+		return fmt.Errorf("source file size changed during transfer: expected %d bytes", s.request.FileSize)
+	}
+
+	return nil
+}
+
+func (s *send) receiveReceipt() error {
+	if err := s.stream.SetDeadline(time.Now().Add(metadata.TransferReceiptTimeout)); err != nil {
+		return fmt.Errorf("set transfer receipt deadline: %w", err)
+	}
+
+	var receipt models.TransferReceipt
+	if err := wire.ReadMessage(s.stream, &receipt); err != nil {
+		return fmt.Errorf("wait for receiver receipt: %w", err)
+	}
+
+	if receipt.GetProtocolVersion() != metadata.TransferProtocolVersion {
+		return fmt.Errorf("unsupported transfer receipt protocol version: %d", receipt.GetProtocolVersion())
+	}
+
+	if !receipt.GetCommitted() {
+		return fmt.Errorf("receiver did not commit the transfer")
 	}
 
 	return nil

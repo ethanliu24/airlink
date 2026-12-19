@@ -36,6 +36,7 @@ type TransferRequest struct {
 	SenderName      string                 `protobuf:"bytes,10,opt,name=sender_name,json=senderName,proto3" json:"sender_name,omitempty"`
 	EngineName      string                 `protobuf:"bytes,11,opt,name=engine_name,json=engineName,proto3" json:"engine_name,omitempty"`
 	EngineVersion   string                 `protobuf:"bytes,12,opt,name=engine_version,json=engineVersion,proto3" json:"engine_version,omitempty"`
+	Sha256          []byte                 `protobuf:"bytes,13,opt,name=sha256,proto3" json:"sha256,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -154,11 +155,18 @@ func (x *TransferRequest) GetEngineVersion() string {
 	return ""
 }
 
+func (x *TransferRequest) GetSha256() []byte {
+	if x != nil {
+		return x.Sha256
+	}
+	return nil
+}
+
 var File_internal_transfer_models_transfer_request_proto protoreflect.FileDescriptor
 
 const file_internal_transfer_models_transfer_request_proto_rawDesc = "" +
 	"\n" +
-	"/internal/transfer/models/transfer_request.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb5\x03\n" +
+	"/internal/transfer/models/transfer_request.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcd\x03\n" +
 	"\x0fTransferRequest\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1a\n" +
@@ -176,7 +184,8 @@ const file_internal_transfer_models_transfer_request_proto_rawDesc = "" +
 	"senderName\x12\x1f\n" +
 	"\vengine_name\x18\v \x01(\tR\n" +
 	"engineName\x12%\n" +
-	"\x0eengine_version\x18\f \x01(\tR\rengineVersionB\"Z airlink/internal/transfer/modelsb\x06proto3"
+	"\x0eengine_version\x18\f \x01(\tR\rengineVersion\x12\x16\n" +
+	"\x06sha256\x18\r \x01(\fR\x06sha256B\"Z airlink/internal/transfer/modelsb\x06proto3"
 
 var (
 	file_internal_transfer_models_transfer_request_proto_rawDescOnce sync.Once

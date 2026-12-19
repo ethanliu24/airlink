@@ -6,7 +6,9 @@ import (
 	"airlink/internal/metadata"
 	"airlink/internal/transfer/models"
 	"airlink/internal/wire"
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +26,7 @@ const (
 	receiveProcessingRequest receiveState = "processingRequest"
 	receiveRespond           receiveState = "respond"
 	receiveReceiving         receiveState = "receiving"
+	receiveSendingReceipt    receiveState = "sendingReceipt"
 	receiveDone              receiveState = "done"
 	receiveError             receiveState = "error"
 )
@@ -159,6 +162,14 @@ outer:
 				continue outer
 			}
 
+			r.state = receiveSendingReceipt
+		case receiveSendingReceipt:
+			if err := r.sendReceipt(); err != nil {
+				receiveErr = err
+				r.state = receiveError
+				continue outer
+			}
+
 			r.state = receiveDone
 		case receiveDone, receiveError:
 			break outer
@@ -202,6 +213,9 @@ func (r *receive) ingestRequst() error {
 
 	if version := r.request.GetProtocolVersion(); version != metadata.TransferProtocolVersion {
 		return fmt.Errorf("unsupported transfer request protocol version: %d", version)
+	}
+	if len(r.request.GetSha256()) != sha256.Size {
+		return fmt.Errorf("invalid transfer SHA-256 checksum length: %d", len(r.request.GetSha256()))
 	}
 
 	return nil
@@ -400,6 +414,21 @@ func (r *receive) sendResponse() error {
 	return nil
 }
 
+func (r *receive) sendReceipt() error {
+	if r.state != receiveSendingReceipt {
+		return fmt.Errorf("receive state is not %s in sendReceipt, got: %s", receiveSendingReceipt, r.state)
+	}
+
+	if err := wire.WriteMessage(r.stream, &models.TransferReceipt{
+		ProtocolVersion: metadata.TransferProtocolVersion,
+		Committed:       true,
+	}); err != nil {
+		return fmt.Errorf("send transfer receipt: %w", err)
+	}
+
+	return nil
+}
+
 func (r *receive) requestDuplicatedFileHandling(destination string) error {
 	if destination == "" {
 		return fmt.Errorf("requestDuplicatedFileHandling destination path is empty")
@@ -452,6 +481,7 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 	totalBytesRead := 0
 	totalBytesWrote := 0
 	buf := make([]byte, metadata.TransferReceiveBufferBytes)
+	hash := sha256.New()
 	reporter := newProgressReporter(r.id, TransferReceive, r.request.FileSize, r.emitAppEvent)
 	reporter.emit()
 
@@ -472,6 +502,7 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 			bytesWrote, wErr := writer.Write(buf[:bytesRead])
 			totalBytesWrote += bytesWrote
 			if bytesWrote > 0 {
+				hash.Write(buf[:bytesWrote])
 				reporter.report(uint64(bytesWrote))
 			}
 
@@ -481,13 +512,13 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 			}
 		}
 
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
-
 		if writeErr != nil {
 			reporter.emit()
 			return totalBytesWrote, writeErr
+		}
+
+		if errors.Is(readErr, io.EOF) {
+			break
 		}
 
 		if readErr != nil {
@@ -495,9 +526,8 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 			return totalBytesWrote, readErr
 		}
 	}
-	reporter.emit()
 
-	// TODO add checksum check
+	reporter.emit()
 
 	if uint64(totalBytesRead) != r.request.FileSize {
 		return totalBytesWrote, fmt.Errorf(
@@ -513,6 +543,10 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 			totalBytesRead,
 			totalBytesWrote,
 		)
+	}
+
+	if !bytes.Equal(hash.Sum(nil), r.request.GetSha256()) {
+		return totalBytesWrote, fmt.Errorf("file SHA-256 checksum mismatch")
 	}
 
 	err = writer.Close()
@@ -558,8 +592,7 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 			return totalBytesWrote, context.Canceled
 		}
 
-		err = writer.Commit(commitMode)
-		if err != nil {
+		if err = writer.Commit(commitMode); err != nil {
 			return totalBytesWrote, err
 		}
 	}
