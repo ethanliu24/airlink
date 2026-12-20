@@ -9,9 +9,15 @@ import (
 )
 
 func main() {
-	p := tea.NewProgram(model.InitialModel())
+	m, err := model.InitialModel()
+	if err != nil {
+		fmt.Printf("Error initializing model: %v", err)
+		os.Exit(1)
+	}
+
+	p := tea.NewProgram(*m)
 	if _, err := p.Run(); err != nil {
-        fmt.Printf("Alas, there's been an error: %v", err)
-        os.Exit(1)
-    }
+		fmt.Printf("Alas, there's been an error: %v", err)
+		os.Exit(1)
+	}
 }
