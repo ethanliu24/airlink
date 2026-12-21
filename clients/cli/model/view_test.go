@@ -62,6 +62,11 @@ func TestSplit(t *testing.T) {
 		{"fixed and weighted", 100, []splitSize{{weight: 0.25}, {fixed: 20}, {weight: 0.75}}, []int{20, 20, 60}},
 		{"minimum", 24, []splitSize{{weight: 0.18, min: 6}, {weight: 0.82}, {fixed: 4}}, []int{6, 14, 4}},
 		{"odd total", 101, []splitSize{{weight: 0.1}, {weight: 0.2}, {weight: 0.7}}, []int{10, 20, 71}},
+		{"fixed only", 10, []splitSize{{fixed: 4}, {fixed: 6}}, []int{4, 6}},
+		{"fixed exceeds total", 5, []splitSize{{fixed: 7}, {weight: 1}}, []int{5, 0}},
+		{"later minimum", 10, []splitSize{{weight: 0.9}, {weight: 0.1, min: 4}}, []int{6, 4}},
+		{"zero weight", 10, []splitSize{{weight: 0.5}, {}, {weight: 0.5}}, []int{5, 0, 5}},
+		{"empty total", 0, []splitSize{{fixed: 4}, {weight: 1, min: 2}}, []int{0, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := split(tc.total, tc.sizes...)
@@ -150,4 +155,33 @@ func assertCommandLayout(t *testing.T, m *Model, wantHeight int) {
 		}
 	}
 	t.Fatal("command section border missing")
+}
+
+func TestViewCursorVisibility(t *testing.T) {
+	m := newTestModel(80, 24, false)
+	m.Init()
+	view := m.View()
+	if !view.AltScreen {
+		t.Error("expected alternate screen mode")
+	}
+	if view.Cursor == nil || view.Cursor.Position.X != 4 || view.Cursor.Position.Y != 22 {
+		t.Fatalf("unexpected initial cursor: %+v", view.Cursor)
+	}
+
+	m.focusedSection = pageSection
+	if m.View().Cursor != nil {
+		t.Error("cursor should be hidden when the command section is unfocused")
+	}
+
+	m.focusedSection = commandSection
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	if m.View().Cursor != nil {
+		t.Error("cursor should be hidden in the resize fallback")
+	}
+
+	m.Update(tea.WindowSizeMsg{Width: 0, Height: 0})
+	view = m.View()
+	if view.Content != "" || view.Cursor != nil {
+		t.Error("expected an empty view before terminal dimensions are available")
+	}
 }
