@@ -2,6 +2,6 @@ package sections
 
 type TransfersState struct{}
 
-func ComposeTransfers(state TransfersState) string {
+func ViewTransfers(state *TransfersState) string {
 	return "transfers"
 }

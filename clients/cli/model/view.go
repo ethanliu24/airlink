@@ -7,20 +7,39 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-func (m Model) View() tea.View {
-	layout := m.composeLayout()
+func (m *Model) View() tea.View {
+	layout, cursor := m.composeLayout()
 
 	view := tea.NewView(layout)
 	view.AltScreen = true
+	view.Cursor = cursor
 
 	return view
 }
 
+// Cursor
+
+func (m *Model) setupCursor(cursor *tea.Cursor, style lipgloss.Style, top int, content string) *tea.Cursor {
+	if m.focusedSection != commandSection {
+		return nil
+	}
+
+	if cursor == nil {
+		return nil
+	}
+
+	contentHeight := style.GetHeight() - style.GetVerticalFrameSize()
+	verticalOffset := max(0, contentHeight-lipgloss.Height(content)) / 2
+	cursor.Position.X += style.GetBorderLeftSize() + style.GetPaddingLeft()
+	cursor.Position.Y += top + style.GetBorderTopSize() + style.GetPaddingTop() + verticalOffset
+	return cursor
+}
+
+// Layout
+
 const (
 	minTerminalWidth  = 80
 	minTerminalHeight = 24
-	profileWidth      = 24
-	commandHeight     = 4
 )
 
 var sectionBorder lipgloss.Border = lipgloss.Border{
@@ -118,9 +137,9 @@ func split(total int, sizes ...splitSize) []int {
 	return out
 }
 
-func (m Model) composeLayout() string {
+func (m *Model) composeLayout() (string, *tea.Cursor) {
 	if m.width <= 0 || m.height <= 0 {
-		return ""
+		return "", nil
 	}
 
 	if m.width < minTerminalWidth || m.height < minTerminalHeight {
@@ -128,35 +147,41 @@ func (m Model) composeLayout() string {
 			Width(m.width).
 			MaxWidth(m.width).
 			MaxHeight(m.height).
-			Render("Terminal too small. Resize to at least 80 x 24.")
+			Render("Terminal too small. Resize to at least 80 x 24."), nil
 	}
 
-	profile := sections.ComposeProfile(m.profileSecState)
-	transfers := sections.ComposeTransfers(m.transfersSecState)
-	page := sections.ComposePage(m.pageSecState)
-	notifications := sections.ComposeNotification(m.notificationsSecState)
-	command := sections.ComposeCommand(m.commandSecState)
+	profile := sections.ViewProfile(m.profileSecState)
+	transfers := sections.ViewTransfers(m.transfersSecState)
+	page := sections.ViewPage(m.pageSecState)
+	notifications := sections.ViewNotification(m.notificationsSecState)
 
 	panelStyle := lipgloss.NewStyle().Border(sectionBorder)
 	profileStyle := panelStyle
 	transfersStyle := panelStyle
 	pageStyle := panelStyle
 	notificationsStyle := panelStyle
-	commandStyle := panelStyle
+	commandStyle := panelStyle.AlignVertical(lipgloss.Center)
+
+	// Leave room for the top row and the main page when the command wraps.
+	const topMinHeight, pageMinHeight = 6, 3
+	commandWidth := m.width - commandStyle.GetHorizontalFrameSize()
+	maxCommandHeight := m.height - topMinHeight - pageMinHeight - commandStyle.GetVerticalFrameSize()
+	command, commandCursor := sections.ViewCommand(m.commandSecState, commandWidth, maxCommandHeight)
+	commandHeight := lipgloss.Height(command) + commandStyle.GetVerticalFrameSize()
 
 	plan := layoutPlan{
 		totalWidth:  m.width,
 		totalHeight: m.height,
 		verticalSplits: []gridVSplit{
 			{
-				size: splitSize{weight: 0.18, min: 6},
+				size: splitSize{weight: 0.18, min: topMinHeight},
 				horizontalSplits: []gridHSplit{
-					{size: splitSize{fixed: profileWidth}, style: &profileStyle},
+					{size: splitSize{fixed: 24}, style: &profileStyle},
 					{size: splitSize{weight: 1}, style: &transfersStyle},
 				},
 			},
 			{
-				size: splitSize{weight: 0.82},
+				size: splitSize{weight: 0.82, min: pageMinHeight},
 				horizontalSplits: []gridHSplit{
 					{size: splitSize{weight: 0.75}, style: &pageStyle},
 					{size: splitSize{weight: 0.25}, style: &notificationsStyle},
@@ -172,7 +197,7 @@ func (m Model) composeLayout() string {
 	}
 
 	plan.apply(func(style *lipgloss.Style, w int, h int) {
-		*style = panelStyle.
+		*style = style.
 			Width(w).
 			Height(h)
 	})
@@ -191,10 +216,13 @@ func (m Model) composeLayout() string {
 
 	bottom := commandStyle.Render(command)
 
-	return lipgloss.JoinVertical(
+	layout := lipgloss.JoinVertical(
 		lipgloss.Center,
 		top,
 		middle,
 		bottom,
 	)
+
+	commandTop := lipgloss.Height(top) + lipgloss.Height(middle)
+	return layout, m.setupCursor(commandCursor, commandStyle, commandTop, command)
 }
