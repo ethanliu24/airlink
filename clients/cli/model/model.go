@@ -1,22 +1,34 @@
 package model
 
 import (
+	"airlink/clients/cli/components"
 	"airlink/clients/cli/sections"
 	"os"
 
 	"github.com/charmbracelet/x/term"
 )
 
+type layoutSection int
+
+const (
+	commandSection layoutSection = iota
+	pageSection
+	profileSection
+	transfersSection
+	notificationsSection
+)
+
 type Model struct {
-	width  int
-	height int
+	width          int
+	height         int
+	focusedSection layoutSection
 
 	// section states
-	pageSecState          sections.PageState
-	commandSecState       sections.CommandState
-	transfersSecState     sections.TransfersState
-	notificationsSecState sections.NotificationsState
-	profileSecState       sections.ProfileState
+	pageSecState          *sections.PageState
+	commandSecState       *sections.CommandState
+	transfersSecState     *sections.TransfersState
+	notificationsSecState *sections.NotificationsState
+	profileSecState       *sections.ProfileState
 }
 
 func InitialModel() (*Model, error) {
@@ -25,14 +37,23 @@ func InitialModel() (*Model, error) {
 		return nil, err
 	}
 
-	return &Model{
-		width:  width,
-		height: height,
+	commandInput := components.NewInput(&components.InputOptions{
+		Placeholder: "",
+		VirtualCursor: true,
+		CharLimit: 0,
+	})
 
-		pageSecState:          sections.PageState{},
-		commandSecState:       sections.CommandState{},
-		transfersSecState:     sections.TransfersState{},
-		notificationsSecState: sections.NotificationsState{},
-		profileSecState:       sections.ProfileState{},
+	return &Model{
+		width:          width,
+		height:         height,
+		focusedSection: commandSection,
+
+		commandSecState: &sections.CommandState{
+			Input: commandInput,
+		},
+		pageSecState:          &sections.PageState{},
+		transfersSecState:     &sections.TransfersState{},
+		notificationsSecState: &sections.NotificationsState{},
+		profileSecState:       &sections.ProfileState{},
 	}, nil
 }

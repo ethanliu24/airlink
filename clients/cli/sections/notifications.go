@@ -2,6 +2,6 @@ package sections
 
 type NotificationsState struct{}
 
-func ComposeNotification(state NotificationsState) string {
+func ViewNotification(state *NotificationsState) string {
 	return "notifications"
 }

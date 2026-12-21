@@ -2,6 +2,6 @@ package sections
 
 type ProfileState struct{}
 
-func ComposeProfile(state ProfileState) string {
+func ViewProfile(state *ProfileState) string {
 	return "profile"
 }
