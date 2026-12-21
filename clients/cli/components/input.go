@@ -29,6 +29,14 @@ func (i *Input) View() string {
 	return i.ti.View()
 }
 
+func (i *Input) Value() string {
+	return i.ti.Value()
+}
+
+func (i *Input) Clear() {
+	i.ti.Reset()
+}
+
 func (i *Input) WrappedView(width, maxHeight int) (string, *tea.Cursor) {
 	lines := strings.Split(ansi.Hardwrap(i.View(), width, true), "\n")
 
