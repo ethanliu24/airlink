@@ -51,3 +51,42 @@ func TestInputWrappedView(t *testing.T) {
 		t.Fatalf("unexpected home cursor: %+v", cursor)
 	}
 }
+
+func TestInputCursorOptions(t *testing.T) {
+	for _, virtual := range []bool{true, false} {
+		input := NewInput(&InputOptions{Placeholder: "Enter a command", VirtualCursor: virtual})
+		if input.VirtualCursor() != virtual {
+			t.Errorf("virtual cursor = %t, want %t", input.VirtualCursor(), virtual)
+		}
+		if !strings.Contains(ansi.Strip(input.View()), "Enter a command") {
+			t.Error("placeholder is missing from the empty input")
+		}
+		if input.Cursor() != nil {
+			t.Error("unfocused input returned a real cursor")
+		}
+
+		input.Focus()
+		if (input.Cursor() == nil) != virtual {
+			t.Errorf("unexpected real cursor visibility with virtual cursor set to %t", virtual)
+		}
+		input.Update(tea.PasteMsg{Content: "help"})
+		if strings.Contains(ansi.Strip(input.View()), "Enter a command") {
+			t.Error("placeholder remained visible after typing")
+		}
+	}
+}
+
+func TestInputWrappingPreservesSpaces(t *testing.T) {
+	input := NewInput(&InputOptions{VirtualCursor: true})
+	input.Focus()
+	value := "abc   def ghi"
+	input.Update(tea.PasteMsg{Content: value})
+	view, cursor := input.WrappedView(5, 5)
+	if cursor != nil {
+		t.Fatal("virtual cursor should remain part of the rendered input")
+	}
+	got := strings.ReplaceAll(ansi.Strip(view), "\n", "")
+	if got != "> "+value+" " {
+		t.Errorf("wrapped input = %q, want %q", got, "> "+value+" ")
+	}
+}
