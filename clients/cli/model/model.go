@@ -3,6 +3,7 @@ package model
 import (
 	"airlink/clients/cli/components"
 	"airlink/clients/cli/sections"
+	"airlink/internal/node"
 	"os"
 
 	"github.com/charmbracelet/x/term"
@@ -19,6 +20,8 @@ const (
 )
 
 type Model struct {
+	node *node.P2PNode
+
 	width          int
 	height         int
 	focusedSection layoutSection
@@ -31,19 +34,21 @@ type Model struct {
 	profileSecState       *sections.ProfileState
 }
 
-func InitialModel() (*Model, error) {
+func InitialModel(node *node.P2PNode) (*Model, error) {
 	width, height, err := term.GetSize(os.Stdout.Fd())
 	if err != nil {
 		return nil, err
 	}
 
 	commandInput := components.NewInput(&components.InputOptions{
-		Placeholder: "",
+		Placeholder:   "",
 		VirtualCursor: true,
-		CharLimit: 0,
+		CharLimit:     0,
 	})
 
 	return &Model{
+		node: node,
+
 		width:          width,
 		height:         height,
 		focusedSection: commandSection,

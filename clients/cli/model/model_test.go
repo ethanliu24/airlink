@@ -18,7 +18,7 @@ func TestInitialModelWithoutTerminal(t *testing.T) {
 		writer.Close()
 	})
 
-	m, err := InitialModel()
+	m, err := InitialModel(nil)
 	if err == nil || m != nil {
 		t.Fatalf("expected initialization without a terminal to fail, got model %v, error %v", m, err)
 	}
