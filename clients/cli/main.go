@@ -2,6 +2,8 @@ package main
 
 import (
 	"airlink/clients/cli/model"
+	"errors"
+	"flag"
 	"fmt"
 	"os"
 
@@ -9,11 +11,22 @@ import (
 )
 
 func main() {
+	config, err := parseFlags(os.Args[1:], os.Stderr)
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+
 	nodeOptions, err := defaultNodeOptions(os.Stdout)
 	if err != nil {
 		fmt.Printf("Error creating node configuration: %v\n", err)
 		os.Exit(1)
 	}
+	nodeOptions = config.Node.apply(nodeOptions)
 
 	node, err := initNode(nodeOptions)
 	if err != nil {
