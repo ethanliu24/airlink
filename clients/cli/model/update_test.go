@@ -50,3 +50,64 @@ func TestGlobalQuitFromAnySection(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidCommandFeedback(t *testing.T) {
+	m := newTestModel(80, 24, true)
+	m.Init()
+	m.Update(tea.PasteMsg{Content: "sned"})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd != nil {
+		t.Error("invalid command unexpectedly scheduled asynchronous work")
+	}
+
+	if got := m.commandSecState.Input.Value(); got != "sned" {
+		t.Errorf("invalid command was lost: %q", got)
+	}
+	if m.focusedSection != commandSection {
+		t.Error("command section lost focus")
+	}
+	if layout, _ := m.composeLayout(); !strings.Contains(layout, "! invalid command: sned") {
+		t.Error("command error missing from layout")
+	}
+	assertCommandLayout(t, m, 4)
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if got := m.commandSecState.Error; got != "invalid command: sned" {
+		t.Errorf("editing changed the error: %q", got)
+	}
+	assertCommandLayout(t, m, 4)
+
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if got := m.commandSecState.Error; got != "invalid command: sne" {
+		t.Errorf("new submission did not replace the error: %q", got)
+	}
+
+	m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if got := m.commandSecState.Error; got != "" {
+		t.Errorf("blank submission did not clear the error: %q", got)
+	}
+	assertCommandLayout(t, m, 3)
+}
+
+func TestEmptyCommandDoesNotShowError(t *testing.T) {
+	m := newTestModel(80, 24, true)
+	m.Init()
+	m.Update(tea.PasteMsg{Content: "   "})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.commandSecState.Error != "" {
+		t.Error("blank command produced an error")
+	}
+}
+
+func TestLongInvalidCommandFitsTerminal(t *testing.T) {
+	m := newTestModel(80, 24, false)
+	m.Init()
+	m.Update(tea.PasteMsg{Content: strings.Repeat("x", 5000)})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	assertCommandLayout(t, m, 15)
+	layout, cursor := m.composeLayout()
+	if !strings.Contains(layout, "! invalid command:") || cursor == nil || cursor.Position.Y >= m.height-2 {
+		t.Fatalf("error or cursor missing from command view: cursor %+v", cursor)
+	}
+}

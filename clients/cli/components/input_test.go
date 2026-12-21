@@ -90,3 +90,25 @@ func TestInputWrappingPreservesSpaces(t *testing.T) {
 		t.Errorf("wrapped input = %q, want %q", got, "> "+value+" ")
 	}
 }
+
+func TestInputValueAndClear(t *testing.T) {
+	input := NewInput(&InputOptions{VirtualCursor: false})
+	input.Focus()
+	input.Update(tea.PasteMsg{Content: "send notes.txt"})
+	if got := input.Value(); got != "send notes.txt" {
+		t.Errorf("value = %q, want submitted text", got)
+	}
+
+	input.Clear()
+	if got := input.Value(); got != "" {
+		t.Errorf("clear left text in the input: %q", got)
+	}
+	if cursor := input.Cursor(); cursor == nil || cursor.Position.X != 2 {
+		t.Fatalf("clear did not restore the focused cursor to the prompt: %+v", cursor)
+	}
+
+	input.Update(tea.PasteMsg{Content: "peers"})
+	if got := input.Value(); got != "peers" {
+		t.Errorf("input did not accept new text after clearing: %q", got)
+	}
+}
