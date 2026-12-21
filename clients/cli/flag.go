@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strconv"
 )
 
 type cliFlags struct {
@@ -16,7 +17,7 @@ type cliFlags struct {
 
 type nodeFlags struct {
 	ProfileDir string
-	Port       int
+	Port       *int
 	KeyStore   documents.KeyStore
 }
 
@@ -56,7 +57,14 @@ func registerNodeFlags(flags *flag.FlagSet, config *nodeFlags) {
 		return nil
 	})
 
-	flags.IntVar(&config.Port, "port", 0, "UDP listening port (0 for automatic)")
+	flags.Func("port", "UDP listening port (default: automatic, 0 for automatic)", func(value string) error {
+		port, err := strconv.Atoi(value)
+		if err != nil {
+			return err
+		}
+		config.Port = &port
+		return nil
+	})
 
 	flags.Func("keystore", "private key storage (file or keyring, default: platform default)", func(value string) error {
 		backend := documents.KeyStore(value)
@@ -70,7 +78,7 @@ func registerNodeFlags(flags *flag.FlagSet, config *nodeFlags) {
 }
 
 func (f nodeFlags) validate() error {
-	if f.Port < 0 || f.Port > 65535 {
+	if f.Port != nil && (*f.Port < 0 || *f.Port > 65535) {
 		return errors.New("port must be between 0 and 65535")
 	}
 
@@ -85,7 +93,10 @@ func (f nodeFlags) apply(options node.NodeOptions) node.NodeOptions {
 	if f.KeyStore != "" {
 		options.KeyStore = f.KeyStore
 	}
+
+	if f.Port != nil {
+		options.Port = *f.Port
+	}
 	
-	options.Port = f.Port
 	return options
 }

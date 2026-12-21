@@ -16,6 +16,7 @@ func TestParseFlagsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defaults.Port = 3000
 	config, err := parseFlags(nil, io.Discard)
 	if err != nil {
 		t.Fatal(err)
@@ -78,5 +79,20 @@ func TestParseFlagsHelp(t *testing.T) {
 		if !strings.Contains(output.String(), name) {
 			t.Errorf("help is missing %s", name)
 		}
+	}
+}
+
+func TestParseFlagsExplicitAutomaticPort(t *testing.T) {
+	defaults, err := defaultNodeOptions(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults.Port = 3000
+	config, err := parseFlags([]string{"--port", "0"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options := config.Node.apply(defaults); options.Port != 0 {
+		t.Errorf("port = %d, want 0", options.Port)
 	}
 }
