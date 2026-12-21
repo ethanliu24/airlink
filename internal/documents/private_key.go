@@ -20,21 +20,28 @@ import (
 // ErrPrivateKeyNotFound indicates a missing key. The profile may still exist.
 var ErrPrivateKeyNotFound = errors.New("Airlink private key not found")
 
+type KeyStore string
+
+const (
+	KeyStoreFile    KeyStore = "file"
+	KeyStoreKeyring KeyStore = "keyring"
+)
+
 // PrivateKeyStore saves a new identity's key without replacing existing entries.
 // Load reconstructs the identity with a fresh certificate.
 type PrivateKeyStore interface {
 	Load() (*security.Identity, error)
 	Save(*security.Identity) error
-	Backend() string
+	Backend() KeyStore
 }
 
 // DefaultKeyStore returns the platform's default private key backend.
-func DefaultKeyStore() string {
+func DefaultKeyStore() KeyStore {
 	switch runtime.GOOS {
 	case "darwin", "windows", "linux":
-		return "keyring"
+		return KeyStoreKeyring
 	default:
-		return "file"
+		return KeyStoreFile
 	}
 }
 
@@ -42,7 +49,7 @@ func DefaultKeyStore() string {
 // for an absolute profile directory without accessing any stored key.
 // Linux needs a session bus and Secret Service. For headless use, set
 // AIRLINK_KEY_STORE=file on every launch. Keyring errors never select PEM.
-func OpenPrivateKeyStore(dir, backend string) (PrivateKeyStore, error) {
+func OpenPrivateKeyStore(dir string, backend KeyStore) (PrivateKeyStore, error) {
 	if !filepath.IsAbs(dir) {
 		return nil, errors.New("private key directory must be absolute")
 	}
@@ -52,8 +59,8 @@ func OpenPrivateKeyStore(dir, backend string) (PrivateKeyStore, error) {
 	}
 
 	switch backend {
-	case "keyring":
-		if DefaultKeyStore() != "keyring" {
+	case KeyStoreKeyring:
+		if DefaultKeyStore() != KeyStoreKeyring {
 			return nil, fmt.Errorf("unsupported keyring platform %s", runtime.GOOS)
 		}
 		// The lookup must work before a node UUID exists.
@@ -63,7 +70,7 @@ func OpenPrivateKeyStore(dir, backend string) (PrivateKeyStore, error) {
 			get:     keyring.Get,
 			set:     keyring.Set,
 		}, nil
-	case "file":
+	case KeyStoreFile:
 		doc, err := storage.OpenDocumentIn(dir, metadata.PrivateKeyDocumentName, storage.PEMCodec{}, nil)
 		if err != nil {
 			return nil, err
@@ -81,8 +88,8 @@ type pemStore struct {
 
 const privateKeyBlock = "PRIVATE KEY"
 
-func (s *pemStore) Backend() string {
-	return "file"
+func (s *pemStore) Backend() KeyStore {
+	return KeyStoreFile
 }
 
 func (s *pemStore) Load() (*security.Identity, error) {
@@ -113,8 +120,8 @@ type keyringStore struct {
 	set          func(service, account, value string) error
 }
 
-func (s *keyringStore) Backend() string {
-	return "keyring"
+func (s *keyringStore) Backend() KeyStore {
+	return KeyStoreKeyring
 }
 
 func (s *keyringStore) Load() (*security.Identity, error) {

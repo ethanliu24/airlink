@@ -1,6 +1,7 @@
 package node
 
 import (
+	"airlink/internal/documents"
 	"airlink/internal/event"
 	"airlink/internal/logging"
 	"airlink/internal/metadata"
@@ -91,7 +92,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	docs, err := openDocumentsIn(dir, "file")
+	docs, err := openDocumentsIn(dir, documents.KeyStoreFile)
 	require.NoError(t, err)
 	addr, err := createUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
@@ -113,7 +114,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
 	require.Empty(t, finished.WarningCode)
 
-	reopened, err := openDocumentsIn(dir, "file")
+	reopened, err := openDocumentsIn(dir, documents.KeyStoreFile)
 	require.NoError(t, err)
 	saved, err := reopened.TrustedPeers.Read()
 	require.NoError(t, err)
@@ -167,7 +168,7 @@ func TestNodeEventSkipsTrustForOtherReceiveOutcomes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			docs, err := openDocumentsIn(t.TempDir(), "file")
+			docs, err := openDocumentsIn(t.TempDir(), documents.KeyStoreFile)
 			require.NoError(t, err)
 			node := &P2PNode{
 				logger:               slog.New(slog.DiscardHandler),
@@ -186,7 +187,7 @@ func TestNodeEventTrustErrors(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	docs, err := openDocumentsIn(dir, "file")
+	docs, err := openDocumentsIn(dir, documents.KeyStoreFile)
 	require.NoError(t, err)
 	node := &P2PNode{
 		logger:               slog.New(slog.DiscardHandler),

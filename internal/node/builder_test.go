@@ -137,7 +137,7 @@ func TestNewP2PNodeInternal(t *testing.T) {
 		addr, err := createUDPAddress(nodeTestIP, 1234)
 		require.NoError(t, err)
 
-		docs, err := openDocumentsIn(t.TempDir(), "file")
+		docs, err := openDocumentsIn(t.TempDir(), documents.KeyStoreFile)
 		require.NoError(t, err)
 		node, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
 		require.NoError(t, err)
@@ -217,7 +217,7 @@ func TestNodeDiagnosticIsolation(t *testing.T) {
 		t.Helper()
 
 		logger := slog.New(slog.NewJSONHandler(capture, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		docs, err := openDocumentsIn(t.TempDir(), "file")
+		docs, err := openDocumentsIn(t.TempDir(), documents.KeyStoreFile)
 		require.NoError(t, err)
 		n, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, logger)
 		require.NoError(t, err)
@@ -458,7 +458,7 @@ func TestNewP2PNodeRejectsInvalidAddressBeforeOpeningProfile(t *testing.T) {
 	} {
 		dir := filepath.Join(t.TempDir(), "profile")
 		options.ProfileDir = dir
-		options.KeyStore = "file"
+		options.KeyStore = documents.KeyStoreFile
 		n, err := NewP2PNode(options)
 		require.Nil(t, n)
 		require.ErrorContains(t, err, "resolve local UDP address")
@@ -472,7 +472,7 @@ func TestNewP2PNodeResolvesAddressAndReturnsBoundPort(t *testing.T) {
 		IP:         nodeTestIP,
 		Port:       0,
 		ProfileDir: t.TempDir(),
-		KeyStore:   "file",
+		KeyStore:   documents.KeyStoreFile,
 	})
 	if errors.Is(err, os.ErrPermission) {
 		t.Skipf("loopback UDP unavailable: %v", err)
@@ -509,7 +509,7 @@ func TestWildcardMDNSIPs(t *testing.T) {
 func TestNewP2PNodeWithWildcardAddress(t *testing.T) {
 	n, err := NewP2PNode(NodeOptions{
 		ProfileDir: t.TempDir(),
-		KeyStore:   "file",
+		KeyStore:   documents.KeyStoreFile,
 	})
 	if errors.Is(err, os.ErrPermission) {
 		t.Skipf("UDP unavailable: %v", err)

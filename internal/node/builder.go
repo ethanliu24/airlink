@@ -70,13 +70,13 @@ type NodeOptions struct {
 
 	// KeyStore selects "file" or "keyring". With the default profile directory,
 	// an empty value consults AIRLINK_KEY_STORE before using the platform default.
-	KeyStore string
+	KeyStore documents.KeyStore
 
 	Logger *slog.Logger
 
 	// IP is the local listening IP or hostname. Empty
-	IP string // "" binds all available interfaces.
-	Port int // 0 lets the OS choose an available port.
+	IP   string // "" binds all available interfaces.
+	Port int    // 0 lets the OS choose an available port.
 }
 
 func createUDPAddress(ip string, port int) (*net.UDPAddr, error) {
@@ -109,7 +109,7 @@ func NewP2PNode(options NodeOptions) (*P2PNode, error) {
 	if options.ProfileDir == "" {
 		keyStore := options.KeyStore
 		if keyStore == "" {
-			keyStore = os.Getenv(metadata.KeyStoreEnvVar)
+			keyStore = documents.KeyStore(os.Getenv(metadata.KeyStoreEnvVar))
 		}
 
 		docs, err = openDocuments(keyStore)

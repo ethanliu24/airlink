@@ -34,7 +34,7 @@ type stubKeyStore struct {
 
 func (s stubKeyStore) Load() (*security.Identity, error)      { return s.load() }
 func (s stubKeyStore) Save(identity *security.Identity) error { return s.save(identity) }
-func (s stubKeyStore) Backend() string                        { return "keyring" }
+func (s stubKeyStore) Backend() documents.KeyStore            { return documents.KeyStoreKeyring }
 
 func TestIdentityRollbackAndRetry(t *testing.T) {
 	dir := t.TempDir()
@@ -123,7 +123,7 @@ func TestIncompleteIdentityIsPreserved(t *testing.T) {
 		var incomplete *IncompleteIdentityError
 		require.ErrorAs(t, err, &incomplete)
 		require.Equal(t, IdentityPrivateKey, incomplete.Missing)
-		require.Equal(t, "file", incomplete.Backend)
+		require.Equal(t, documents.KeyStoreFile, incomplete.Backend)
 
 		got, err := docs.Profile.Read()
 		require.NoError(t, err)
@@ -142,7 +142,7 @@ func TestIncompleteIdentityIsPreserved(t *testing.T) {
 		var incomplete *IncompleteIdentityError
 		require.ErrorAs(t, err, &incomplete)
 		require.Equal(t, IdentityProfile, incomplete.Missing)
-		require.Equal(t, "file", incomplete.Backend)
+		require.Equal(t, documents.KeyStoreFile, incomplete.Backend)
 
 		got, err := docs.privateKey.Load()
 		require.NoError(t, err)
@@ -153,7 +153,7 @@ func TestIncompleteIdentityIsPreserved(t *testing.T) {
 }
 
 func TestIdentityBackendSwitchPreservesOriginal(t *testing.T) {
-	if documents.DefaultKeyStore() != "keyring" {
+	if documents.DefaultKeyStore() != documents.KeyStoreKeyring {
 		t.Skip("keyring backend unavailable on this platform")
 	}
 
@@ -161,7 +161,7 @@ func TestIdentityBackendSwitchPreservesOriginal(t *testing.T) {
 	t.Cleanup(keyring.MockRestore)
 
 	dir := t.TempDir()
-	profile, identity, err := LoadOrCreateIdentityIn(dir, "file")
+	profile, identity, err := LoadOrCreateIdentityIn(dir, documents.KeyStoreFile)
 	require.NoError(t, err)
 
 	_, _, err = LoadOrCreateIdentityIn(dir, "")
@@ -170,14 +170,14 @@ func TestIdentityBackendSwitchPreservesOriginal(t *testing.T) {
 	var incomplete *IncompleteIdentityError
 	require.ErrorAs(t, err, &incomplete)
 	require.Equal(t, IdentityPrivateKey, incomplete.Missing)
-	require.Equal(t, "keyring", incomplete.Backend)
+	require.Equal(t, documents.KeyStoreKeyring, incomplete.Backend)
 
-	keys, err := documents.OpenPrivateKeyStore(dir, "keyring")
+	keys, err := documents.OpenPrivateKeyStore(dir, documents.KeyStoreKeyring)
 	require.NoError(t, err)
 	_, err = keys.Load()
 	require.ErrorIs(t, err, documents.ErrPrivateKeyNotFound)
 
-	reopened, restored, err := LoadOrCreateIdentityIn(dir, "file")
+	reopened, restored, err := LoadOrCreateIdentityIn(dir, documents.KeyStoreFile)
 	require.NoError(t, err)
 	require.Equal(t, profile, reopened)
 	require.Equal(t, identity.Fingerprint(), restored.Fingerprint())

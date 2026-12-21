@@ -20,7 +20,7 @@ const LOCAL_IP string = "127.0.0.1"
 const PORT_1 int = 1111
 const PORT_2 int = 2222
 
-func checkIdentity(dir, backend string) error {
+func checkIdentity(dir string, backend documents.KeyStore) error {
 	fmt.Printf("Backend: %s\nProfile directory: %s\n", backend, dir)
 
 	profile, identity, err := node.LoadOrCreateIdentityIn(dir, backend)
@@ -102,23 +102,23 @@ func run(args []string) int {
 		return 1
 	}
 
-	backend := *identity
+	backend := documents.KeyStore(*identity)
 	if backend == "" {
-		backend = os.Getenv(metadata.KeyStoreEnvVar)
+		backend = documents.KeyStore(os.Getenv(metadata.KeyStoreEnvVar))
 	}
 
 	if backend == "" {
 		backend = documents.DefaultKeyStore()
 	}
 
-	if backend != "file" && backend != "keyring" {
+	if backend != documents.KeyStoreFile && backend != documents.KeyStoreKeyring {
 		fmt.Fprintln(os.Stdout, "Choose file or keyring for --identity or AIRLINK_KEY_STORE.")
 		return 1
 	}
 
 	root := filepath.Join(config, "airlink-test")
 	if *identity != "" && !roleSet {
-		if err := checkIdentity(filepath.Join(root, backend), backend); err != nil {
+		if err := checkIdentity(filepath.Join(root, string(backend)), backend); err != nil {
 			writeNodeSetupError(os.Stdout, err)
 			return 1
 		}
@@ -139,7 +139,7 @@ func run(args []string) int {
 		}
 	}
 
-	dir := filepath.Join(root, role, backend)
+	dir := filepath.Join(root, role, string(backend))
 	p2pNode, err := node.NewP2PNode(node.NodeOptions{
 		IP:         LOCAL_IP,
 		Port:       port,

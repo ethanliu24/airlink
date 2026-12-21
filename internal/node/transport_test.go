@@ -59,7 +59,7 @@ func mockListen(network string, address *net.UDPAddr) (*net.UDPConn, error) {
 func newBoundTestNode(t *testing.T) *P2PNode {
 	t.Helper()
 
-	docs, err := openDocumentsIn(t.TempDir(), "file")
+	docs, err := openDocumentsIn(t.TempDir(), documents.KeyStoreFile)
 	require.NoError(t, err)
 	require.NoError(t, docs.Settings.Update(func(settings *documents.SettingsDocument) error {
 		settings.DownloadToDefaultLocation = false

@@ -26,11 +26,11 @@ func TestPrivateKeySelection(t *testing.T) {
 		require.IsType(t, &keyringStore{}, store)
 	default:
 		require.IsType(t, &pemStore{}, store)
-		_, err = OpenPrivateKeyStore(dir, "keyring")
+		_, err = OpenPrivateKeyStore(dir, KeyStoreKeyring)
 		require.Error(t, err)
 	}
 
-	store, err = OpenPrivateKeyStore(dir, "file")
+	store, err = OpenPrivateKeyStore(dir, KeyStoreFile)
 	require.NoError(t, err)
 	require.IsType(t, &pemStore{}, store)
 	_, err = OpenPrivateKeyStore(dir, "unknown")
@@ -40,9 +40,9 @@ func TestPrivateKeySelection(t *testing.T) {
 }
 
 func TestPrivateKeyRoundTrip(t *testing.T) {
-	for _, backend := range []string{"file", "keyring"} {
-		t.Run(backend, func(t *testing.T) {
-			if backend == "keyring" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+	for _, backend := range []KeyStore{KeyStoreFile, KeyStoreKeyring} {
+		t.Run(string(backend), func(t *testing.T) {
+			if backend == KeyStoreKeyring && runtime.GOOS != "darwin" && runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 				t.Skip("no native keyring on this platform")
 			}
 			dir := t.TempDir()
@@ -74,7 +74,7 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 
 			der, err := first.MarshalPrivateKey()
 			require.NoError(t, err)
-			if backend == "file" {
+			if backend == KeyStoreFile {
 				data, err := os.ReadFile(path)
 				require.NoError(t, err)
 				block, rest := pem.Decode(data)
@@ -91,7 +91,7 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 				value, err := keyring.Get(metadata.KeyringService, store.(*keyringStore).account)
 				require.NoError(t, err)
 				require.True(t, value == base64.StdEncoding.EncodeToString(der))
-				separate, err := OpenPrivateKeyStore(t.TempDir(), "keyring")
+				separate, err := OpenPrivateKeyStore(t.TempDir(), KeyStoreKeyring)
 				require.NoError(t, err)
 				_, err = separate.Load()
 				require.ErrorIs(t, err, ErrPrivateKeyNotFound)
@@ -106,7 +106,7 @@ func TestPrivateKeyRoundTrip(t *testing.T) {
 func TestPEMStorePreservesInvalidKeys(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, metadata.PrivateKeyDocumentName)
-	store, err := OpenPrivateKeyStore(dir, "file")
+	store, err := OpenPrivateKeyStore(dir, KeyStoreFile)
 	require.NoError(t, err)
 	identity, err := security.GenerateIdentity()
 	require.NoError(t, err)
