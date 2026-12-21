@@ -19,7 +19,7 @@ func TestForgetPeer(t *testing.T) {
 
 	openNode := func(t *testing.T, dir string) (*P2PNode, *store) {
 		t.Helper()
-		docs, err := openDocumentsIn(dir, "file")
+		docs, err := openDocumentsIn(dir, documents.KeyStoreFile)
 		require.NoError(t, err)
 		return &P2PNode{trustedPeersDocument: docs.TrustedPeers}, docs
 	}

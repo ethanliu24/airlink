@@ -1,6 +1,7 @@
 package main
 
 import (
+	"airlink/internal/documents"
 	"airlink/internal/metadata"
 	"airlink/internal/node"
 	"bytes"
@@ -80,7 +81,7 @@ func TestWriteIdentityRecovery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			_, _, err := node.LoadOrCreateIdentityIn(dir, "file")
+			_, _, err := node.LoadOrCreateIdentityIn(dir, documents.KeyStoreFile)
 			require.NoError(t, err)
 			require.NoError(t, os.Remove(filepath.Join(dir, tc.missing)))
 
@@ -88,13 +89,13 @@ func TestWriteIdentityRecovery(t *testing.T) {
 				_, err = node.NewP2PNode(node.NodeOptions{
 					IP:         LOCAL_IP,
 					ProfileDir: dir,
-					KeyStore:   "file",
+					KeyStore:   documents.KeyStoreFile,
 					Logger:     slog.New(slog.DiscardHandler),
 				})
 				require.Error(t, err)
 				err = fmt.Errorf("node creation failed: %w", err)
 			} else {
-				err = checkIdentity(dir, "file")
+				err = checkIdentity(dir, documents.KeyStoreFile)
 				require.Error(t, err)
 			}
 

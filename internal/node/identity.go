@@ -21,7 +21,7 @@ const (
 
 type IncompleteIdentityError struct {
 	Missing IdentityPart
-	Backend string
+	Backend documents.KeyStore
 	cause   error
 }
 
@@ -34,7 +34,7 @@ func (e *IncompleteIdentityError) Unwrap() error {
 }
 
 // LoadOrCreateIdentityIn opens a profile without starting networking.
-func LoadOrCreateIdentityIn(dir, keyStore string) (*documents.ProfileDocument, *security.Identity, error) {
+func LoadOrCreateIdentityIn(dir string, keyStore documents.KeyStore) (*documents.ProfileDocument, *security.Identity, error) {
 	docs, err := openDocumentsIn(dir, keyStore)
 	if err != nil {
 		return nil, nil, err

@@ -84,7 +84,7 @@ func TestOpenDocumentsUsesConfigDir(t *testing.T) {
 	require.NoError(t, err)
 	path := filepath.Join(configDir, metadata.StorageDirectoryName)
 
-	docs, err := openDocuments("file")
+	docs, err := openDocuments(documents.KeyStoreFile)
 	require.NoError(t, err)
 	require.NoDirExists(t, path)
 	_, _, err = docs.LoadOrCreateIdentity()
@@ -106,7 +106,7 @@ func TestOpenDocumentsWithoutConfigDir(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("home", "")
 
-	docs, err := openDocuments("file")
+	docs, err := openDocuments(documents.KeyStoreFile)
 	require.Error(t, err)
 	require.Nil(t, docs)
 }
@@ -118,7 +118,7 @@ func testDocuments(t *testing.T) *store {
 
 func testDocumentsIn(t *testing.T, dir string) *store {
 	t.Helper()
-	docs, err := openDocumentsIn(dir, "file")
+	docs, err := openDocumentsIn(dir, documents.KeyStoreFile)
 	require.NoError(t, err)
 	return docs
 }

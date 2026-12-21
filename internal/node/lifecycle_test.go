@@ -2,6 +2,7 @@ package node
 
 import (
 	"airlink/internal/discovery"
+	"airlink/internal/documents"
 	"airlink/internal/file"
 	"airlink/internal/metadata"
 	"encoding/json"
@@ -48,7 +49,7 @@ func TestNodeLifecycleReleasesSocketForNewNode(t *testing.T) {
 	var id NodeId
 
 	for range 3 {
-		docs, err := openDocumentsIn(profileDir, "file")
+		docs, err := openDocumentsIn(profileDir, documents.KeyStoreFile)
 		require.NoError(t, err)
 		n, err := newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newNoopMDNSDiscovery, nil)
 		if errors.Is(err, os.ErrPermission) {

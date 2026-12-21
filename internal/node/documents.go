@@ -16,7 +16,7 @@ type store struct {
 	privateKey   documents.PrivateKeyStore
 }
 
-func openDocuments(keyStore string) (*store, error) {
+func openDocuments(keyStore documents.KeyStore) (*store, error) {
 	configDir, err := os.UserConfigDir()
 	if err != nil {
 		return nil, fmt.Errorf("resolve user config directory: %w", err)
@@ -24,7 +24,7 @@ func openDocuments(keyStore string) (*store, error) {
 	return openDocumentsIn(filepath.Join(configDir, metadata.StorageDirectoryName), keyStore)
 }
 
-func openDocumentsIn(dir, keyStore string) (*store, error) {
+func openDocumentsIn(dir string, keyStore documents.KeyStore) (*store, error) {
 	profile, err := documents.OpenProfileDocument(dir)
 	if err != nil {
 		return nil, err
