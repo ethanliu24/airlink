@@ -2,6 +2,8 @@
 
 Create a node with `node.NewP2PNode`, register its app event handler, then call `Start` before sending files. `Start` starts the receiver and event managers and applies the configured network visibility.
 
+Pass the local IP or hostname and UDP port through `node.NodeOptions.IP` and `node.NodeOptions.Port`. An empty IP binds all available interfaces, and port `0` lets the OS allocate the port. `LocalAddr()` returns the actual bound address.
+
 Call `Cleanup` when the client exits. Cleanup is safe to call repeatedly or concurrently. A closed node is single-use. Construct a new node to start again, using the same profile directory to keep its identity and settings.
 
 ## Resource ownership

@@ -73,9 +73,13 @@ type NodeOptions struct {
 	KeyStore string
 
 	Logger *slog.Logger
+
+	// IP is the local listening IP or hostname. Empty
+	IP string // "" binds all available interfaces.
+	Port int // 0 lets the OS choose an available port.
 }
 
-func CreateUDPAddress(ip string, port int) (*net.UDPAddr, error) {
+func createUDPAddress(ip string, port int) (*net.UDPAddr, error) {
 	addr := net.JoinHostPort(ip, fmt.Sprintf("%d", port))
 	return net.ResolveUDPAddr("udp", addr)
 }
@@ -93,9 +97,14 @@ func getQuicConfig() *quic.Config {
 	}
 }
 
-func NewP2PNode(addr *net.UDPAddr, options NodeOptions) (*P2PNode, error) {
+func NewP2PNode(options NodeOptions) (*P2PNode, error) {
 	var docs *store
 	var err error
+
+	addr, err := createUDPAddress(options.IP, options.Port)
+	if err != nil {
+		return nil, fmt.Errorf("resolve local UDP address: %w", err)
+	}
 
 	if options.ProfileDir == "" {
 		keyStore := options.KeyStore
@@ -115,7 +124,26 @@ func NewP2PNode(addr *net.UDPAddr, options NodeOptions) (*P2PNode, error) {
 	return newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newMDNSDiscovery, options.Logger)
 }
 
+func (n *P2PNode) LocalAddr() *net.UDPAddr {
+	addr := *n.addr.(*net.UDPAddr)
+	addr.IP = append(net.IP(nil), addr.IP...)
+	return &addr
+}
+
 func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId, displayName string) (discovery.Discovery, error) {
+	ips := []net.IP{addr.IP}
+	if len(addr.IP) == 0 || addr.IP.IsUnspecified() {
+		addresses, err := net.InterfaceAddrs()
+		if err != nil {
+			return nil, fmt.Errorf("list local network addresses: %w", err)
+		}
+
+		ips = wildcardMDNSIPs(addresses, addr.IP.To4() != nil)
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("no local IP addresses available for mDNS discovery")
+		}
+	}
+
 	uniqueInstanceName := metadata.MDNSInstancePrefix + string(id)
 
 	info := []string{
@@ -130,9 +158,39 @@ func newMDNSDiscovery(addr *net.UDPAddr, id metadata.PeerId, displayName string)
 		metadata.MDNSDomainName,
 		"", // Let the library determine the host FQDN.
 		addr.Port,
-		[]net.IP{addr.IP}, // Advertise the actual listening IP.
+		ips,
 		info,
 	)
+}
+
+// wildcardMDNSIPs selects concrete addresses for a wildcard listener's mDNS records.
+func wildcardMDNSIPs(addresses []net.Addr, ipv4Only bool) []net.IP {
+	var ips, loopback []net.IP
+	for _, address := range addresses {
+		var ip net.IP
+		switch address := address.(type) {
+		case *net.IPNet:
+			ip = address.IP
+		case *net.IPAddr:
+			ip = address.IP
+		}
+
+		if ipv4Only && ip.To4() == nil {
+			continue
+		}
+
+		if ip.IsLoopback() {
+			loopback = append(loopback, ip)
+		} else if ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast() {
+			ips = append(ips, ip)
+		}
+	}
+
+	if len(ips) == 0 {
+		return loopback
+	}
+
+	return ips
 }
 
 func (n *P2PNode) attachDocumentHooks() error {

@@ -48,7 +48,7 @@ func TestCreateUDPAddress(t *testing.T) {
 
 	t.Run("success with ipv4", func(t *testing.T) {
 		port := 8080
-		addr, err := CreateUDPAddress(TEST_VALID_IP, port)
+		addr, err := createUDPAddress(TEST_VALID_IP, port)
 
 		require.NoError(t, err)
 		require.NotNil(t, addr)
@@ -58,7 +58,7 @@ func TestCreateUDPAddress(t *testing.T) {
 
 	t.Run("success with ipv6", func(t *testing.T) {
 		port := 9000
-		addr, err := CreateUDPAddress(TEST_IPV6, port)
+		addr, err := createUDPAddress(TEST_IPV6, port)
 
 		require.NoError(t, err)
 		require.NotNil(t, addr)
@@ -68,7 +68,7 @@ func TestCreateUDPAddress(t *testing.T) {
 
 	t.Run("success with port zero for dynamic allocation", func(t *testing.T) {
 		port := 0
-		addr, err := CreateUDPAddress(TEST_VALID_IP, port)
+		addr, err := createUDPAddress(TEST_VALID_IP, port)
 
 		require.NoError(t, err)
 		require.NotNil(t, addr)
@@ -78,7 +78,7 @@ func TestCreateUDPAddress(t *testing.T) {
 
 	t.Run("success with empty ip defaults to wildcard listener", func(t *testing.T) {
 		port := 53
-		addr, err := CreateUDPAddress("", port)
+		addr, err := createUDPAddress("", port)
 
 		require.NoError(t, err)
 		require.NotNil(t, addr)
@@ -87,21 +87,21 @@ func TestCreateUDPAddress(t *testing.T) {
 	})
 
 	t.Run("error with invalid ip format", func(t *testing.T) {
-		addr, err := CreateUDPAddress(TEST_INVALID_IP, 1234)
+		addr, err := createUDPAddress(TEST_INVALID_IP, 1234)
 
 		assert.Error(t, err)
 		assert.Nil(t, addr)
 	})
 
 	t.Run("error with negative port range", func(t *testing.T) {
-		addr, err := CreateUDPAddress(TEST_VALID_IP, -1)
+		addr, err := createUDPAddress(TEST_VALID_IP, -1)
 
 		assert.Error(t, err)
 		assert.Nil(t, addr)
 	})
 
 	t.Run("error with port range overflow", func(t *testing.T) {
-		addr, err := CreateUDPAddress(TEST_VALID_IP, 65536)
+		addr, err := createUDPAddress(TEST_VALID_IP, 65536)
 
 		assert.Error(t, err)
 		assert.Nil(t, addr)
@@ -111,7 +111,7 @@ func TestCreateUDPAddress(t *testing.T) {
 func newStartedTestNode(t *testing.T) *P2PNode {
 	t.Helper()
 
-	addr, err := CreateUDPAddress(nodeTestIP, 0)
+	addr, err := createUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
 
 	node, err := newP2PNode(addr, testDocuments(t), mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
@@ -134,7 +134,7 @@ func TestNewP2PNodeInternal(t *testing.T) {
 	t.Parallel()
 
 	t.Run("success", func(t *testing.T) {
-		addr, err := CreateUDPAddress(nodeTestIP, 1234)
+		addr, err := createUDPAddress(nodeTestIP, 1234)
 		require.NoError(t, err)
 
 		docs, err := openDocumentsIn(t.TempDir(), "file")
@@ -208,7 +208,7 @@ func (c *diagnosticCapture) snapshot() string {
 }
 
 func TestNodeDiagnosticIsolation(t *testing.T) {
-	addr, err := CreateUDPAddress(nodeTestIP, 0)
+	addr, err := createUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
 
 	const privatePath = "/profiles/private-filename"
@@ -328,7 +328,7 @@ func TestNewP2PNodeReturnsUDPBindErrorWithoutLogging(t *testing.T) {
 }
 
 func TestNewP2PNodeReleasesUDPPortOnDiscoveryFailure(t *testing.T) {
-	addr, err := CreateUDPAddress(nodeTestIP, 0)
+	addr, err := createUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
 
 	var bound *net.UDPAddr
@@ -352,7 +352,7 @@ func TestNewP2PNodeReleasesUDPPortOnDiscoveryFailure(t *testing.T) {
 }
 
 func TestNewP2PNodeStoresAndAdvertisesIdentity(t *testing.T) {
-	addr, err := CreateUDPAddress(nodeTestIP, 1234)
+	addr, err := createUDPAddress(nodeTestIP, 1234)
 	require.NoError(t, err)
 
 	var receivedID metadata.PeerId
@@ -396,10 +396,10 @@ func TestNewP2PNodeStoresAndAdvertisesIdentity(t *testing.T) {
 }
 
 func TestNewP2PNodeRestoresIdentity(t *testing.T) {
-	addr1, err := CreateUDPAddress(nodeTestIP, 1111)
+	addr1, err := createUDPAddress(nodeTestIP, 1111)
 	require.NoError(t, err)
 
-	addr2, err := CreateUDPAddress(nodeTestIP, 2222)
+	addr2, err := createUDPAddress(nodeTestIP, 2222)
 	require.NoError(t, err)
 
 	dir := t.TempDir()
@@ -448,4 +448,74 @@ func TestIdentityRejectsCorruptStorageBeforeListening(t *testing.T) {
 			require.Len(t, entries, 1)
 		})
 	}
+}
+
+func TestNewP2PNodeRejectsInvalidAddressBeforeOpeningProfile(t *testing.T) {
+	for _, options := range []NodeOptions{
+		{IP: nodeTestIP, Port: -1},
+		{IP: nodeTestIP, Port: 65536},
+		{IP: "invalid address", Port: 1234},
+	} {
+		dir := filepath.Join(t.TempDir(), "profile")
+		options.ProfileDir = dir
+		options.KeyStore = "file"
+		n, err := NewP2PNode(options)
+		require.Nil(t, n)
+		require.ErrorContains(t, err, "resolve local UDP address")
+		_, err = os.Stat(dir)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+}
+
+func TestNewP2PNodeResolvesAddressAndReturnsBoundPort(t *testing.T) {
+	n, err := NewP2PNode(NodeOptions{
+		IP:         nodeTestIP,
+		Port:       0,
+		ProfileDir: t.TempDir(),
+		KeyStore:   "file",
+	})
+	if errors.Is(err, os.ErrPermission) {
+		t.Skipf("loopback UDP unavailable: %v", err)
+	}
+	require.NoError(t, err)
+	t.Cleanup(n.Cleanup)
+
+	addr := n.LocalAddr()
+	require.True(t, addr.IP.Equal(net.ParseIP(nodeTestIP)))
+	require.NotZero(t, addr.Port)
+	port := addr.Port
+	addr.Port = 0
+	addr.IP[0] ^= 0xff
+	require.Equal(t, port, n.LocalAddr().Port)
+	require.True(t, n.LocalAddr().IP.Equal(net.ParseIP(nodeTestIP)))
+}
+
+func TestWildcardMDNSIPs(t *testing.T) {
+	addresses := []net.Addr{
+		&net.IPAddr{IP: net.ParseIP("0.0.0.0")},
+		&net.IPAddr{IP: net.ParseIP("::")},
+		&net.IPAddr{IP: net.ParseIP("127.0.0.1")},
+		&net.IPAddr{IP: net.ParseIP("::1")},
+		&net.IPAddr{IP: net.ParseIP("192.168.1.5")},
+		&net.IPAddr{IP: net.ParseIP("fe80::1234")},
+		&net.IPAddr{IP: net.ParseIP("224.0.0.251")},
+	}
+	require.Equal(t, []net.IP{net.ParseIP("192.168.1.5"), net.ParseIP("fe80::1234")}, wildcardMDNSIPs(addresses, false))
+	require.Equal(t, []net.IP{net.ParseIP("192.168.1.5")}, wildcardMDNSIPs(addresses, true))
+	require.Equal(t, []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}, wildcardMDNSIPs(addresses[:4], false))
+	require.Empty(t, wildcardMDNSIPs(addresses[:2], false))
+}
+
+func TestNewP2PNodeWithWildcardAddress(t *testing.T) {
+	n, err := NewP2PNode(NodeOptions{
+		ProfileDir: t.TempDir(),
+		KeyStore:   "file",
+	})
+	if errors.Is(err, os.ErrPermission) {
+		t.Skipf("UDP unavailable: %v", err)
+	}
+	require.NoError(t, err)
+	t.Cleanup(n.Cleanup)
+	require.True(t, n.LocalAddr().IP.IsUnspecified())
+	require.NotZero(t, n.LocalAddr().Port)
 }
