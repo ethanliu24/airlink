@@ -131,12 +131,6 @@ func run(args []string) int {
 		role, port = "sender", PORT_1
 	}
 
-	listeningAddr, err := node.CreateUDPAddress(LOCAL_IP, port)
-	if err != nil {
-		fmt.Fprintln(os.Stdout, "Could not resolve the local UDP address.")
-		return 1
-	}
-
 	// quic-go's buffer warning bypasses slog. Keep it out of JSON and off mode.
 	if *logFormat == "json" || *logLevel == "off" {
 		if err := os.Setenv("QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING", "true"); err != nil {
@@ -146,7 +140,9 @@ func run(args []string) int {
 	}
 
 	dir := filepath.Join(root, role, backend)
-	p2pNode, err := node.NewP2PNode(listeningAddr, node.NodeOptions{
+	p2pNode, err := node.NewP2PNode(node.NodeOptions{
+		IP:         LOCAL_IP,
+		Port:       port,
 		ProfileDir: dir,
 		KeyStore:   backend,
 		Logger:     logger,
@@ -184,7 +180,7 @@ func run(args []string) int {
 		fallbackInput = terminal
 	}
 
-	fmt.Printf("%s listening on %s\nProfile directory: %s\nNode ID: %s\n", role, listeningAddr, dir, p2pNode.NodeID())
+	fmt.Printf("%s listening on %s\nProfile directory: %s\nNode ID: %s\n", role, p2pNode.LocalAddr(), dir, p2pNode.NodeID())
 	if err := console.run(ctx, os.Stdin, fallbackInput, p2pNode, *isSender); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stdout, "Could not read terminal input.")
 		return 1
@@ -228,6 +224,13 @@ func writeNodeSetupError(w io.Writer, err error) {
 
 	if opErr, ok := errors.AsType[*net.OpError](err); ok && opErr.Op == "listen" {
 		fmt.Fprintln(w, "Could not bind the local UDP port. Check for another harness process and try again.")
+		return
+	}
+
+	var addrErr *net.AddrError
+	var dnsErr *net.DNSError
+	if errors.As(err, &addrErr) || errors.As(err, &dnsErr) {
+		fmt.Fprintln(w, "Could not resolve the local UDP address.")
 		return
 	}
 

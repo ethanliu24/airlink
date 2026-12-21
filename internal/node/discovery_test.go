@@ -138,7 +138,7 @@ func TestP2PNodeVisibilitySetting(t *testing.T) {
 }
 
 func TestNewP2PNodeReturnsMDNSDiscoveryError(t *testing.T) {
-	addr, err := CreateUDPAddress(nodeTestIP, 1234)
+	addr, err := createUDPAddress(nodeTestIP, 1234)
 	require.NoError(t, err)
 
 	wantErr := errors.New("mDNS discovery creation failed")
@@ -158,7 +158,7 @@ func TestNewP2PNodeReturnsMDNSDiscoveryError(t *testing.T) {
 }
 
 func TestP2PNodeStartBeginsDiscoveryAfterListening(t *testing.T) {
-	addr, err := CreateUDPAddress(nodeTestIP, 1234)
+	addr, err := createUDPAddress(nodeTestIP, 1234)
 	require.NoError(t, err)
 
 	order := make([]string, 0, 2)
@@ -198,7 +198,7 @@ func TestP2PNodeStartBeginsDiscoveryAfterListening(t *testing.T) {
 }
 
 func TestP2PNodeStartDoesNotAdvertiseWhenListeningFails(t *testing.T) {
-	addr, err := CreateUDPAddress(nodeTestIP, 1234)
+	addr, err := createUDPAddress(nodeTestIP, 1234)
 	require.NoError(t, err)
 
 	started := false

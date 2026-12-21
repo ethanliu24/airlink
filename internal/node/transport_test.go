@@ -66,7 +66,7 @@ func newBoundTestNode(t *testing.T) *P2PNode {
 		return nil
 	}))
 
-	addr, err := CreateUDPAddress(nodeTestIP, 0)
+	addr, err := createUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
 
 	node, err := newP2PNode(addr, docs, net.ListenUDP, file.OpenReader, newNoopMDNSDiscovery, nil)

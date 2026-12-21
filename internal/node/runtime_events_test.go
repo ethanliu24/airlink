@@ -23,7 +23,7 @@ import (
 func newRuntimeTestNode(t *testing.T, capture *diagnosticCapture, discover discovery.DiscoverMDNSFunc) *P2PNode {
 	t.Helper()
 
-	addr, err := CreateUDPAddress(nodeTestIP, 0)
+	addr, err := createUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
 	docs, err := openDocumentsIn(t.TempDir(), "file")
 	require.NoError(t, err)

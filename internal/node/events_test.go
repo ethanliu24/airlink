@@ -93,7 +93,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	dir := t.TempDir()
 	docs, err := openDocumentsIn(dir, "file")
 	require.NoError(t, err)
-	addr, err := CreateUDPAddress(nodeTestIP, 0)
+	addr, err := createUDPAddress(nodeTestIP, 0)
 	require.NoError(t, err)
 	node, err := newP2PNode(addr, docs, mockListen, mockOpenReader, newNoopMDNSDiscovery, nil)
 	require.NoError(t, err)

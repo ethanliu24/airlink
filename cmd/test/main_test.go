@@ -85,7 +85,8 @@ func TestWriteIdentityRecovery(t *testing.T) {
 			require.NoError(t, os.Remove(filepath.Join(dir, tc.missing)))
 
 			if tc.missing == metadata.PrivateKeyDocumentName {
-				_, err = node.NewP2PNode(&net.UDPAddr{}, node.NodeOptions{
+				_, err = node.NewP2PNode(node.NodeOptions{
+					IP:         LOCAL_IP,
 					ProfileDir: dir,
 					KeyStore:   "file",
 					Logger:     slog.New(slog.DiscardHandler),
@@ -113,4 +114,12 @@ func TestWriteIdentityRecovery(t *testing.T) {
 	var output bytes.Buffer
 	require.False(t, writeIdentityRecovery(&output, os.ErrPermission))
 	require.Empty(t, output.String())
+}
+
+func TestNodeSetupErrorUsesSafeAddressGuidance(t *testing.T) {
+	var output bytes.Buffer
+	err := fmt.Errorf("resolve local UDP address: %w", &net.AddrError{Err: "invalid port", Addr: "private address"})
+	writeNodeSetupError(&output, err)
+	require.Contains(t, output.String(), "Could not resolve the local UDP address")
+	require.NotContains(t, output.String(), "private address")
 }
