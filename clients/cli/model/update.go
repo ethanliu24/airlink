@@ -1,7 +1,9 @@
 package model
 
 import (
+	"airlink/clients/cli/commands"
 	"airlink/clients/cli/sections"
+	"airlink/clients/cli/workflows/transfer"
 
 	"charm.land/bubbletea/v2"
 )
@@ -37,6 +39,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cmd := m.handleKeyPressMsg(msg); cmd != nil {
 			return m, cmd
 		}
+	case *commands.TransferSendMsg:
+		if msg != nil {
+			return m, m.startSendWorkflow(*msg)
+		}
+	case transfer.SendResultMsg:
+		m.handleSendResult(msg)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	default:

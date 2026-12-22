@@ -2,6 +2,10 @@ package model
 
 import (
 	"airlink/clients/cli/commands"
+	"airlink/clients/cli/workflows/transfer"
+	"airlink/internal/node"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -190,5 +194,36 @@ func TestTransferCommandFlagErrorFeedback(t *testing.T) {
 			}
 			assertCommandLayout(t, m, 4)
 		})
+	}
+}
+
+func TestTransferCommandDispatch(t *testing.T) {
+	m := newTestModel(80, 24, true)
+	m.node = &node.P2PNode{}
+	m.Init()
+	path := filepath.Join(t.TempDir(), "photo.jpg")
+	if err := os.WriteFile(path, []byte("photo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.Update(tea.PasteMsg{Content: "transfer send --peer-id=12345678-1234-1234-1234-123456789abc --peer-addr=127.0.0.1:9000 " + path})
+	_, parseCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if parseCmd == nil {
+		t.Fatal("expected command submission to emit a message")
+	}
+	_, sendCmd := m.Update(parseCmd())
+	if sendCmd == nil {
+		t.Fatal("expected transfer message to schedule a send")
+	}
+	result, ok := sendCmd().(transfer.SendResultMsg)
+	if !ok || result.ID != "" || !errors.Is(result.Err, node.ErrNodeNotStarted) {
+		t.Fatalf("send result = %+v, want node.ErrNodeNotStarted", result)
+	}
+	workflow := m.sendWorkflows[result.WorkflowID]
+	if workflow == nil || workflow.Status != transfer.SendStarting {
+		t.Fatalf("send workflow = %+v, want starting workflow", workflow)
+	}
+	m.Update(result)
+	if workflow.Status != transfer.SendFailed || !errors.Is(workflow.Err, node.ErrNodeNotStarted) {
+		t.Fatalf("send workflow = %+v, want failed workflow", workflow)
 	}
 }
