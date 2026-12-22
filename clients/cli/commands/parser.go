@@ -4,11 +4,20 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"charm.land/bubbletea/v2"
+)
+
+type command string
+
+const (
+	transferCmd command = "transfer"
 )
 
 var InvalidCommandErr = errors.New("invalid command")
+var FlagParseErr = errors.New("flag parse error")
 
-func Parse(s string) (any, error) {
+func Parse(s string) (tea.Msg, error) {
 	args := strings.Fields(s)
 
 	if len(args) == 0 {
@@ -16,6 +25,15 @@ func Parse(s string) (any, error) {
 		return nil, nil
 	}
 
-	// TODO rn theres no commands so anything is invalid
-	return nil, fmt.Errorf("%w: %s", InvalidCommandErr, s)
+	var msg tea.Msg
+	var err error
+
+	switch command(args[0]) {
+	case transferCmd:
+		msg, err = parseTransferCmd(args[1:])
+	default:
+		msg, err = nil, fmt.Errorf("%w: %s", InvalidCommandErr, s)
+	}
+
+	return msg, err
 }
