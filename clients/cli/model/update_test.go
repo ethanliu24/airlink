@@ -1,6 +1,8 @@
 package model
 
 import (
+	"airlink/clients/cli/commands"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -60,8 +62,8 @@ func TestInvalidCommandFeedback(t *testing.T) {
 		t.Error("invalid command unexpectedly scheduled asynchronous work")
 	}
 
-	if got := m.commandSecState.Input.Value(); got != "sned" {
-		t.Errorf("invalid command was lost: %q", got)
+	if got := m.commandSecState.Input.Value(); got != "" {
+		t.Errorf("invalid command was not cleared: %q", got)
 	}
 	if m.focusedSection != commandSection {
 		t.Error("command section lost focus")
@@ -71,7 +73,7 @@ func TestInvalidCommandFeedback(t *testing.T) {
 	}
 	assertCommandLayout(t, m, 4)
 
-	m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	m.Update(tea.PasteMsg{Content: "sne"})
 	if got := m.commandSecState.Error; got != "invalid command: sned" {
 		t.Errorf("editing changed the error: %q", got)
 	}
@@ -82,7 +84,6 @@ func TestInvalidCommandFeedback(t *testing.T) {
 		t.Errorf("new submission did not replace the error: %q", got)
 	}
 
-	m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if got := m.commandSecState.Error; got != "" {
 		t.Errorf("blank submission did not clear the error: %q", got)
@@ -105,9 +106,89 @@ func TestLongInvalidCommandFitsTerminal(t *testing.T) {
 	m.Init()
 	m.Update(tea.PasteMsg{Content: strings.Repeat("x", 5000)})
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	assertCommandLayout(t, m, 15)
+	assertCommandLayout(t, m, 4)
 	layout, cursor := m.composeLayout()
 	if !strings.Contains(layout, "! invalid command:") || cursor == nil || cursor.Position.Y >= m.height-2 {
 		t.Fatalf("error or cursor missing from command view: cursor %+v", cursor)
+	}
+}
+
+func TestTransferCommandSubmission(t *testing.T) {
+	path, err := filepath.Abs("photo.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name  string
+		input string
+		want  commands.TransferSendMsg
+	}{
+		{"empty transfer", "transfer send", commands.TransferSendMsg{}},
+		{"file only", "transfer send photo.jpg", commands.TransferSendMsg{AbsPath: path}},
+		{"all arguments", "transfer send --peer-id=abc --peer-addr=127.0.0.1:9000 photo.jpg", commands.TransferSendMsg{AbsPath: path, PeerId: "abc", PeerAddr: "127.0.0.1:9000"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newTestModel(80, 24, true)
+			m.Init()
+			m.Update(tea.PasteMsg{Content: "transfer"})
+			m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			if m.commandSecState.Error == "" {
+				t.Fatal("expected an error before the valid submission")
+			}
+
+			m.Update(tea.PasteMsg{Content: tt.input})
+			_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			if cmd == nil {
+				t.Fatal("valid transfer command did not schedule a message")
+			}
+			msg := cmd()
+			got, ok := msg.(*commands.TransferSendMsg)
+			if !ok || got == nil || *got != tt.want {
+				t.Errorf("command returned %T (%+v), want %+v", msg, msg, tt.want)
+			}
+			if got := m.commandSecState.Input.Value(); got != "" {
+				t.Errorf("command input was not cleared: %q", got)
+			}
+			if got := m.commandSecState.Error; got != "" {
+				t.Errorf("valid command did not clear the previous error: %q", got)
+			}
+			if m.focusedSection != commandSection {
+				t.Error("command section lost focus")
+			}
+			assertCommandLayout(t, m, 3)
+		})
+	}
+}
+
+func TestTransferCommandFlagErrorFeedback(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"transfer send --unknown", "flag provided but not defined"},
+		{"transfer send --peer-id", "flag needs an argument"},
+		{"transfer send first.jpg second.jpg", "too many positional arguments"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			m := newTestModel(80, 24, true)
+			m.Init()
+			m.Update(tea.PasteMsg{Content: tt.input})
+			_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+			if cmd != nil {
+				t.Error("invalid transfer unexpectedly scheduled a message")
+			}
+			if got := m.commandSecState.Error; !strings.HasPrefix(got, "flag parse error: ") || !strings.Contains(got, tt.want) {
+				t.Errorf("command error = %q, want flag parse error containing %q", got, tt.want)
+			}
+			if got := m.commandSecState.Input.Value(); got != "" {
+				t.Errorf("invalid transfer input was not cleared: %q", got)
+			}
+			if layout, _ := m.composeLayout(); !strings.Contains(layout, "! flag parse error:") {
+				t.Error("flag error missing from layout")
+			}
+			assertCommandLayout(t, m, 4)
+		})
 	}
 }

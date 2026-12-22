@@ -24,26 +24,27 @@ func CommandSectionKeybinding(state *CommandState, msg tea.Msg) tea.Cmd {
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "enter":
-			event, err := commands.Parse(state.Input.Value())
-			if errors.Is(err, commands.InvalidCommandErr) {
+			curCmd := state.Input.Value()
+			state.Input.Clear()
+			eventMsg, err := commands.Parse(curCmd)
+			if errors.Is(err, commands.InvalidCommandErr) || errors.Is(err, commands.FlagParseErr) {
 				state.Error = err.Error()
 				return nil
 			}
 
 			state.Error = ""
 
-			// TODO emit to notification if there's an err and its display is not handled
+			// TODO emit to notification if there's an err and it shouldn't be displayed here
 			// if err != nil {
 			// 	return func() tea.Msg { return e.g. NotificationErrorMsg{Err: err} }
 			// }
 
 			state.Input.Clear()
-			if event == nil {
+			if eventMsg == nil {
 				return nil
 			}
 
-			state.Error = ""
-			return func() tea.Msg { return event }
+			return func() tea.Msg { return eventMsg }
 		}
 	}
 
