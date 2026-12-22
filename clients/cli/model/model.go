@@ -3,6 +3,7 @@ package model
 import (
 	"airlink/clients/cli/components"
 	"airlink/clients/cli/sections"
+	"airlink/clients/cli/workflows/transfer"
 	"airlink/internal/node"
 	"os"
 
@@ -21,6 +22,8 @@ const (
 
 type Model struct {
 	node *node.P2PNode
+
+	sendWorkflows map[string]*transfer.SendWorkflow
 
 	width          int
 	height         int
