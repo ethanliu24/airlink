@@ -2,6 +2,7 @@ package model
 
 import (
 	"airlink/clients/cli/commands"
+	"airlink/clients/cli/sections"
 	"airlink/clients/cli/workflows/transfer"
 	"airlink/internal/node"
 	"errors"
@@ -54,6 +55,62 @@ func TestGlobalQuitFromAnySection(t *testing.T) {
 		if _, ok := cmd().(tea.QuitMsg); !ok {
 			t.Errorf("section %d: expected quit message", section)
 		}
+	}
+}
+
+func TestGlobalTabSwitchFromAnySection(t *testing.T) {
+	bindings := []struct {
+		mod      tea.KeyMod
+		previous rune
+		next     rune
+	}{
+		{tea.ModAlt | tea.ModSuper, tea.KeyLeft, tea.KeyRight},
+		{tea.ModCtrl, tea.KeyPgUp, tea.KeyPgDown},
+		{0, tea.KeyF7, tea.KeyF9},
+	}
+	for _, binding := range bindings {
+		for _, section := range []layoutSection{commandSection, pageSection, profileSection, transfersSection, notificationsSection} {
+			m := newTestModel(80, 24, false)
+			m.Init()
+			m.Update(tea.PasteMsg{Content: "transfer send"})
+			m.focusedSection = section
+			before := m.commandSecState.Input.Value()
+			for _, step := range []struct {
+				key  rune
+				want sections.Tab
+			}{
+				{binding.next, sections.TransfersTab},
+				{binding.next, sections.PeersTab},
+				{binding.previous, sections.TransfersTab},
+				{binding.previous, sections.HomeTab},
+				{binding.previous, sections.HelpTab},
+				{binding.next, sections.HomeTab},
+			} {
+				msg := tea.KeyPressMsg{Code: step.key, Mod: binding.mod}
+				_, cmd := m.Update(msg)
+				if cmd != nil || m.pageSecState.ActiveTab != step.want {
+					t.Fatalf("section %d, %s selected %q, want %q", section, msg.Keystroke(), m.pageSecState.ActiveTab, step.want)
+				}
+				if m.focusedSection != section || m.commandSecState.Input.Value() != before {
+					t.Fatal("tab shortcut changed focus or command input")
+				}
+			}
+		}
+	}
+}
+
+func TestUnmodifiedArrowsDoNotSwitchTabs(t *testing.T) {
+	m := newTestModel(80, 24, false)
+	m.Init()
+	m.pageSecState.ActiveTab = sections.PeersTab
+	m.Update(tea.PasteMsg{Content: "ab"})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if m.pageSecState.ActiveTab != sections.PeersTab {
+		t.Error("unmodified arrow changed the current tab")
+	}
+	if got := m.commandSecState.Input.Value(); got != "axb" {
+		t.Errorf("command input = %q, want axb", got)
 	}
 }
 

@@ -9,29 +9,32 @@ import (
 	"charm.land/bubbletea/v2"
 )
 
-func globalKeybinding(_ *Model, key string) tea.Cmd {
+func globalKeybinding(m *Model, key string) (tea.Cmd, bool) {
 	switch key {
 	case "ctrl+c":
-		return tea.Quit
+		return tea.Quit, true
+	case "alt+super+left", "ctrl+pgup", "f7":
+		m.pageSecState.MoveTab(-1)
+		return nil, true
+	case "alt+super+right", "ctrl+pgdown", "f9":
+		m.pageSecState.MoveTab(1)
+		return nil, true
 	}
 
-	return nil
+	return nil, false
 }
 
 func (m *Model) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
-	var cmd tea.Cmd = nil
-	key := msg.String()
+	if cmd, handled := globalKeybinding(m, msg.Keystroke()); handled {
+		return cmd
+	}
 
 	switch m.focusedSection {
 	case commandSection:
-		cmd = sections.CommandSectionKeybinding(m.commandSecState, msg)
+		return sections.CommandSectionKeybinding(m.commandSecState, msg)
 	}
 
-	if cmd == nil {
-		cmd = globalKeybinding(m, key)
-	}
-
-	return cmd
+	return nil
 }
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
