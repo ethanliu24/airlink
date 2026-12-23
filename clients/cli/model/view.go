@@ -49,8 +49,8 @@ var sectionBorder lipgloss.Border = lipgloss.Border{
 	Right:       "│",
 	TopLeft:     "╭",
 	TopRight:    "╮",
-	BottomLeft:  "└",
-	BottomRight: "┘",
+	BottomLeft:  "╰",
+	BottomRight: "╯",
 }
 
 type layoutPlan struct {

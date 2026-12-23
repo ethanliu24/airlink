@@ -142,7 +142,7 @@ func assertCommandLayout(t *testing.T, m *Model, wantHeight int) {
 	if width != m.width || height != m.height {
 		t.Fatalf("terminal %dx%d: rendered %dx%d", m.width, m.height, width, height)
 	}
-	if !strings.Contains(layout, "page") {
+	if !strings.Contains(layout, "Home") {
 		t.Error("main page disappeared")
 	}
 	lines := strings.Split(layout, "\n")
