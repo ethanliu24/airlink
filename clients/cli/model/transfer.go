@@ -15,7 +15,6 @@ func (m *Model) startSendWorkflow(request commands.TransferSendMsg) tea.Cmd {
 	workflow := &transfer.SendWorkflow{
 		ID:      workflows.NewWorkflowId(),
 		Request: request,
-		Status:  transfer.SendDraft,
 	}
 
 	if m.sendWorkflows == nil {
@@ -27,20 +26,15 @@ func (m *Model) startSendWorkflow(request commands.TransferSendMsg) tea.Cmd {
 }
 
 func (m *Model) advanceSendWorkflow(workflow *transfer.SendWorkflow) tea.Cmd {
-	workflow.Missing = transfer.NextMissingSendField(workflow.Request)
-	if workflow.Missing != "" {
-		return m.showSendStep(workflow, workflow.Missing)
+	if missing := transfer.NextMissingSendField(workflow.Request); missing != "" {
+		return m.showSendStep(workflow, missing)
 	}
 
-	var focusCmd tea.Cmd
-	if m.pageSecState.Transfers.WorkflowId == workflow.ID {
-		m.pageSecState.Transfers = pages.TransfersState{}
-		if m.focusedSection == pageSection {
-			focusCmd = m.focusCommand()
-		}
+	// Keep the selected workflow accessible after send setup begins.
+	page := m.pageSecState.Transfers
+	if page.WorkflowId == workflow.ID || page.Missing == "" {
+		m.pageSecState.Transfers = pages.TransfersState{WorkflowId: workflow.ID, SelectedFile: workflow.Request.AbsPath}
 	}
-
-	workflow.Status = transfer.SendStarting
 	WorkflowId := workflow.ID
 	request := workflow.Request
 	n := m.node
@@ -49,7 +43,7 @@ func (m *Model) advanceSendWorkflow(workflow *transfer.SendWorkflow) tea.Cmd {
 		id, err := transfer.Send(n, request)
 		return transfer.SendResultMsg{WorkflowId: WorkflowId, ID: id, Err: err}
 	}
-	return tea.Batch(sendCmd, focusCmd)
+	return sendCmd
 }
 
 func (m *Model) showSendStep(workflow *transfer.SendWorkflow, step transfer.MissingSendField) tea.Cmd {
@@ -77,7 +71,7 @@ func (m *Model) showSendStep(workflow *transfer.SendWorkflow, step transfer.Miss
 func (m *Model) backToFilePicker() tea.Cmd {
 	page := m.pageSecState.Transfers
 	workflow, ok := m.sendWorkflows[page.WorkflowId]
-	if !ok || workflow.Status != transfer.SendDraft || page.PeerDiscovery == nil {
+	if !ok || page.PeerDiscovery == nil {
 		return nil
 	}
 	return m.showSendStep(workflow, transfer.MissingFilePath)
@@ -85,7 +79,7 @@ func (m *Model) backToFilePicker() tea.Cmd {
 
 func (m *Model) handleFileSelected(msg pages.FileSelectedMsg) tea.Cmd {
 	workflow, ok := m.sendWorkflows[msg.WorkflowId]
-	if !ok || m.pageSecState.Transfers.WorkflowId != msg.WorkflowId || workflow.Status != transfer.SendDraft || m.pageSecState.Transfers.Missing != transfer.MissingFilePath || msg.Path == "" {
+	if !ok || m.pageSecState.Transfers.WorkflowId != msg.WorkflowId || m.pageSecState.Transfers.Missing != transfer.MissingFilePath || msg.Path == "" {
 		return nil
 	}
 
@@ -95,11 +89,12 @@ func (m *Model) handleFileSelected(msg pages.FileSelectedMsg) tea.Cmd {
 
 func (m *Model) handlePeerSelected(msg pages.PeerSelectedMsg) tea.Cmd {
 	workflow, ok := m.sendWorkflows[msg.WorkflowId]
-	if !ok || m.pageSecState.Transfers.WorkflowId != msg.WorkflowId || workflow.Status != transfer.SendDraft || msg.PeerID == "" || msg.PeerAddr == "" {
+	if !ok || m.pageSecState.Transfers.WorkflowId != msg.WorkflowId || msg.PeerID == "" || msg.PeerAddr == "" {
 		return nil
 	}
 
-	if (workflow.Missing != transfer.MissingPeerID && workflow.Missing != transfer.MissingPeerAddr) || m.pageSecState.Transfers.Missing != workflow.Missing {
+	missing := transfer.NextMissingSendField(workflow.Request)
+	if (missing != transfer.MissingPeerID && missing != transfer.MissingPeerAddr) || m.pageSecState.Transfers.Missing != missing {
 		return nil
 	}
 
@@ -114,18 +109,27 @@ func (m *Model) handlePeerSelected(msg pages.PeerSelectedMsg) tea.Cmd {
 	return m.advanceSendWorkflow(workflow)
 }
 
-func (m *Model) handleSendResult(msg transfer.SendResultMsg) {
+func (m *Model) handleSendResult(msg transfer.SendResultMsg) tea.Cmd {
 	workflow, ok := m.sendWorkflows[msg.WorkflowId]
-	if !ok || workflow.Status != transfer.SendStarting {
-		return
+	if !ok || workflow.TransferID != "" || transfer.NextMissingSendField(workflow.Request) != "" {
+		return nil
 	}
 
 	if msg.Err != nil {
-		workflow.Status = transfer.SendFailed
-		workflow.Err = msg.Err
-		return
+		delete(m.sendWorkflows, workflow.ID)
+		if !workflow.CancelRequested {
+			m.commandSecState.Error = msg.Err.Error()
+			if m.pageSecState.Transfers.WorkflowId == workflow.ID {
+				m.pageSecState.Transfers = pages.TransfersState{}
+				return m.focusCommand()
+			}
+		}
+		return nil
 	}
 
 	workflow.TransferID = msg.ID
-	workflow.Status = transfer.SendSending
+	if workflow.CancelRequested {
+		return m.cancelAdmittedSend(workflow)
+	}
+	return nil
 }

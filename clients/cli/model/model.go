@@ -7,6 +7,7 @@ import (
 	"airlink/clients/cli/workflows/transfer"
 	"airlink/internal/discovery"
 	"airlink/internal/node"
+	engineTransfer "airlink/internal/transfer"
 	"os"
 
 	"github.com/charmbracelet/x/term"
@@ -25,6 +26,7 @@ const (
 type Model struct {
 	node         *node.P2PNode
 	peerSnapshot func() []discovery.PeerRecord
+	cancelSend   func(engineTransfer.TransferId) error
 
 	sendWorkflows map[workflows.WorkflowId]*transfer.SendWorkflow
 
@@ -55,6 +57,7 @@ func InitialModel(node *node.P2PNode) (*Model, error) {
 	return &Model{
 		node:         node,
 		peerSnapshot: node.GetPeers,
+		cancelSend:   node.CancelSend,
 
 		width:          width,
 		height:         height,

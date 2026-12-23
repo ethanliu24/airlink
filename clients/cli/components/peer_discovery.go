@@ -197,8 +197,12 @@ func (p *PeerDiscovery) View(width, height int, extraHelp ...key.Binding) string
 	}
 	lines = append(lines, status)
 	if footerHeight == 2 {
+		selectHelp := "select"
+		if len(extraHelp) > 1 {
+			selectHelp = "pick"
+		}
 		bindings := []key.Binding{
-			key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "select")),
+			key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", selectHelp)),
 			key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "send")),
 		}
 		bindings = append(bindings, extraHelp...)

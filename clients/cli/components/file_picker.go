@@ -200,7 +200,7 @@ func (p *FilePicker) Blur() {
 	p.pathInput.Blur()
 }
 
-func (p *FilePicker) View(width, height int) string {
+func (p *FilePicker) View(width, height int, extraHelp ...key.Binding) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
@@ -250,15 +250,21 @@ func (p *FilePicker) View(width, height int) string {
 			bindings = []key.Binding{
 				key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "jump/select")),
 				key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "list")),
-				key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "list")),
 			}
+			bindings = append(bindings, extraHelp...)
+			bindings = append(bindings, key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "list")))
 		} else {
+			openHelp := "open/select"
+			if len(extraHelp) > 0 {
+				openHelp = "open"
+			}
 			bindings = []key.Binding{
 				key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "browse")),
-				key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open/select")),
+				key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", openHelp)),
 				key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "path")),
-				key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "command")),
 			}
+			bindings = append(bindings, extraHelp...)
+			bindings = append(bindings, key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "command")))
 		}
 		lines = append(lines[:contentHeight], ViewHelp(width, bindings...))
 	}
