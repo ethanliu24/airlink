@@ -2,6 +2,7 @@ package model
 
 import (
 	"airlink/clients/cli/commands"
+	"airlink/clients/cli/components"
 	"airlink/clients/cli/pages"
 	"airlink/clients/cli/sections"
 	"airlink/clients/cli/workflows"
@@ -20,7 +21,7 @@ func (m *Model) startSendWorkflow(request commands.TransferSendMsg) tea.Cmd {
 	if m.sendWorkflows == nil {
 		m.sendWorkflows = make(map[workflows.WorkflowId]*transfer.SendWorkflow)
 	}
-	
+
 	m.sendWorkflows[workflow.ID] = workflow
 	return m.advanceSendWorkflow(workflow)
 }
@@ -33,11 +34,27 @@ func (m *Model) advanceSendWorkflow(workflow *transfer.SendWorkflow) tea.Cmd {
 			WorkflowId: workflow.ID,
 			Missing:    workflow.Missing,
 		}
+
+		if workflow.Missing == transfer.MissingFilePath {
+			picker := components.NewFilePicker()
+			m.pageSecState.Transfers.FilePicker = picker
+			m.focusFilePicker()
+			return picker.Init()
+		}
+
+		if m.focusedSection == pageSection {
+			return m.focusCommand()
+		}
+		
 		return nil
 	}
 
+	var focusCmd tea.Cmd
 	if m.pageSecState.Transfers.WorkflowId == workflow.ID {
 		m.pageSecState.Transfers = pages.TransfersState{}
+		if m.focusedSection == pageSection {
+			focusCmd = m.focusCommand()
+		}
 	}
 
 	workflow.Status = transfer.SendStarting
@@ -45,10 +62,11 @@ func (m *Model) advanceSendWorkflow(workflow *transfer.SendWorkflow) tea.Cmd {
 	request := workflow.Request
 	n := m.node
 
-	return func() tea.Msg {
+	sendCmd := func() tea.Msg {
 		id, err := transfer.Send(n, request)
 		return transfer.SendResultMsg{WorkflowId: WorkflowId, ID: id, Err: err}
 	}
+	return tea.Batch(sendCmd, focusCmd)
 }
 
 func (m *Model) handleFileSelected(msg pages.FileSelectedMsg) tea.Cmd {

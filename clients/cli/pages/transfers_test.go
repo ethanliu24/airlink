@@ -15,7 +15,7 @@ func TestViewTransfers(t *testing.T) {
 		{transfer.MissingPeerID, "Send / Choose a recipient"},
 		{transfer.MissingPeerAddr, "Send / Choose a recipient"},
 	} {
-		if got := ViewTransfers(&TransfersState{Missing: tt.missing}); got != tt.want {
+		if got := ViewTransfers(&TransfersState{Missing: tt.missing}, 54, 10); got != tt.want {
 			t.Errorf("ViewTransfers(%q) = %q, want %q", tt.missing, got, tt.want)
 		}
 	}

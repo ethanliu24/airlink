@@ -27,7 +27,7 @@ func TestViewPageTabs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			state := &PageState{ActiveTab: tt.tab}
-			header, _, _ := strings.Cut(ansi.Strip(ViewPage(state)), "\n")
+			header, _, _ := strings.Cut(ansi.Strip(ViewPage(state, 58, 15)), "\n")
 			if got := strings.Join(strings.Fields(header), " "); got != tt.want {
 				t.Errorf("tab header = %q, want %q", got, tt.want)
 			}
@@ -41,7 +41,7 @@ func TestViewPageTabs(t *testing.T) {
 func TestViewPageContent(t *testing.T) {
 	for _, tab := range []Tab{"", HomeTab, TransfersTab, PeersTab, SettingsTab, HelpTab} {
 		t.Run(string(tab), func(t *testing.T) {
-			_, content, _ := strings.Cut(ansi.Strip(ViewPage(&PageState{ActiveTab: tab})), "\n")
+			_, content, _ := strings.Cut(ansi.Strip(ViewPage(&PageState{ActiveTab: tab}, 58, 15)), "\n")
 			want := ""
 			if tab == "" || tab == HomeTab {
 				want = ansi.Strip(pages.ViewHome())
@@ -57,22 +57,22 @@ func TestViewPageContent(t *testing.T) {
 
 func TestViewPageSwitchesContent(t *testing.T) {
 	state := &PageState{ActiveTab: HomeTab}
-	home := ViewPage(state)
+	home := ViewPage(state, 58, 15)
 
 	state.ActiveTab = PeersTab
-	peers := ViewPage(state)
+	peers := ViewPage(state, 58, 15)
 	if home == peers {
 		t.Fatal("switching tabs did not change the page")
 	}
 
 	state.ActiveTab = HomeTab
-	if got := ViewPage(state); got != home {
+	if got := ViewPage(state, 58, 15); got != home {
 		t.Error("returning to Home did not restore its view")
 	}
 }
 
 func TestViewPageContentPadding(t *testing.T) {
-	lines := strings.Split(ansi.Strip(ViewPage(&PageState{ActiveTab: HomeTab})), "\n")
+	lines := strings.Split(ansi.Strip(ViewPage(&PageState{ActiveTab: HomeTab}, 58, 15)), "\n")
 	if len(lines) != 4 {
 		t.Fatalf("rendered page has %d lines, want tab row, content and two padding rows", len(lines))
 	}
@@ -123,11 +123,11 @@ func TestPageTabNavigationPreservesTransferStep(t *testing.T) {
 	}
 	want := state.Transfers
 	state.MoveTab(1)
-	if state.ActiveTab != PeersTab || strings.Contains(ViewPage(state), "Choose a file") {
+	if state.ActiveTab != PeersTab || strings.Contains(ViewPage(state, 58, 15), "Choose a file") {
 		t.Fatal("switching away did not open the peers tab")
 	}
 	state.MoveTab(-1)
-	if state.ActiveTab != TransfersTab || state.Transfers != want || !strings.Contains(ViewPage(state), "Choose a file") {
+	if state.ActiveTab != TransfersTab || state.Transfers != want || !strings.Contains(ViewPage(state, 58, 15), "Choose a file") {
 		t.Fatal("returning to Transfers did not restore the pending send step")
 	}
 }

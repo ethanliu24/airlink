@@ -152,7 +152,6 @@ func (m *Model) composeLayout() (string, *tea.Cursor) {
 
 	profile := sections.ViewProfile(m.profileSecState)
 	transfers := sections.ViewTransfers(m.transfersSecState)
-	page := sections.ViewPage(m.pageSecState)
 	notifications := sections.ViewNotification(m.notificationsSecState)
 
 	panelStyle := lipgloss.NewStyle().Border(sectionBorder)
@@ -200,6 +199,10 @@ func (m *Model) composeLayout() (string, *tea.Cursor) {
 			Width(w).
 			Height(h)
 	})
+	page := sections.ViewPage(m.pageSecState,
+		pageStyle.GetWidth()-pageStyle.GetHorizontalFrameSize(),
+		pageStyle.GetHeight()-pageStyle.GetVerticalFrameSize(),
+	)
 
 	top := lipgloss.JoinHorizontal(
 		lipgloss.Left,
