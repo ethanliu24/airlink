@@ -47,6 +47,28 @@ func TestPeerDiscoveryViewAndSelection(t *testing.T) {
 	}
 }
 
+func TestPeerDiscoveryShowsFullIDWhenSpaceAllows(t *testing.T) {
+	const id = "12345678-1234-1234-1234-123456789abc"
+	picker := NewPeerDiscovery("", "")
+	picker.SetPeers([]discovery.PeerRecord{
+		discoveredPeer(id, "MacBook", "192.168.1.12:2222"),
+	})
+	for _, width := range []int{66, 72, 80} {
+		view := ansi.Strip(picker.View(width, 8))
+		for _, text := range []string{"MacBook", "192.168.1.12:2222", id} {
+			if !strings.Contains(view, text) {
+				t.Errorf("view at width %d missing %q: %s", width, text, view)
+			}
+		}
+	}
+	picker.SetPeers([]discovery.PeerRecord{
+		discoveredPeer(id, "A device with a particularly long display name", "192.168.1.12:2222"),
+	})
+	if view := ansi.Strip(picker.View(80, 8)); !strings.Contains(view, id) {
+		t.Fatalf("long device name hid the peer ID: %s", view)
+	}
+}
+
 func TestPeerDiscoveryPreservesSelectionOnRefresh(t *testing.T) {
 	picker := NewPeerDiscovery("", "")
 	first := discoveredPeer("first", "Alpha", "127.0.0.1:2222")

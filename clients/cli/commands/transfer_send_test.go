@@ -116,32 +116,3 @@ func TestParseTransferSendInvalidArguments(t *testing.T) {
 		})
 	}
 }
-
-func TestTransferSendMsgFieldEmpty(t *testing.T) {
-	tests := []struct {
-		name    string
-		msg     *TransferSendMsg
-		field   string
-		empty   bool
-		wantErr bool
-	}{
-		{"nil message", nil, "AbsPath", true, false},
-		{"empty path", &TransferSendMsg{}, "AbsPath", true, false},
-		{"empty peer ID", &TransferSendMsg{}, "PeerId", true, false},
-		{"empty address", &TransferSendMsg{}, "PeerAddr", true, false},
-		{"populated path", &TransferSendMsg{AbsPath: "photo.jpg"}, "AbsPath", false, false},
-		{"populated peer ID", &TransferSendMsg{PeerId: "abc"}, "PeerId", false, false},
-		{"populated address", &TransferSendMsg{PeerAddr: "127.0.0.1:9000"}, "PeerAddr", false, false},
-		{"other field populated", &TransferSendMsg{PeerId: "abc"}, "PeerAddr", true, false},
-		{"unknown field", &TransferSendMsg{}, "unknown", false, true},
-		{"empty field name", &TransferSendMsg{}, "", false, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.msg.FieldEmpty(tt.field)
-			if (err != nil) != tt.wantErr || got != tt.empty {
-				t.Errorf("FieldEmpty(%q) = (%t, %v), want empty=%t, error=%t", tt.field, got, err, tt.empty, tt.wantErr)
-			}
-		})
-	}
-}

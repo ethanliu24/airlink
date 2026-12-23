@@ -51,7 +51,6 @@ func InitialModel(node *node.P2PNode) (*Model, error) {
 		transferWorkflow: transfer.Model{
 			Node:         node,
 			PeerSnapshot: node.GetPeers,
-			Cancel:       node.CancelSend,
 		},
 
 		width:          width,

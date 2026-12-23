@@ -2,78 +2,63 @@ package transfer
 
 import (
 	"airlink/clients/cli/commands"
-	"airlink/internal/transfer"
+	engineTransfer "airlink/internal/transfer"
 	"errors"
+	"net"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
-func TestCancelSendCommand(t *testing.T) {
-	workflow := &SendWorkflow{ID: "workflow", TransferID: "transfer"}
-	failure := errors.New("cancel failed")
-	var canceled transfer.TransferId
-	cmd := CancelSend(workflow, func(id transfer.TransferId) error {
-		canceled = id
-		return failure
-	})
-	if canceled != "" {
-		t.Fatal("cancellation ran before the command")
-	}
-	workflow.TransferID = "different"
-	msg := cmd().(SendCancelResultMsg)
-	if canceled != "transfer" || msg.WorkflowId != "workflow" || !errors.Is(msg.Err, failure) {
-		t.Fatalf("unexpected cancellation result: %+v, transfer %q", msg, canceled)
-	}
-	if result := CancelSend(workflow, nil)().(SendCancelResultMsg); result.Err == nil {
-		t.Fatal("missing cancellation callback should produce an error")
-	}
-}
-
-func TestCancelFocusedWorkflow(t *testing.T) {
-	var model Model
+func TestCancelFocusedTransfer(t *testing.T) {
+	var canceled engineTransfer.TransferId
+	model := Model{Node: &testSendNode{cancel: func(id string) error { canceled = id; return nil }}}
 	var page PageState
-	model.Update(&page, &commands.TransferSendMsg{})
-	draft := page.WorkflowId
+	model.Update(&page, &engineTransfer.RequestSendFilePathPayload{TransferId: "pending", Done: make(chan struct{})})
 	result := model.CancelFocused(&page)
-	if result.Focus != FocusCommand || result.Command != nil || model.Workflows[draft] != nil || page != (PageState{}) {
-		t.Fatal("canceling a draft should clear it immediately")
-	}
+	require.Equal(t, "pending", canceled)
+	require.Equal(t, FocusCommand, result.Focus)
+	require.Equal(t, PageState{}, page)
+	require.Equal(t, KeepFocus, model.CancelFocused(&page).Focus)
+}
 
-	var canceled transfer.TransferId
-	model.Cancel = func(id transfer.TransferId) error {
-		canceled = id
-		return nil
-	}
-	model.Update(&page, &commands.TransferSendMsg{AbsPath: "/file.txt", PeerId: "peer", PeerAddr: "127.0.0.1:9000"})
-	id := page.WorkflowId
-	result = model.CancelFocused(&page)
-	if result.Command != nil || result.Focus != FocusCommand || !model.Workflows[id].CancelRequested {
-		t.Fatal("canceling during send setup should defer cancellation")
-	}
-	result, _ = model.Update(&page, SendResultMsg{WorkflowId: id, ID: "transfer"})
-	if result.Command == nil || canceled != "" {
-		t.Fatal("admitted send should schedule cancellation")
-	}
-	model.Update(&page, result.Command())
-	if canceled != "transfer" || model.Workflows[id] != nil {
-		t.Fatal("successful cancellation did not remove the workflow")
+func TestCancelStartingSend(t *testing.T) {
+	for _, failure := range []error{nil, errors.New("setup failed")} {
+		var canceled string
+		model := Model{Node: &testSendNode{
+			send:   func(string, *net.UDPAddr, string) (string, error) { return "engine-transfer", failure },
+			cancel: func(id string) error { canceled = id; return nil },
+		}}
+		var page PageState
+		request := commands.TransferSendMsg{AbsPath: "/file.txt", PeerId: "peer", PeerAddr: "127.0.0.1:9000"}
+		result, _ := model.Update(&page, &request)
+		cmd := result.Command
+		require.NotNil(t, page.Starting)
+		require.Equal(t, FocusCommand, model.CancelFocused(&page).Focus)
+		require.Equal(t, PageState{}, page)
+		require.Empty(t, canceled)
+		model.Update(&page, &engineTransfer.RequestSendFilePathPayload{TransferId: "newer", Done: make(chan struct{})})
+		newer := page
+		result, _ = model.Update(&page, cmd())
+		require.NoError(t, result.Err)
+		require.Equal(t, newer, page)
+		if failure == nil {
+			require.Equal(t, "engine-transfer", canceled)
+		} else {
+			require.Empty(t, canceled)
+		}
 	}
 }
 
-func TestCancelFailureKeepsNewerDraft(t *testing.T) {
+func TestCancelFailureAllowsRetry(t *testing.T) {
 	failure := errors.New("cancel failed")
-	model := Model{Cancel: func(transfer.TransferId) error { return failure }}
-	var page PageState
-	model.Update(&page, &commands.TransferSendMsg{AbsPath: "/file.txt", PeerId: "peer", PeerAddr: "127.0.0.1:9000"})
-	id := page.WorkflowId
-	model.Update(&page, SendResultMsg{WorkflowId: id, ID: "transfer"})
-	cmd := model.CancelFocused(&page).Command
-	if cmd == nil {
-		t.Fatal("expected cancellation command")
-	}
-	model.Update(&page, &commands.TransferSendMsg{})
-	draft := page
-	result, _ := model.Update(&page, cmd())
-	if !errors.Is(result.Err, failure) || model.Workflows[id].CancelRequested || page != draft {
-		t.Fatal("failed cancellation should permit retry and preserve the newer draft")
-	}
+	model := Model{Node: &testSendNode{cancel: func(string) error { return failure }}}
+	page := PageState{TransferId: "active", SelectedFile: "/file.txt"}
+	before := page
+	result := model.CancelFocused(&page)
+	require.ErrorIs(t, result.Err, failure)
+	require.Equal(t, before, page)
+	model.Node = &testSendNode{cancel: func(id string) error { require.Equal(t, "active", id); return nil }}
+	require.Equal(t, FocusCommand, model.CancelFocused(&page).Focus)
+	require.Equal(t, PageState{}, page)
 }

@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/clients/cli/commands"
 	"airlink/clients/cli/components"
+	engineTransfer "airlink/internal/transfer"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -20,20 +21,18 @@ func TestUpdateMessageRouting(t *testing.T) {
 
 	for _, msg := range []tea.Msg{
 		(*commands.TransferSendMsg)(nil),
-		FileSelectedMsg{WorkflowId: "stale", Path: "/file.txt"},
-		PeerSelectedMsg{WorkflowId: "stale", PeerID: "peer", PeerAddr: "127.0.0.1:9000"},
 		components.FilePickerLoadedMsg{},
 		components.FilePickerSelectedMsg{Picker: components.NewFilePicker(), Path: "/file.txt"},
 		components.DiscoveredPeerSelectedMsg{Picker: components.NewPeerDiscovery("", ""), PeerID: "peer", PeerAddr: "127.0.0.1:9000"},
 		PeerDiscoveryRefreshMsg{Picker: components.NewPeerDiscovery("", "")},
-		SendResultMsg{WorkflowId: "stale", ID: "transfer"},
-		SendCancelResultMsg{WorkflowId: "stale"},
+		SendResultMsg{ID: "transfer"},
+		&engineTransfer.TransferFinishedPayload{TransferId: "stale", Direction: engineTransfer.TransferSend},
 	} {
 		if result, handled := model.Update(&page, msg); !handled || result.Command != nil || result.Focus != KeepFocus || result.Err != nil {
 			t.Errorf("stale message %T: result %+v, handled %v", msg, result, handled)
 		}
 	}
-	if len(model.Workflows) != 0 || page != (PageState{}) {
+	if page != (PageState{}) {
 		t.Fatal("unrelated or stale messages changed workflow state")
 	}
 }
@@ -41,7 +40,7 @@ func TestUpdateMessageRouting(t *testing.T) {
 func TestHandleKeyPreservesFilePickerFocus(t *testing.T) {
 	var model Model
 	var page PageState
-	result, handled := model.Update(&page, &commands.TransferSendMsg{})
+	result, handled := model.Update(&page, &engineTransfer.RequestSendFilePathPayload{TransferId: "engine-transfer", Done: make(chan struct{})})
 	if !handled || result.Command == nil || result.Focus != FocusPage || page.FilePicker == nil {
 		t.Fatal("expected the file picker")
 	}
@@ -61,5 +60,21 @@ func TestHandleKeyPreservesFilePickerFocus(t *testing.T) {
 	page.Blur()
 	if page.FilePicker.EditingPath() {
 		t.Fatal("blur did not close path editing")
+	}
+}
+
+func TestExpiredEnginePromptsAreIgnored(t *testing.T) {
+	var model Model
+	var page PageState
+	done := make(chan struct{})
+	close(done)
+	for _, msg := range []tea.Msg{
+		&engineTransfer.RequestSendFilePathPayload{TransferId: "expired", Done: done},
+		&engineTransfer.RequestSendPeerAddrPayload{TransferId: "expired", Done: done},
+		&engineTransfer.RequestSendPeerIdPayload{TransferId: "expired", Done: done},
+	} {
+		if result, handled := model.Update(&page, msg); !handled || result.Command != nil || result.Focus != KeepFocus || page.HasSend() {
+			t.Fatalf("expired prompt changed the page: %+v", result)
+		}
 	}
 }

@@ -106,6 +106,45 @@ func (c *promptConsole) enqueue(request promptRequest) error {
 func (c *promptConsole) eventHandler(n *node.P2PNode) event.EventHandlerFunc {
 	return func(e event.Event) error {
 		switch e.Name() {
+		case transfer.RequestSendFilePathEvtName:
+			payload, ok := e.Payload().(*transfer.RequestSendFilePathPayload)
+			if !ok || payload == nil {
+				return errors.New("invalid send file path payload")
+			}
+			return c.enqueue(promptRequest{
+				question: "Enter file path: ",
+				done:     payload.Done,
+				submit:   func(input string) error { return n.SubmitSendFilePath(payload.TransferId, input) },
+				cancel:   func() error { return n.CancelSend(payload.TransferId) },
+			})
+		case transfer.RequestSendPeerAddrEvtName:
+			payload, ok := e.Payload().(*transfer.RequestSendPeerAddrPayload)
+			if !ok || payload == nil {
+				return errors.New("invalid send peer address payload")
+			}
+			return c.enqueue(promptRequest{
+				question: "Enter peer IP:PORT: ",
+				done:     payload.Done,
+				submit: func(input string) error {
+					addr, err := net.ResolveUDPAddr("udp", input)
+					if err != nil {
+						return err
+					}
+					return n.SubmitSendPeerAddr(payload.TransferId, addr)
+				},
+				cancel: func() error { return n.CancelSend(payload.TransferId) },
+			})
+		case transfer.RequestSendPeerIdEvtName:
+			payload, ok := e.Payload().(*transfer.RequestSendPeerIdPayload)
+			if !ok || payload == nil {
+				return errors.New("invalid send peer ID payload")
+			}
+			return c.enqueue(promptRequest{
+				question: "Enter expected peer ID: ",
+				done:     payload.Done,
+				submit:   func(input string) error { return n.SubmitSendPeerId(payload.TransferId, input) },
+				cancel:   func() error { return n.CancelSend(payload.TransferId) },
+			})
 		case transfer.RequestTransferAcceptanceEvtName:
 			payload, ok := e.Payload().(*transfer.RequestTransferAcceptancePayload)
 			if !ok || payload == nil {
@@ -336,36 +375,15 @@ func (c *promptConsole) resolve(ctx context.Context, lines <-chan inputLine, req
 	if err := request.submit(input); err != nil && !promptExpired(request.done) {
 		fmt.Fprintln(c.out, "Could not apply the transfer decision.")
 		if err := request.cancel(); err != nil {
-			fmt.Fprintln(c.out, "Could not cancel the incoming transfer.")
+			fmt.Fprintln(c.out, "Could not cancel the transfer.")
 		}
 	}
 
 	return nil
 }
 
-func (c *promptConsole) sendFile(ctx context.Context, lines <-chan inputLine, n *node.P2PNode, path string) error {
-	address, err := c.readLine(ctx, lines, "Enter peer IP:PORT: ", nil)
-	if err != nil {
-		return err
-	}
-
-	addr, err := net.ResolveUDPAddr("udp", address)
-	if err != nil {
-		fmt.Fprintln(c.commandOut, "Invalid peer address.")
-		return nil
-	}
-
-	id, err := c.readLine(ctx, lines, "Enter expected peer ID: ", nil)
-	if err != nil {
-		return err
-	}
-
-	if err := uuid.Validate(id); err != nil {
-		fmt.Fprintln(c.commandOut, "Invalid peer ID. Copy the node ID from the receiver.")
-		return nil
-	}
-
-	transferID, err := n.SendFile(id, addr, path)
+func (c *promptConsole) sendFile(ctx context.Context, n *node.P2PNode, path string) error {
+	transferID, err := n.SendFile("", nil, path)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -444,7 +462,7 @@ func (c *promptConsole) run(ctx context.Context, in io.Reader, fallback io.ReadC
 	idle := "Waiting for transfers. Enter q to quit: "
 
 	if sender {
-		idle = "Enter file path or cancel <transfer ID>: "
+		idle = "Enter file path, send, or cancel <transfer ID>: "
 		n.StartPeerDiscovery(time.Second)
 		defer n.StopPeerDiscovery()
 		go c.listPeers(ctx, n)
@@ -480,7 +498,11 @@ func (c *promptConsole) run(ctx context.Context, in io.Reader, fallback io.ReadC
 					if err := n.CancelSend(strings.TrimSpace(id)); err != nil {
 						fmt.Fprintln(c.commandOut, "Could not cancel send. Check the active transfer ID.")
 					}
-				} else if err := c.sendFile(ctx, lines, n, line.text); err != nil {
+				} else if line.text == "send" {
+					if err := c.sendFile(ctx, n, ""); err != nil {
+						return err
+					}
+				} else if err := c.sendFile(ctx, n, line.text); err != nil {
 					return err
 				}
 			}

@@ -1,44 +1,54 @@
 package transfer
 
 import (
-	"airlink/clients/cli/commands"
 	"airlink/clients/cli/components"
-	"airlink/clients/cli/workflows"
 	"airlink/internal/discovery"
 	"airlink/internal/metadata"
-	"airlink/internal/node"
 	engineTransfer "airlink/internal/transfer"
+	"net"
 )
 
-type Model struct {
-	Node         *node.P2PNode
-	PeerSnapshot func() []discovery.PeerRecord
-	Cancel       func(engineTransfer.TransferId) error
-	Workflows    map[workflows.WorkflowId]*SendWorkflow
+type SendNode interface {
+	SendFile(metadata.PeerId, *net.UDPAddr, string) (engineTransfer.TransferId, error)
+	SubmitSendFilePath(engineTransfer.TransferId, string) error
+	UpdateSendFilePath(engineTransfer.TransferId, string) error
+	SubmitSendPeer(engineTransfer.TransferId, metadata.PeerId, *net.UDPAddr) error
+	CancelSend(engineTransfer.TransferId) error
 }
 
-type SendWorkflow struct {
-	ID              workflows.WorkflowId
-	Request         commands.TransferSendMsg
-	TransferID      engineTransfer.TransferId
-	CancelRequested bool
+type Model struct {
+	Node         SendNode
+	PeerSnapshot func() []discovery.PeerRecord
+}
+
+// sendStart tracks cancellation and completion events received before a fully
+// specified command has returned its engine transfer ID.
+type sendStart struct {
+	canceled bool
+	finished []engineTransfer.TransferId
 }
 
 type PageState struct {
-	WorkflowId    workflows.WorkflowId
-	Missing       MissingSendField // Displayed step; may be file selection during reselecting.
+	TransferId    engineTransfer.TransferId
+	Starting      *sendStart
+	Missing       MissingSendField
+	Done          <-chan struct{}
 	SelectedFile  string
+	PeerId        metadata.PeerId
+	PeerAddr      string
 	FilePicker    *components.FilePicker
 	PeerDiscovery *components.PeerDiscovery
 }
 
-type FileSelectedMsg struct {
-	WorkflowId workflows.WorkflowId
-	Path       string
+func (page *PageState) HasSend() bool {
+	return page.TransferId != "" || page.Starting != nil
 }
 
-type PeerSelectedMsg struct {
-	WorkflowId workflows.WorkflowId
-	PeerID     metadata.PeerId
-	PeerAddr   string
+func promptOpen(done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return false
+	default:
+		return true
+	}
 }

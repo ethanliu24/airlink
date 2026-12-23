@@ -117,7 +117,7 @@ func TestPageTabNavigationPreservesTransferStep(t *testing.T) {
 	state := &PageState{
 		ActiveTab: TransfersTab,
 		Transfers: transfer.PageState{
-			WorkflowId: "pending-send",
+			TransferId: "pending-send",
 			Missing:    transfer.MissingFilePath,
 		},
 	}

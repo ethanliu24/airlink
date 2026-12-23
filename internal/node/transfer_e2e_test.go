@@ -57,10 +57,14 @@ func TestTransferFileContents(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name string
-		data []byte
+		name          string
+		data          []byte
+		requestInputs bool
+		selectPeer    bool
 	}{
 		{name: "text", data: []byte("hello world\n")},
+		{name: "requested inputs", data: []byte("hello world\n"), requestInputs: true},
+		{name: "reselect file and select peer", data: []byte("reselected contents"), requestInputs: true, selectPeer: true},
 		{name: "empty"},
 		{name: "binary", data: binaryData},
 		{name: "large binary", data: bytes.Repeat(binaryData, 32*1024+1)},
@@ -70,8 +74,41 @@ func TestTransferFileContents(t *testing.T) {
 			destination := filepath.Join(t.TempDir(), "received.bin")
 			require.NoError(t, os.WriteFile(source, tc.data, 0600))
 
-			id, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), source)
+			peerId, peerAddr, path := receiver.nodeId, receiver.addr.(*net.UDPAddr), source
+			if tc.requestInputs {
+				peerId, peerAddr, path = "", nil, ""
+			}
+			id, err := sender.SendFile(peerId, peerAddr, path)
 			require.NoError(t, err)
+			if tc.requestInputs {
+				e := nextAppEvent(t, sent)
+				require.Equal(t, transfer.RequestSendFilePathEvtName, e.Name())
+				require.Equal(t, id, e.Payload().(*transfer.RequestSendFilePathPayload).TransferId)
+				initialSource := source
+				if tc.selectPeer {
+					initialSource = filepath.Join(t.TempDir(), "original.bin")
+					require.NoError(t, os.WriteFile(initialSource, []byte("original contents"), 0600))
+				}
+				require.NoError(t, sender.SubmitSendFilePath(id, initialSource))
+				e = nextAppEvent(t, sent)
+				require.Equal(t, transfer.RequestSendPeerAddrEvtName, e.Name())
+				prompt := e.Payload().(*transfer.RequestSendPeerAddrPayload)
+				require.Equal(t, id, prompt.TransferId)
+				require.Equal(t, initialSource, prompt.FilePath)
+				if tc.selectPeer {
+					require.NoError(t, sender.UpdateSendFilePath(id, source))
+					require.NoError(t, sender.SubmitSendPeer(id, receiver.nodeId, receiver.addr.(*net.UDPAddr)))
+				} else {
+					require.NoError(t, sender.SubmitSendPeerAddr(id, receiver.addr.(*net.UDPAddr)))
+					e = nextAppEvent(t, sent)
+					require.Equal(t, transfer.RequestSendPeerIdEvtName, e.Name())
+					prompt := e.Payload().(*transfer.RequestSendPeerIdPayload)
+					require.Equal(t, id, prompt.TransferId)
+					require.Equal(t, source, prompt.FilePath)
+					require.Equal(t, receiver.addr, prompt.PeerAddr)
+					require.NoError(t, sender.SubmitSendPeerId(id, receiver.nodeId))
+				}
+			}
 			request := nextAppEvent(t, received)
 			require.Equal(t, transfer.RequestTransferAcceptanceEvtName, request.Name())
 			approval := request.Payload().(*transfer.RequestTransferAcceptancePayload)

@@ -7,7 +7,7 @@ func ViewTransfers(state *transfer.PageState, width, height int) string {
 	case transfer.MissingFilePath, transfer.MissingPeerID, transfer.MissingPeerAddr:
 		return viewSend(state, width, height)
 	default:
-		if state.WorkflowId != "" {
+		if state.HasSend() {
 			return viewSend(state, width, height)
 		}
 		return "Transfers"

@@ -300,9 +300,14 @@ func TestSendFileReturnsStreamAndRegistrationErrors(t *testing.T) {
 			sender.sender = transport.NewSender(
 				sender.nodeId,
 				sender.transport,
-				func(_ context.Context, stream transfer.TransferStream, _ string, _ func(error)) (transfer.TransferId, error) {
+				func(ctx context.Context, request transfer.SendRequest, open transfer.OpenSendStreamFunc) (transfer.TransferId, error) {
+					stream, complete, err := open(ctx, request)
+					if err != nil {
+						return "", err
+					}
 					registrationAttempted = true
 					_ = stream.Close()
+					complete(generateErr)
 					return "", generateErr
 				},
 				func(*security.PeerIdentity) error { return nil },

@@ -2,8 +2,10 @@ package main
 
 import (
 	"airlink/internal/documents"
+	"airlink/internal/event"
 	"airlink/internal/metadata"
 	"airlink/internal/node"
+	"airlink/internal/transfer"
 	"bytes"
 	"errors"
 	"os"
@@ -11,6 +13,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDefaultNodeOptions(t *testing.T) {
@@ -99,4 +104,30 @@ func TestInitNodeInvalidAddress(t *testing.T) {
 	if n != nil || err == nil || !strings.Contains(err.Error(), "resolve local UDP address") {
 		t.Fatalf("expected invalid address error, got node %v, error %v", n, err)
 	}
+}
+
+func TestNodeEventHandlerForwardsSendEvents(t *testing.T) {
+	var messages []tea.Msg
+	handle := nodeEventHandler(func(msg tea.Msg) { messages = append(messages, msg) })
+	for _, tc := range []struct {
+		name    string
+		payload any
+	}{
+		{transfer.RequestSendFilePathEvtName, &transfer.RequestSendFilePathPayload{TransferId: "send"}},
+		{transfer.RequestSendPeerAddrEvtName, &transfer.RequestSendPeerAddrPayload{TransferId: "send"}},
+		{transfer.RequestSendPeerIdEvtName, &transfer.RequestSendPeerIdPayload{TransferId: "send"}},
+		{transfer.TransferFinishedEvtName, &transfer.TransferFinishedPayload{TransferId: "send", Direction: transfer.TransferSend}},
+	} {
+		e, err := event.NewEvent(tc.name, tc.payload)
+		require.NoError(t, err)
+		require.NoError(t, handle(e))
+		require.Equal(t, tc.payload, messages[len(messages)-1])
+	}
+	e, err := event.NewEvent(transfer.TransferFinishedEvtName, &transfer.TransferFinishedPayload{Direction: transfer.TransferReceive})
+	require.NoError(t, err)
+	require.NoError(t, handle(e))
+	e, err = event.NewEvent(transfer.ProgressReportEvtName, &transfer.ProgressReportPayload{})
+	require.NoError(t, err)
+	require.NoError(t, handle(e))
+	require.Len(t, messages, 4)
 }

@@ -1,8 +1,37 @@
 package transfer
 
-import "airlink/internal/security"
+import (
+	"airlink/internal/metadata"
+	"airlink/internal/security"
+	"net"
+)
 
 const moduleEventPrefix = "transfer"
+
+const RequestSendFilePathEvtName = moduleEventPrefix + "." + "requestSendFilePath"
+
+type RequestSendFilePathPayload struct {
+	TransferId TransferId
+	Done       <-chan struct{}
+}
+
+const RequestSendPeerAddrEvtName = moduleEventPrefix + "." + "requestSendPeerAddr"
+
+type RequestSendPeerAddrPayload struct {
+	TransferId TransferId
+	FilePath   string
+	PeerId     metadata.PeerId
+	Done       <-chan struct{}
+}
+
+const RequestSendPeerIdEvtName = moduleEventPrefix + "." + "requestSendPeerId"
+
+type RequestSendPeerIdPayload struct {
+	TransferId TransferId
+	FilePath   string
+	PeerAddr   *net.UDPAddr
+	Done       <-chan struct{}
+}
 
 const RequestTransferAcceptanceEvtName = moduleEventPrefix + "." + "requestTransferAcceptance"
 
