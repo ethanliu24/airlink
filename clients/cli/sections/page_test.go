@@ -80,3 +80,32 @@ func TestViewPageContentPadding(t *testing.T) {
 		t.Errorf("page content line = %q, want Home with two spaces of left padding", lines[2])
 	}
 }
+
+func TestPageStateMoveTab(t *testing.T) {
+	tests := []struct {
+		name   string
+		start  Tab
+		offset int
+		want   Tab
+	}{
+		{"default next", "", 1, TransfersTab},
+		{"default previous", "", -1, HelpTab},
+		{"next", TransfersTab, 1, PeersTab},
+		{"previous", SettingsTab, -1, PeersTab},
+		{"wrap forward", HelpTab, 1, HomeTab},
+		{"wrap backward", HomeTab, -1, HelpTab},
+		{"multiple forward", HomeTab, 7, PeersTab},
+		{"multiple backward", HomeTab, -7, SettingsTab},
+		{"no movement", PeersTab, 0, PeersTab},
+		{"unknown tab", Tab("unknown"), 1, TransfersTab},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			state := &PageState{ActiveTab: tt.start}
+			state.MoveTab(tt.offset)
+			if state.ActiveTab != tt.want {
+				t.Errorf("active tab = %q, want %q", state.ActiveTab, tt.want)
+			}
+		})
+	}
+}
