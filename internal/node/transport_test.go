@@ -110,7 +110,9 @@ func TestTrustedPeerReceiveApproval(t *testing.T) {
 
 	receiveEvents := make(chan event.Event, 4)
 	receiver := newLoopbackTestNode(t, func(e event.Event) error {
-		receiveEvents <- e
+		if e.Name() != transfer.TransferStatusChangedEvtName {
+			receiveEvents <- e
+		}
 		return nil
 	})
 	sender := newLoopbackTestNode(t, func(event.Event) error { return nil })
@@ -342,11 +344,15 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 	requests := make(chan event.Event, 4)
 	received := make(chan event.Event, 2)
 	receiveProgress := make(map[transfer.TransferId][]*transfer.ProgressReportPayload)
+	receiveStatuses := make(map[transfer.TransferId][]*transfer.TransferStatusChangedPayload)
 	receiver := newLoopbackTestNode(t, func(e event.Event) error {
 		switch e.Name() {
 		case transfer.ProgressReportEvtName:
 			payload := e.Payload().(*transfer.ProgressReportPayload)
 			receiveProgress[payload.TransferId] = append(receiveProgress[payload.TransferId], payload)
+		case transfer.TransferStatusChangedEvtName:
+			payload := e.Payload().(*transfer.TransferStatusChangedPayload)
+			receiveStatuses[payload.TransferId] = append(receiveStatuses[payload.TransferId], payload)
 		case transfer.TransferFinishedEvtName:
 			received <- e
 		default:
@@ -356,11 +362,16 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 	})
 	sent := make(chan event.Event, 2)
 	sendProgress := make(map[transfer.TransferId][]*transfer.ProgressReportPayload)
+	sendStatuses := make(map[transfer.TransferId][]*transfer.TransferStatusChangedPayload)
 	sender := newLoopbackTestNode(t, func(e event.Event) error {
-		if e.Name() == transfer.ProgressReportEvtName {
+		switch e.Name() {
+		case transfer.ProgressReportEvtName:
 			payload := e.Payload().(*transfer.ProgressReportPayload)
 			sendProgress[payload.TransferId] = append(sendProgress[payload.TransferId], payload)
-		} else {
+		case transfer.TransferStatusChangedEvtName:
+			payload := e.Payload().(*transfer.TransferStatusChangedPayload)
+			sendStatuses[payload.TransferId] = append(sendStatuses[payload.TransferId], payload)
+		default:
 			sent <- e
 		}
 		return nil
@@ -447,13 +458,17 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 	require.Empty(t, received)
 	require.Empty(t, requests)
 	require.Len(t, sendProgress, 2)
+	require.Len(t, sendStatuses, 2)
 	require.Len(t, receiveProgress, 2)
+	require.Len(t, receiveStatuses, 2)
 	require.ElementsMatch(t, approvals, finishedReceiveIDs)
 	for _, id := range finishedSendIDs {
 		assertNodeProgress(t, sendProgress[id], id, transfer.TransferSend, 5)
+		assertNodeTransferStatuses(t, sendStatuses[id], id, transfer.TransferSend, transfer.PendingStatus, transfer.ActiveStatus, transfer.SucceededStatus)
 	}
 	for _, id := range finishedReceiveIDs {
 		assertNodeProgress(t, receiveProgress[id], id, transfer.TransferReceive, 5)
+		assertNodeTransferStatuses(t, receiveStatuses[id], id, transfer.TransferReceive, transfer.PendingStatus, transfer.BlockedStatus, transfer.ActiveStatus, transfer.SucceededStatus)
 	}
 }
 
@@ -462,14 +477,14 @@ func TestTransferRejectsSourceChangedAfterChecksum(t *testing.T) {
 
 	received := make(chan event.Event, 4)
 	receiver := newLoopbackTestNode(t, func(e event.Event) error {
-		if e.Name() != transfer.ProgressReportEvtName {
+		if e.Name() != transfer.ProgressReportEvtName && e.Name() != transfer.TransferStatusChangedEvtName {
 			received <- e
 		}
 		return nil
 	})
 	sent := make(chan event.Event, 4)
 	sender := newLoopbackTestNode(t, func(e event.Event) error {
-		if e.Name() != transfer.ProgressReportEvtName {
+		if e.Name() != transfer.ProgressReportEvtName && e.Name() != transfer.TransferStatusChangedEvtName {
 			sent <- e
 		}
 		return nil
@@ -506,15 +521,21 @@ func TestSendWaitsForReceiverCommit(t *testing.T) {
 	t.Parallel()
 
 	received := make(chan event.Event, 4)
+	receiveStatuses := make(chan *transfer.TransferStatusChangedPayload, 6)
 	receiver := newLoopbackTestNode(t, func(e event.Event) error {
-		if e.Name() != transfer.ProgressReportEvtName {
+		if payload, ok := e.Payload().(*transfer.TransferStatusChangedPayload); ok {
+			receiveStatuses <- payload
+		} else if e.Name() != transfer.ProgressReportEvtName {
 			received <- e
 		}
 		return nil
 	})
 	sent := make(chan event.Event, 4)
+	statuses := make(chan *transfer.TransferStatusChangedPayload, 4)
 	sender := newLoopbackTestNode(t, func(e event.Event) error {
-		if e.Name() != transfer.ProgressReportEvtName {
+		if payload, ok := e.Payload().(*transfer.TransferStatusChangedPayload); ok {
+			statuses <- payload
+		} else if e.Name() != transfer.ProgressReportEvtName {
 			sent <- e
 		}
 		return nil
@@ -534,19 +555,53 @@ func TestSendWaitsForReceiverCommit(t *testing.T) {
 	require.Equal(t, transfer.RequestDownloadDestinationEvtName, nextAppEvent(t, received).Name())
 	require.NoError(t, receiver.SubmitDownloadDestination(approval.TransferId, destination))
 	require.Equal(t, transfer.ReceiveDuplicateFileNameEvtName, nextAppEvent(t, received).Name())
+	for _, want := range []transfer.TransferStatus{transfer.PendingStatus, transfer.ActiveStatus} {
+		select {
+		case status := <-statuses:
+			assertNodeTransferStatuses(t, []*transfer.TransferStatusChangedPayload{status}, id, transfer.TransferSend, want)
+		case <-time.After(nodeTestTimeout):
+			t.Fatal("sender did not publish expected status")
+		}
+	}
+
+	for _, want := range []transfer.TransferStatus{transfer.PendingStatus, transfer.BlockedStatus, transfer.ActiveStatus, transfer.BlockedStatus} {
+		select {
+		case status := <-receiveStatuses:
+			assertNodeTransferStatuses(t, []*transfer.TransferStatusChangedPayload{status}, approval.TransferId, transfer.TransferReceive, want)
+		case <-time.After(nodeTestTimeout):
+			t.Fatal("receiver did not publish expected status")
+		}
+	}
 
 	// The sender must stay active while the receiver is waiting to commit.
 	select {
 	case <-sent:
 		t.Fatal("sender finished before the receiver committed the file")
+	case <-statuses:
+		t.Fatal("sender left active status before the receiver committed the file")
 	case <-time.After(50 * time.Millisecond):
 	}
 	require.NoError(t, receiver.SubmitDuplicatedDestinationHandling(approval.TransferId, file.WriteCommitReplace))
 	receiveOutcome := nextTransferOutcome(t, received)
 	require.Equal(t, transfer.TransferSucceeded, receiveOutcome.Outcome)
+	for _, want := range []transfer.TransferStatus{transfer.ActiveStatus, transfer.SucceededStatus} {
+		select {
+		case status := <-receiveStatuses:
+			assertNodeTransferStatuses(t, []*transfer.TransferStatusChangedPayload{status}, approval.TransferId, transfer.TransferReceive, want)
+		case <-time.After(nodeTestTimeout):
+			t.Fatal("receiver did not publish expected status")
+		}
+	}
+	require.Empty(t, receiveStatuses)
 	sendOutcome := nextTransferOutcome(t, sent)
 	require.Equal(t, id, sendOutcome.TransferId)
 	require.Equal(t, transfer.TransferSucceeded, sendOutcome.Outcome)
+	select {
+	case status := <-statuses:
+		assertNodeTransferStatuses(t, []*transfer.TransferStatusChangedPayload{status}, id, transfer.TransferSend, transfer.SucceededStatus)
+	case <-time.After(nodeTestTimeout):
+		t.Fatal("sender did not publish succeeded status")
+	}
 	data, err := os.ReadFile(destination)
 	require.NoError(t, err)
 	require.Equal(t, "hello", string(data))
@@ -642,12 +697,19 @@ func TestCanceledReceivePublishesOutcomeWithoutTimeoutAdvisory(t *testing.T) {
 	_, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), path)
 	require.NoError(t, err)
 
+	pending := nextAppEvent(t, events)
+	blocked := nextAppEvent(t, events)
 	request := nextAppEvent(t, events)
 	require.Equal(t, transfer.RequestTransferAcceptanceEvtName, request.Name())
 	approval := request.Payload().(*transfer.RequestTransferAcceptancePayload)
 	require.NoError(t, receiver.CancelReceive(approval.TransferId))
 
-	finished := nextTransferOutcome(t, events)
+	finished, reports, statuses := collectTransferOutcome(t, events)
+	require.Empty(t, reports)
+	require.Equal(t, transfer.TransferStatusChangedEvtName, pending.Name())
+	require.Equal(t, transfer.TransferStatusChangedEvtName, blocked.Name())
+	statuses = append([]*transfer.TransferStatusChangedPayload{pending.Payload().(*transfer.TransferStatusChangedPayload), blocked.Payload().(*transfer.TransferStatusChangedPayload)}, statuses...)
+	assertNodeTransferStatuses(t, statuses, approval.TransferId, transfer.TransferReceive, transfer.PendingStatus, transfer.BlockedStatus, transfer.CanceledStatus)
 	require.Equal(t, approval.TransferId, finished.TransferId)
 	require.Equal(t, transfer.TransferCanceled, finished.Outcome)
 	require.Error(t, receiver.CancelReceive(approval.TransferId))
@@ -675,6 +737,8 @@ func TestCanceledSendDismissesReceiverApproval(t *testing.T) {
 	id, err := sender.SendFile(receiver.nodeId, receiver.addr.(*net.UDPAddr), path)
 	require.NoError(t, err)
 
+	pending := nextAppEvent(t, received)
+	blocked := nextAppEvent(t, received)
 	request := nextAppEvent(t, received)
 	require.Equal(t, transfer.RequestTransferAcceptanceEvtName, request.Name())
 	approval := request.Payload().(*transfer.RequestTransferAcceptancePayload)
@@ -682,13 +746,24 @@ func TestCanceledSendDismissesReceiverApproval(t *testing.T) {
 	require.Error(t, sender.CancelReceive(id))
 	require.NoError(t, sender.CancelSend(id))
 
+	for _, want := range []transfer.TransferStatus{transfer.PendingStatus, transfer.CanceledStatus} {
+		e := nextAppEvent(t, sent)
+		require.Equal(t, transfer.TransferStatusChangedEvtName, e.Name())
+		assertNodeTransferStatuses(t, []*transfer.TransferStatusChangedPayload{e.Payload().(*transfer.TransferStatusChangedPayload)}, id, transfer.TransferSend, want)
+	}
 	finished := nextTransferOutcome(t, sent)
 	require.Equal(t, id, finished.TransferId)
 	require.Equal(t, transfer.TransferCanceled, finished.Outcome)
 	require.Equal(t, transfer.TransferSend, finished.Direction)
 	require.Error(t, sender.CancelSend(id))
 
-	finished = nextTransferOutcome(t, received)
+	receiveFinished, reports, statuses := collectTransferOutcome(t, received)
+	finished = receiveFinished
+	require.Empty(t, reports)
+	require.Equal(t, transfer.TransferStatusChangedEvtName, pending.Name())
+	require.Equal(t, transfer.TransferStatusChangedEvtName, blocked.Name())
+	statuses = append([]*transfer.TransferStatusChangedPayload{pending.Payload().(*transfer.TransferStatusChangedPayload), blocked.Payload().(*transfer.TransferStatusChangedPayload)}, statuses...)
+	assertNodeTransferStatuses(t, statuses, approval.TransferId, transfer.TransferReceive, transfer.PendingStatus, transfer.BlockedStatus, transfer.CanceledStatus)
 	require.Equal(t, approval.TransferId, finished.TransferId)
 	require.Equal(t, transfer.TransferCanceled, finished.Outcome)
 	require.Equal(t, transfer.TransferReceive, finished.Direction)

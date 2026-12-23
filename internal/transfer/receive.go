@@ -55,6 +55,7 @@ type receive struct {
 	consumed               bool
 
 	emitAppEvent             event.EmitEventFunc
+	updateStatus             updateTransferStatusFunc
 	acceptTransferDecision   chan TransferAcceptDecision
 	acceptOnce               sync.Once
 	selectedDestination      chan string
@@ -151,6 +152,9 @@ outer:
 
 			if r.response.Accepted {
 				r.state = receiveReceiving
+				if r.updateStatus != nil {
+					r.updateStatus(r.id, ActiveStatus)
+				}
 			} else {
 				r.state = receiveDone
 			}
@@ -325,6 +329,10 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 
 	decision := TransferAccept
 	if r.requireAcceptance {
+		if r.updateStatus != nil {
+			r.updateStatus(r.id, BlockedStatus)
+		}
+
 		if err := r.requestUserTransferAcceptance(r.getId(), approvalCtx.Done()); err != nil {
 			return nil, "", err
 		}
@@ -371,6 +379,10 @@ func (r *receive) processResponse() (*models.TransferResponse, string, error) {
 
 		destination = filepath.Join(r.defaultDownloadPath, filename)
 	} else {
+		if r.updateStatus != nil {
+			r.updateStatus(r.id, BlockedStatus)
+		}
+
 		if err := r.requestDownloadDestination(r.getId(), approvalCtx.Done()); err != nil {
 			return nil, "", err
 		}
@@ -574,6 +586,10 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 			return totalBytesWrote, err
 		}
 
+		if r.updateStatus != nil {
+			r.updateStatus(r.id, BlockedStatus)
+		}
+
 		err = r.requestDuplicatedFileHandling(r.destinationPath)
 		if err != nil {
 			return totalBytesWrote, err
@@ -600,6 +616,10 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 			return totalBytesWrote, context.Canceled
 		}
 
+		if r.updateStatus != nil {
+			r.updateStatus(r.id, ActiveStatus)
+		}
+
 		if err = writer.Commit(commitMode); err != nil {
 			return totalBytesWrote, err
 		}
@@ -614,6 +634,7 @@ func newReceiveTransfer(
 	stream TransferStream,
 	openWriter file.OpenWriterFunc,
 	emitAppEvent event.EmitEventFunc,
+	updateStatus updateTransferStatusFunc,
 	ctx context.Context,
 	cancel context.CancelFunc,
 	approvalWaitTimeoutDur time.Duration,
@@ -642,5 +663,6 @@ func newReceiveTransfer(
 		selectedDestination:    make(chan string, 1),
 		handleDupDestination:   make(chan file.WriterCommitMode, 1),
 		emitAppEvent:           emitAppEvent,
+		updateStatus:           updateStatus,
 	}
 }

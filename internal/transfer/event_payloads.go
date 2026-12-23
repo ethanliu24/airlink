@@ -8,6 +8,14 @@ import (
 
 const moduleEventPrefix = "transfer"
 
+const TransferStatusChangedEvtName = moduleEventPrefix + "." + "statusChanged"
+
+type TransferStatusChangedPayload struct {
+	TransferId TransferId
+	Direction  TransferDirection
+	Status     TransferStatus
+}
+
 const RequestSendFilePathEvtName = moduleEventPrefix + "." + "requestSendFilePath"
 
 type RequestSendFilePathPayload struct {
@@ -100,6 +108,8 @@ const SendTransferCompletedEvtName = moduleEventPrefix + "." + "sendTransferComp
 type SendTransferCompletedPayload struct {
 	TransferId TransferId
 	Result     TransferResult
+	Outcome    TransferOutcome
+	Code       string
 }
 
 const ReceiveTransferCompletedEvtName = moduleEventPrefix + "." + "receiveTransferCompleted"
@@ -108,6 +118,8 @@ type ReceiveTransferCompletedPayload struct {
 	TransferId TransferId
 	Result     TransferResult
 	Peer       *security.PeerIdentity
+	Outcome    TransferOutcome
+	Code       string
 }
 
 const ProgressReportEvtName = moduleEventPrefix + "." + "progressReport"

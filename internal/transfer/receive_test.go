@@ -165,6 +165,7 @@ func newReceiveTestTransfer(
 		stream,
 		newMockWriter,
 		emitEvent,
+		nil,
 		context.Background(),
 		func() {},
 		receiveStateTestTimeout,
@@ -182,7 +183,7 @@ func newReceiveTestTransferWithContext(
 	cancel context.CancelFunc,
 	timeout time.Duration,
 ) *receive {
-	return newReceiveTransfer(stream, file.OpenWriter, emitEvent, ctx, cancel, timeout, true, false, "", file.WriteCommitRaise)
+	return newReceiveTransfer(stream, file.OpenWriter, emitEvent, nil, ctx, cancel, timeout, true, false, "", file.WriteCommitRaise)
 }
 
 func testChecksum(data []byte) []byte {
