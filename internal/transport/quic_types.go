@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"airlink/internal/metadata"
 	"airlink/internal/transfer"
 	"context"
 	"crypto/tls"
@@ -11,8 +12,8 @@ import (
 
 const (
 	StreamSuccess        quic.StreamErrorCode      = 0
-	StreamCancelCode     quic.StreamErrorCode      = 1
-	ConnectionCancelCode quic.ApplicationErrorCode = 1
+	StreamCancelCode     quic.StreamErrorCode      = metadata.StreamCancelCode
+	ConnectionCancelCode quic.ApplicationErrorCode = metadata.ConnectionCancelCode
 )
 
 type quicConn struct {

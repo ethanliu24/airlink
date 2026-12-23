@@ -30,6 +30,10 @@ type SendRequest struct {
 	PeerId   metadata.PeerId
 }
 
+func (r SendRequest) hasAllInputs() bool {
+	return r.FilePath != "" && r.PeerAddr != nil && r.PeerId != ""
+}
+
 type sendSetup struct {
 	ctx        context.Context
 	request    SendRequest
@@ -72,6 +76,7 @@ type send struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
 	emitAppEvent    event.EmitEventFunc
+	updateStatus    func(TransferId, TransferStatus)
 
 	senderAddr           net.Addr
 	senderName           string
@@ -206,6 +211,9 @@ outer:
 			if s.response.Accepted {
 				accepted = true
 				s.state = sendSending
+				if s.updateStatus != nil {
+					s.updateStatus(s.id, ActiveStatus)
+				}
 			} else {
 				accepted = false
 				rejectReason = s.response.RejectReason
@@ -259,6 +267,9 @@ outer:
 func (s *send) prepare(ctx context.Context) error {
 	if err := s.collectInputs(); err != nil {
 		return err
+	}
+	if s.id != "" && s.updateStatus != nil {
+		s.updateStatus(s.id, PendingStatus)
 	}
 	stream, onComplete, err := s.setup.openStream(ctx, s.setup.request)
 	if err != nil {
@@ -671,6 +682,7 @@ func newSendTransfer(
 	openReader file.OpenReaderFunc,
 	openStream OpenSendStreamFunc,
 	emitAppEvent event.EmitEventFunc,
+	updateStatus func(TransferId, TransferStatus),
 	addr net.Addr,
 	senderName string,
 ) (*send, error) {
@@ -686,6 +698,7 @@ func newSendTransfer(
 		ctx:                  ctx,
 		cancel:               cancel,
 		emitAppEvent:         emitAppEvent,
+		updateStatus:         updateStatus,
 		senderAddr:           addr,
 		senderName:           senderName,
 		acceptWaitTimeoutDur: metadata.TransferAcceptTimeout,
@@ -698,7 +711,7 @@ func newSendTransfer(
 		},
 	}
 	// Preserve synchronous setup errors for callers that supply every input.
-	if request.FilePath != "" && request.PeerAddr != nil && request.PeerId != "" {
+	if request.hasAllInputs() {
 		if err := s.prepare(setupCtx); err != nil {
 			return nil, err
 		}

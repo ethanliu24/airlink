@@ -344,7 +344,7 @@ func newTestSenderWithStream(
 		return reader, nil
 	}, func(context.Context, SendRequest) (TransferStream, func(error), error) {
 		return stream, nil, nil
-	}, nil, sendTestAddr(), testSenderName)
+	}, nil, nil, sendTestAddr(), testSenderName)
 	if err != nil {
 		panic(err)
 	}
@@ -1495,7 +1495,7 @@ func TestNewSendTransfer(t *testing.T) {
 		} {
 			request := completeSendTestRequest()
 			request.PeerAddr = addr
-			s, err := newSendTransfer(ctx, cancel, ctx, request, nil, nil, nil, testAddr(), testSenderName)
+			s, err := newSendTransfer(ctx, cancel, ctx, request, nil, nil, nil, nil, testAddr(), testSenderName)
 			require.Nil(t, s)
 			require.ErrorContains(t, err, "valid port")
 		}
@@ -1516,7 +1516,9 @@ func TestNewSendTransfer(t *testing.T) {
 			require.Equal(t, ctx, gotCtx)
 			require.Equal(t, request, got)
 			return stream, func(err error) { completed = append(completed, err) }, nil
-		}, func(event.Event) error { t.Fatal("unexpected request event"); return nil }, testAddr(), testSenderName)
+		}, func(event.Event) error { t.Fatal("unexpected request event"); return nil }, func(TransferId, TransferStatus) {
+			t.Fatal("send published a status before registration")
+		}, testAddr(), testSenderName)
 		require.NoError(t, err)
 		require.Same(t, reader, s.reader)
 		require.Same(t, stream, s.stream)
@@ -1549,7 +1551,7 @@ func TestNewSendTransfer(t *testing.T) {
 					cancel()
 				}
 				return &mockStream{closeFunc: func() error { streamClosed++; return nil }}, func(err error) { completed = append(completed, err) }, nil
-			}, nil, testAddr(), testSenderName)
+			}, nil, nil, testAddr(), testSenderName)
 			require.Nil(t, s)
 			if mode == "context canceled" {
 				require.ErrorIs(t, err, context.Canceled)
@@ -1592,6 +1594,7 @@ func TestSendCollectInputs(t *testing.T) {
 			defer cancel()
 			var s *send
 			var names []string
+			var statuses []TransferStatus
 			var done []<-chan struct{}
 			var opened bool
 			var err error
@@ -1618,6 +1621,9 @@ func TestSendCollectInputs(t *testing.T) {
 					t.Fatalf("unexpected event %s", e.Name())
 					return nil
 				}
+			}, func(id TransferId, status TransferStatus) {
+				require.Equal(t, "test-send", id)
+				statuses = append(statuses, status)
 			}, testAddr(), testSenderName)
 			require.NoError(t, err)
 			require.False(t, opened)
@@ -1627,6 +1633,7 @@ func TestSendCollectInputs(t *testing.T) {
 			defer s.closeSetup(nil)
 			require.True(t, opened)
 			require.Equal(t, tc.want, names)
+			require.Equal(t, []TransferStatus{PendingStatus}, statuses)
 			require.Equal(t, full, s.setup.request)
 			for _, ch := range done {
 				waitForManagerChannel(t, ch, "resolved send request")
@@ -1669,7 +1676,7 @@ func TestSendInputRequestFailure(t *testing.T) {
 						return nil
 					}
 					return failure
-				}, testAddr(), testSenderName)
+				}, nil, testAddr(), testSenderName)
 				require.NoError(t, err)
 				s.setId("test-send")
 				if mode == "cancel" {
@@ -1686,7 +1693,7 @@ func TestSendInputRequestFailure(t *testing.T) {
 func TestSendRequestInputAlreadyCanceledOrInvalidPayload(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s, err := newSendTransfer(ctx, cancel, ctx, SendRequest{}, nil, nil, func(event.Event) error { t.Fatal("unexpected event"); return nil }, testAddr(), testSenderName)
+	s, err := newSendTransfer(ctx, cancel, ctx, SendRequest{}, nil, nil, func(event.Event) error { t.Fatal("unexpected event"); return nil }, nil, testAddr(), testSenderName)
 	require.NoError(t, err)
 	s.setId("test-send")
 	_, err = s.requestInput(RequestSendFilePathEvtName, func(<-chan struct{}) any { return "invalid payload" })

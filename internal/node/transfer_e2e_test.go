@@ -21,19 +21,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func collectTransferOutcome(t *testing.T, events <-chan event.Event) (*transfer.TransferFinishedPayload, []*transfer.ProgressReportPayload) {
+func collectTransferOutcome(t *testing.T, events <-chan event.Event) (*transfer.TransferFinishedPayload, []*transfer.ProgressReportPayload, []*transfer.TransferStatusChangedPayload) {
 	t.Helper()
 	var reports []*transfer.ProgressReportPayload
+	var statuses []*transfer.TransferStatusChangedPayload
 	for {
 		e := nextAppEvent(t, events)
 		switch e.Name() {
 		case transfer.ProgressReportEvtName:
 			reports = append(reports, e.Payload().(*transfer.ProgressReportPayload))
+		case transfer.TransferStatusChangedEvtName:
+			statuses = append(statuses, e.Payload().(*transfer.TransferStatusChangedPayload))
 		case transfer.TransferFinishedEvtName:
-			return e.Payload().(*transfer.TransferFinishedPayload), reports
+			return e.Payload().(*transfer.TransferFinishedPayload), reports, statuses
 		default:
 			t.Fatalf("unexpected transfer event %s", e.Name())
 		}
+	}
+}
+
+func assertNodeSendStatuses(t *testing.T, statuses []*transfer.TransferStatusChangedPayload, id transfer.TransferId, want ...transfer.TransferStatus) {
+	t.Helper()
+	require.Len(t, statuses, len(want))
+	for i, status := range statuses {
+		require.Equal(t, &transfer.TransferStatusChangedPayload{TransferId: id, Direction: transfer.TransferSend, Status: want[i]}, status)
 	}
 }
 
@@ -82,6 +93,9 @@ func TestTransferFileContents(t *testing.T) {
 			require.NoError(t, err)
 			if tc.requestInputs {
 				e := nextAppEvent(t, sent)
+				require.Equal(t, transfer.TransferStatusChangedEvtName, e.Name())
+				assertNodeSendStatuses(t, []*transfer.TransferStatusChangedPayload{e.Payload().(*transfer.TransferStatusChangedPayload)}, id, transfer.DraftStatus)
+				e = nextAppEvent(t, sent)
 				require.Equal(t, transfer.RequestSendFilePathEvtName, e.Name())
 				require.Equal(t, id, e.Payload().(*transfer.RequestSendFilePathPayload).TransferId)
 				initialSource := source
@@ -117,14 +131,16 @@ func TestTransferFileContents(t *testing.T) {
 			require.Equal(t, transfer.RequestDownloadDestinationEvtName, nextAppEvent(t, received).Name())
 			require.NoError(t, receiver.SubmitDownloadDestination(approval.TransferId, destination))
 
-			receiveOutcome, receiveReports := collectTransferOutcome(t, received)
+			receiveOutcome, receiveReports, receiveStatuses := collectTransferOutcome(t, received)
+			require.Empty(t, receiveStatuses)
 			require.Equal(t, approval.TransferId, receiveOutcome.TransferId)
 			require.Equal(t, transfer.TransferSucceeded, receiveOutcome.Outcome)
 			assertNodeProgress(t, receiveReports, approval.TransferId, transfer.TransferReceive, uint64(len(tc.data)))
-			sendOutcome, sendReports := collectTransferOutcome(t, sent)
+			sendOutcome, sendReports, sendStatuses := collectTransferOutcome(t, sent)
 			require.Equal(t, id, sendOutcome.TransferId)
 			require.Equal(t, transfer.TransferSucceeded, sendOutcome.Outcome)
 			assertNodeProgress(t, sendReports, id, transfer.TransferSend, uint64(len(tc.data)))
+			assertNodeSendStatuses(t, sendStatuses, id, transfer.PendingStatus, transfer.ActiveStatus, transfer.SucceededStatus)
 
 			actual, err := os.ReadFile(destination)
 			require.NoError(t, err)
@@ -211,7 +227,8 @@ func TestReceiveAbortsWhenPeerDisconnectsMidTransfer(t *testing.T) {
 	}, nodeTestTimeout, time.Millisecond)
 	require.NoError(t, conn.CloseWithError(0, "test sender disconnected"))
 
-	finished, reports := collectTransferOutcome(t, events)
+	finished, reports, statuses := collectTransferOutcome(t, events)
+	require.Empty(t, statuses)
 	require.Equal(t, transfer.TransferFailed, finished.Outcome)
 	require.Equal(t, approval.TransferId, finished.TransferId)
 	require.Equal(t, transfer.TransferReceive, finished.Direction)
@@ -289,10 +306,11 @@ func TestSendFailsWhenPeerDisconnectsMidTransfer(t *testing.T) {
 	select {
 	case registration := <-registered:
 		require.NoError(t, registration.err)
-		finished, reports := collectTransferOutcome(t, events)
+		finished, reports, statuses := collectTransferOutcome(t, events)
 		require.Equal(t, registration.id, finished.TransferId)
 		require.Equal(t, transfer.TransferFailed, finished.Outcome)
 		require.Equal(t, transfer.TransferSend, finished.Direction)
+		assertNodeSendStatuses(t, statuses, registration.id, transfer.PendingStatus, transfer.ActiveStatus, transfer.FailedStatus)
 		require.GreaterOrEqual(t, len(reports), 2)
 		require.Zero(t, reports[0].BytesProcessed)
 		require.Less(t, reports[len(reports)-1].BytesProcessed, uint64(len(data)))

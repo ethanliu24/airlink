@@ -235,7 +235,7 @@ func TestShutdownDuringPendingFileCommit(t *testing.T) {
 			})
 			sent := make(chan event.Event, 4)
 			sender := newLoopbackTestNode(t, func(e event.Event) error {
-				if e.Name() != transfer.ProgressReportEvtName {
+				if e.Name() != transfer.ProgressReportEvtName && e.Name() != transfer.TransferStatusChangedEvtName {
 					sent <- e
 				}
 				return nil

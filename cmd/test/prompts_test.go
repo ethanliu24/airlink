@@ -46,6 +46,12 @@ func TestConsoleShowsOnlyFinalTransferOutcome(t *testing.T) {
 	var terminal, output bytes.Buffer
 	console := newPromptConsole(&terminal, &output)
 	handle := console.eventHandler(nil)
+	status, err := event.NewEvent(transfer.TransferStatusChangedEvtName, &transfer.TransferStatusChangedPayload{
+		TransferId: "test-send", Direction: transfer.TransferSend, Status: transfer.SucceededStatus,
+	})
+	require.NoError(t, err)
+	require.NoError(t, handle(status))
+	require.Empty(t, console.notices)
 
 	timeout, err := event.NewEvent(transfer.TransferTimedOutEvtName, &transfer.TransferTimedOutPayload{
 		TransferId: "test-timeout",

@@ -8,7 +8,6 @@ import (
 	"airlink/internal/security"
 	"airlink/internal/transfer"
 	"airlink/internal/transfer/models"
-	"airlink/internal/transport"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -245,7 +244,7 @@ func TestNodeTransferOutcomes(t *testing.T) {
 		{"receive declined", &transfer.ReceiveResult{Response: declined}, transfer.TransferDeclined, "transfer_declined", "INFO"},
 		{"receive missing response", &transfer.ReceiveResult{}, transfer.TransferFailed, "transfer_failed", "WARN"},
 		{"receive canceled", &transfer.ReceiveResult{Err: errors.Join(failure, context.Canceled)}, transfer.TransferCanceled, "transfer_canceled", "INFO"},
-		{"receive canceled by connection close", &transfer.ReceiveResult{Err: &quic.ApplicationError{Remote: true, ErrorCode: transport.ConnectionCancelCode}}, transfer.TransferCanceled, "transfer_canceled", "INFO"},
+		{"receive canceled by connection close", &transfer.ReceiveResult{Err: &quic.ApplicationError{Remote: true, ErrorCode: metadata.ConnectionCancelCode}}, transfer.TransferCanceled, "transfer_canceled", "INFO"},
 		{"receive timeout", &transfer.ReceiveResult{Err: context.DeadlineExceeded}, transfer.TransferTimedOut, "transfer_timed_out", "WARN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -259,10 +258,11 @@ func TestNodeTransferOutcomes(t *testing.T) {
 			direction := transfer.TransferReceive
 			internalName := transfer.ReceiveTransferCompletedEvtName
 			var internalPayload any = &transfer.ReceiveTransferCompletedPayload{TransferId: "transfer-123", Result: tc.result}
-			if _, ok := tc.result.(*transfer.SendResult); ok {
+			if result, ok := tc.result.(*transfer.SendResult); ok {
 				direction = transfer.TransferSend
 				internalName = transfer.SendTransferCompletedEvtName
-				internalPayload = &transfer.SendTransferCompletedPayload{TransferId: "transfer-123", Result: tc.result}
+				outcome, code := transfer.ClassifyTransferOutcome(result.Accepted, result.Err)
+				internalPayload = &transfer.SendTransferCompletedPayload{TransferId: "transfer-123", Result: tc.result, Outcome: outcome, Code: code}
 			}
 
 			completed, err := event.NewEvent(internalName, internalPayload)
@@ -311,6 +311,8 @@ func TestNodeReportsTransferOutcomeDeliveryFailure(t *testing.T) {
 	completed, err := event.NewEvent(transfer.SendTransferCompletedEvtName, &transfer.SendTransferCompletedPayload{
 		TransferId: "transfer-123",
 		Result:     &transfer.SendResult{Accepted: true},
+		Outcome:    transfer.TransferSucceeded,
+		Code:       "transfer_succeeded",
 	})
 	require.NoError(t, err)
 

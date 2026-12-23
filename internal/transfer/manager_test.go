@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,6 +45,31 @@ func waitForManagerChannel(
 	case <-time.After(2 * time.Second):
 		t.Fatalf("timed out waiting for %s to close", resource)
 	}
+}
+
+func assertSendStatus(t *testing.T, e event.Event, id TransferId, status TransferStatus) {
+	t.Helper()
+	require.Equal(t, TransferStatusChangedEvtName, e.Name())
+	require.Equal(t, &TransferStatusChangedPayload{TransferId: id, Direction: TransferSend, Status: status}, e.Payload())
+}
+
+// Return the other app events so existing progress assertions still check all progress reports.
+func assertSendStatusSequence(t *testing.T, events []event.Event, id TransferId, expected ...TransferStatus) []event.Event {
+	t.Helper()
+	var statuses []TransferStatus
+	var other []event.Event
+	for _, e := range events {
+		if e.Name() != TransferStatusChangedEvtName {
+			other = append(other, e)
+			continue
+		}
+		payload := e.Payload().(*TransferStatusChangedPayload)
+		require.Equal(t, id, payload.TransferId)
+		require.Equal(t, TransferSend, payload.Direction)
+		statuses = append(statuses, payload.Status)
+	}
+	require.Equal(t, expected, statuses)
+	return other
 }
 
 func TestManagerRegister(t *testing.T) {
@@ -98,10 +124,10 @@ func TestManagerRegister(t *testing.T) {
 
 			var transferUnderTest = &send{}
 
-			existing := make(map[string]transfer)
+			existing := make(map[TransferId]*transferEntry)
 
 			for _, id := range tt.existingIDs {
-				existing[id] = nil
+				existing[id] = &transferEntry{}
 			}
 
 			calls := 0
@@ -124,7 +150,7 @@ func TestManagerRegister(t *testing.T) {
 				},
 			}
 
-			id, err := manager.register(context.Background(), transferUnderTest)
+			id, err := manager.register(context.Background(), &transferEntry{transfer: transferUnderTest, status: PendingStatus, direction: TransferSend})
 
 			assert.Equal(t, tt.expectedCalls, calls)
 
@@ -149,7 +175,8 @@ func TestManagerRegister(t *testing.T) {
 			manager.mu.Unlock()
 
 			assert.True(t, exists)
-			assert.Equal(t, transferUnderTest, registeredTransfer)
+			assert.Equal(t, transferUnderTest, registeredTransfer.transfer)
+			assert.Equal(t, PendingStatus, registeredTransfer.status)
 		})
 	}
 
@@ -159,14 +186,14 @@ func TestManagerRegister(t *testing.T) {
 	} {
 		t.Run("sets transfer id after registration", func(t *testing.T) {
 			manager := &Manager{
-				transfers: make(map[string]transfer),
+				transfers: make(map[TransferId]*transferEntry),
 				ctx:       context.Background(),
 				generateID: func() (string, error) {
 					return "test", nil
 				},
 			}
 
-			id, err := manager.register(context.Background(), transferUnderTest)
+			id, err := manager.register(context.Background(), &transferEntry{transfer: transferUnderTest, status: PendingStatus, direction: TransferSend})
 			transferId := transferUnderTest.getId()
 
 			require.NoError(t, err)
@@ -244,7 +271,7 @@ func TestManagerSend(t *testing.T) {
 		nodeEvents := make(chan event.Event, 2)
 		var progressEvents []event.Event
 		manager := &Manager{
-			transfers:  make(map[string]transfer),
+			transfers:  make(map[TransferId]*transferEntry),
 			ctx:        context.Background(),
 			addr:       testAddr(),
 			senderName: "Kitchen PC",
@@ -282,7 +309,13 @@ func TestManagerSend(t *testing.T) {
 		assert.Equal(t, &SendTransferCompletedPayload{
 			TransferId: gotID,
 			Result:     &SendResult{Accepted: true},
+			Outcome:    TransferSucceeded,
+			Code:       "transfer_succeeded",
 		}, completed.Payload())
+		assertSendStatus(t, progressEvents[0], gotID, PendingStatus)
+		assertSendStatus(t, progressEvents[1], gotID, ActiveStatus)
+		assertSendStatus(t, progressEvents[len(progressEvents)-1], gotID, SucceededStatus)
+		progressEvents = assertSendStatusSequence(t, progressEvents, gotID, PendingStatus, ActiveStatus, SucceededStatus)
 		assertProgressReports(t, progressEvents, gotID, TransferSend, uint64(len(data)), uint64(len(data)))
 		assert.Empty(t, nodeEvents)
 		_, registered := manager.getTransfer(id)
@@ -333,7 +366,7 @@ func TestManagerSend(t *testing.T) {
 		var generateIDCalls atomic.Int32
 
 		manager := &Manager{
-			transfers: make(map[string]transfer),
+			transfers: make(map[TransferId]*transferEntry),
 			ctx:       context.Background(),
 			openReader: func(string) (file.Reader, error) {
 				return nil, expectedErr
@@ -401,7 +434,7 @@ func TestManagerSend(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: make(map[string]transfer),
+			transfers: make(map[TransferId]*transferEntry),
 			ctx:       context.Background(),
 			openReader: func(string) (file.Reader, error) {
 				return reader, nil
@@ -450,7 +483,7 @@ func TestManagerSend(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: make(map[string]transfer),
+			transfers: make(map[TransferId]*transferEntry),
 			ctx:       context.Background(),
 			openReader: func(string) (file.Reader, error) {
 				cancel()
@@ -509,7 +542,7 @@ func TestManagerReceive(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers:     make(map[string]transfer),
+			transfers:     make(map[TransferId]*transferEntry),
 			ctx:           context.Background(),
 			peerIsTrusted: untrusted,
 			settings:      testManagerSettings(t),
@@ -577,7 +610,7 @@ func TestManagerReceive(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers:     make(map[string]transfer),
+			transfers:     make(map[TransferId]*transferEntry),
 			ctx:           context.Background(),
 			peerIsTrusted: untrusted,
 			settings:      testManagerSettings(t),
@@ -692,7 +725,7 @@ func TestManagerCancelSend(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			manager := &Manager{
-				transfers: make(map[string]transfer),
+				transfers: make(map[TransferId]*transferEntry),
 				ctx:       ctx,
 				addr:      testAddr(),
 				openReader: func(string) (file.Reader, error) {
@@ -730,8 +763,10 @@ func TestManagerCancelSend(t *testing.T) {
 			require.Error(t, manager.CancelSend(id))
 			require.Empty(t, nodeEvents)
 			if sending {
+				progressEvents = assertSendStatusSequence(t, progressEvents, id, PendingStatus, ActiveStatus, CanceledStatus)
 				assertProgressReports(t, progressEvents, id, TransferSend, uint64(len(data)), uint64(metadata.TransferSendBufferBytes))
 			} else {
+				progressEvents = assertSendStatusSequence(t, progressEvents, id, PendingStatus, CanceledStatus)
 				assert.Empty(t, progressEvents)
 			}
 
@@ -802,10 +837,14 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 			if tc.response == nil {
 				assert.ErrorIs(t, result.Err, io.EOF)
 				assert.Nil(t, result.RejectReason)
+				progressEvents = assertSendStatusSequence(t, progressEvents, id, PendingStatus, FailedStatus)
+				require.Equal(t, TransferFailed, payload.Outcome)
 			} else {
 				assert.NoError(t, result.Err)
 				require.NotNil(t, result.RejectReason)
 				assert.Equal(t, rejectReason, *result.RejectReason)
+				progressEvents = assertSendStatusSequence(t, progressEvents, id, PendingStatus, DeclinedStatus)
+				require.Equal(t, TransferDeclined, payload.Outcome)
 			}
 			assert.Empty(t, nodeEvents)
 			assert.Empty(t, progressEvents)
@@ -1106,9 +1145,9 @@ func TestGetTransfer(t *testing.T) {
 
 	t.Run("transfer exists", func(t *testing.T) {
 		id := "test"
-		transfers := make(map[string]transfer)
+		transfers := make(map[TransferId]*transferEntry)
 
-		transfers[id] = &send{id: id}
+		transfers[id] = &transferEntry{transfer: &send{id: id}}
 
 		manager := &Manager{transfers: transfers}
 		got, ok := manager.getTransfer(id)
@@ -1119,9 +1158,9 @@ func TestGetTransfer(t *testing.T) {
 
 	t.Run("transfer does not exist", func(t *testing.T) {
 		id := "test"
-		transfers := make(map[string]transfer)
+		transfers := make(map[TransferId]*transferEntry)
 
-		transfers[id] = &send{id: id}
+		transfers[id] = &transferEntry{transfer: &send{id: id}}
 
 		manager := &Manager{transfers: transfers}
 		got, ok := manager.getTransfer("doesn't exist")
@@ -1144,8 +1183,8 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[string]transfer{
-				string(id): receiveTransfer,
+			transfers: map[TransferId]*transferEntry{
+				id: {transfer: receiveTransfer},
 			},
 		}
 
@@ -1170,8 +1209,8 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[string]transfer{
-				string(id): receiveTransfer,
+			transfers: map[TransferId]*transferEntry{
+				id: {transfer: receiveTransfer},
 			},
 		}
 
@@ -1189,7 +1228,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		t.Parallel()
 
 		manager := &Manager{
-			transfers: make(map[string]transfer),
+			transfers: make(map[TransferId]*transferEntry),
 		}
 
 		err := manager.SubmitTransferAcceptDecision(id, TransferAccept)
@@ -1202,8 +1241,8 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		t.Parallel()
 
 		manager := &Manager{
-			transfers: map[string]transfer{
-				string(id): &send{},
+			transfers: map[TransferId]*transferEntry{
+				id: {transfer: &send{}},
 			},
 		}
 
@@ -1221,8 +1260,8 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[string]transfer{
-				string(id): receiveTransfer,
+			transfers: map[TransferId]*transferEntry{
+				id: {transfer: receiveTransfer},
 			},
 		}
 
@@ -1241,7 +1280,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		receiveTransfer := &receive{
 			acceptTransferDecision: make(chan TransferAcceptDecision, 1),
 		}
-		manager := &Manager{transfers: map[string]transfer{id: receiveTransfer}}
+		manager := &Manager{transfers: map[TransferId]*transferEntry{id: {transfer: receiveTransfer}}}
 
 		for _, invalid := range []TransferAcceptDecision{-1, TransferAcceptAndTrust + 1} {
 			require.ErrorContains(t, manager.SubmitTransferAcceptDecision(id, invalid), "invalid transfer acceptance decision")
@@ -1270,8 +1309,8 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[string]transfer{
-				string(id): receiveTransfer,
+			transfers: map[TransferId]*transferEntry{
+				id: {transfer: receiveTransfer},
 			},
 		}
 
@@ -1295,8 +1334,8 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[string]transfer{
-				string(id): receiveTransfer,
+			transfers: map[TransferId]*transferEntry{
+				id: {transfer: receiveTransfer},
 			},
 		}
 
@@ -1315,8 +1354,8 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[string]transfer{
-				string(id): receiveTransfer,
+			transfers: map[TransferId]*transferEntry{
+				id: {transfer: receiveTransfer},
 			},
 		}
 
@@ -1331,7 +1370,7 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		t.Parallel()
 
 		manager := &Manager{
-			transfers: make(map[string]transfer),
+			transfers: make(map[TransferId]*transferEntry),
 		}
 
 		err := manager.SubmitDownloadDestination(id, filepath.Join(t.TempDir(), "hello.txt"))
@@ -1344,8 +1383,8 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		t.Parallel()
 
 		manager := &Manager{
-			transfers: map[string]transfer{
-				string(id): &send{},
+			transfers: map[TransferId]*transferEntry{
+				id: {transfer: &send{}},
 			},
 		}
 
@@ -1366,8 +1405,8 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[string]transfer{
-				string(id): receiveTransfer,
+			transfers: map[TransferId]*transferEntry{
+				id: {transfer: receiveTransfer},
 			},
 		}
 
@@ -1405,7 +1444,7 @@ func TestManagerSendRequestsMissingInputs(t *testing.T) {
 			appEvents := make(chan event.Event, 8)
 			nodeEvents := make(chan event.Event, 1)
 			m := &Manager{
-				transfers: make(map[string]transfer), ctx: ctx, cancel: cancel,
+				transfers: make(map[TransferId]*transferEntry), ctx: ctx, cancel: cancel,
 				generateID: generateTransferId, addr: testAddr(), senderName: "Sender",
 				openReader:    func(string) (file.Reader, error) { return newMockReader("hello") },
 				emitAppEvent:  func(e event.Event) error { appEvents <- e; return nil },
@@ -1423,6 +1462,7 @@ func TestManagerSendRequestsMissingInputs(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.NotEmpty(t, id)
+			assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, DraftStatus)
 
 			if tc.request.FilePath == "" {
 				e := waitForReceiveEvent(t, appEvents)
@@ -1455,13 +1495,18 @@ func TestManagerSendRequestsMissingInputs(t *testing.T) {
 
 			e := waitForReceiveEvent(t, nodeEvents)
 			require.Equal(t, SendTransferCompletedEvtName, e.Name())
-			require.Equal(t, &SendTransferCompletedPayload{TransferId: id, Result: &SendResult{Accepted: true}}, e.Payload())
+			require.Equal(t, &SendTransferCompletedPayload{TransferId: id, Result: &SendResult{Accepted: true}, Outcome: TransferSucceeded, Code: "transfer_succeeded"}, e.Payload())
 			require.Equal(t, SendRequest{FilePath: path, PeerAddr: addr, PeerId: peerID}, <-requests)
+			assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, PendingStatus)
+			assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, ActiveStatus)
+			var progressEvents []event.Event
 			for len(appEvents) > 0 {
-				progress := <-appEvents
-				require.Equal(t, ProgressReportEvtName, progress.Name())
-				require.Equal(t, id, progress.Payload().(*ProgressReportPayload).TransferId)
+				progressEvents = append(progressEvents, <-appEvents)
 			}
+			require.NotEmpty(t, progressEvents)
+			assertSendStatus(t, progressEvents[len(progressEvents)-1], id, SucceededStatus)
+			progressEvents = assertSendStatusSequence(t, progressEvents, id, SucceededStatus)
+			assertProgressReports(t, progressEvents, id, TransferSend, 5, 5)
 			require.Error(t, m.CancelSend(id))
 		})
 	}
@@ -1472,7 +1517,7 @@ func TestManagerCancelSendAwaitingInput(t *testing.T) {
 	appEvents := make(chan event.Event, 4)
 	nodeEvents := make(chan event.Event, 2)
 	m := &Manager{
-		transfers: make(map[string]transfer), ctx: ctx, cancel: cancel,
+		transfers: make(map[TransferId]*transferEntry), ctx: ctx, cancel: cancel,
 		generateID:    generateTransferId,
 		emitAppEvent:  func(e event.Event) error { appEvents <- e; return nil },
 		emitNodeEvent: func(e event.Event) error { nodeEvents <- e; return nil },
@@ -1484,11 +1529,13 @@ func TestManagerCancelSendAwaitingInput(t *testing.T) {
 	}
 	id, err := m.Send(ctx, SendRequest{}, openStream)
 	require.NoError(t, err)
+	assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, DraftStatus)
 	payload := waitForReceiveEvent(t, appEvents).Payload().(*RequestSendFilePathPayload)
 	require.Error(t, m.UpdateSendFilePath(id, "replace.txt"))
 	otherId, err := m.Send(ctx, SendRequest{}, openStream)
 	require.NoError(t, err)
 	require.NotEqual(t, id, otherId)
+	assertSendStatus(t, waitForReceiveEvent(t, appEvents), otherId, DraftStatus)
 	otherPayload := waitForReceiveEvent(t, appEvents).Payload().(*RequestSendFilePathPayload)
 	require.Equal(t, otherId, otherPayload.TransferId)
 
@@ -1497,6 +1544,7 @@ func TestManagerCancelSendAwaitingInput(t *testing.T) {
 	finished := waitForReceiveEvent(t, nodeEvents).Payload().(*SendTransferCompletedPayload)
 	require.Equal(t, id, finished.TransferId)
 	require.ErrorIs(t, finished.Result.(*SendResult).Err, context.Canceled)
+	assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, CanceledStatus)
 	require.Error(t, m.SubmitSendFilePath(id, "source.txt"))
 
 	require.NoError(t, m.SubmitSendFilePath(otherId, "other.txt"))
@@ -1508,22 +1556,26 @@ func TestManagerCancelSendAwaitingInput(t *testing.T) {
 	finished = waitForReceiveEvent(t, nodeEvents).Payload().(*SendTransferCompletedPayload)
 	require.Equal(t, otherId, finished.TransferId)
 	require.ErrorIs(t, finished.Result.(*SendResult).Err, context.Canceled)
+	assertSendStatus(t, waitForReceiveEvent(t, appEvents), otherId, CanceledStatus)
 }
 
 func TestManagerSendSetupFailure(t *testing.T) {
-	for _, mode := range []string{"event failure", "connection failure", "reader failure", "cancel connection", "cancel sender context"} {
+	for _, mode := range []string{"event failure", "connection failure", "connection timeout", "reader failure", "cancel connection", "cancel sender context"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			setupCtx, cancelSetup := context.WithCancel(context.Background())
 			defer cancelSetup()
 			failure := errors.New("setup failed")
+			if mode == "connection timeout" {
+				failure = context.DeadlineExceeded
+			}
 			appEvents := make(chan event.Event, 2)
 			nodeEvents := make(chan event.Event, 2)
 			connecting := make(chan struct{})
 			closed := make(chan struct{}, 1)
 			completed := make(chan error, 1)
 			m := &Manager{
-				transfers: make(map[string]transfer), ctx: ctx, cancel: cancel,
+				transfers: make(map[TransferId]*transferEntry), ctx: ctx, cancel: cancel,
 				generateID: generateTransferId, addr: testAddr(), senderName: testSenderName,
 				openReader: func(string) (file.Reader, error) { return nil, failure },
 				emitAppEvent: func(e event.Event) error {
@@ -1544,7 +1596,7 @@ func TestManagerSendSetupFailure(t *testing.T) {
 					<-ctx.Done()
 					return nil, nil, ctx.Err()
 				}
-				if mode == "connection failure" {
+				if mode == "connection failure" || mode == "connection timeout" {
 					return nil, nil, failure
 				}
 				return &mockStream{closeFunc: func() error { closed <- struct{}{}; return nil }}, func(err error) { completed <- err }, nil
@@ -1552,6 +1604,7 @@ func TestManagerSendSetupFailure(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, id)
 			if mode != "event failure" {
+				assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, DraftStatus)
 				e := waitForReceiveEvent(t, appEvents)
 				require.Equal(t, RequestSendFilePathEvtName, e.Name())
 				prompt := e.Payload().(*RequestSendFilePathPayload)
@@ -1576,6 +1629,20 @@ func TestManagerSendSetupFailure(t *testing.T) {
 			result := e.Payload().(*SendTransferCompletedPayload)
 			require.Equal(t, id, result.TransferId)
 			require.ErrorIs(t, result.Result.(*SendResult).Err, failure)
+			wantStatus := FailedStatus
+			if errors.Is(failure, context.Canceled) {
+				wantStatus = CanceledStatus
+			} else if errors.Is(failure, context.DeadlineExceeded) {
+				wantStatus = TimedOutStatus
+			}
+			require.Equal(t, TransferStatus(result.Outcome), wantStatus)
+			if mode != "event failure" {
+				if mode != "cancel sender context" {
+					assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, PendingStatus)
+				}
+				assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, wantStatus)
+				require.Empty(t, appEvents)
+			}
 			require.Error(t, m.CancelSend(id))
 			m.CleanUp()
 			m.Wait()
@@ -1595,10 +1662,10 @@ func TestManagerSendSetupFailure(t *testing.T) {
 func TestSendSubmitInput(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s, err := newSendTransfer(ctx, cancel, ctx, SendRequest{}, nil, nil, nil, testAddr(), testSenderName)
+	s, err := newSendTransfer(ctx, cancel, ctx, SendRequest{}, nil, nil, nil, nil, testAddr(), testSenderName)
 	require.NoError(t, err)
 	s.setId("test-send")
-	m := &Manager{transfers: map[string]transfer{s.id: s, "receive": &receive{}, "legacy": &send{}}}
+	m := &Manager{transfers: map[TransferId]*transferEntry{s.id: {transfer: s}, "receive": {transfer: &receive{}}, "legacy": {transfer: &send{}}}}
 	for _, id := range []string{"unknown", "receive", "legacy"} {
 		require.Error(t, m.SubmitSendFilePath(id, "file.txt"))
 	}
@@ -1646,7 +1713,7 @@ func TestManagerSelectPeerAndReselectFile(t *testing.T) {
 			requests := make(chan SendRequest, 1)
 			failure := errors.New("connection failed")
 			m := &Manager{
-				transfers: make(map[string]transfer), ctx: ctx, cancel: cancel,
+				transfers: make(map[TransferId]*transferEntry), ctx: ctx, cancel: cancel,
 				generateID:    generateTransferId,
 				emitAppEvent:  func(e event.Event) error { appEvents <- e; return nil },
 				emitNodeEvent: func(e event.Event) error { nodeEvents <- e; return nil },
@@ -1657,6 +1724,7 @@ func TestManagerSelectPeerAndReselectFile(t *testing.T) {
 				return nil, nil, failure
 			})
 			require.NoError(t, err)
+			assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, DraftStatus)
 			e := waitForReceiveEvent(t, appEvents)
 			if tc.request.PeerAddr == nil {
 				require.Equal(t, RequestSendPeerAddrEvtName, e.Name())
@@ -1692,7 +1760,94 @@ func TestManagerSelectPeerAndReselectFile(t *testing.T) {
 			require.Equal(t, id, finished.TransferId)
 			require.ErrorIs(t, finished.Result.(*SendResult).Err, failure)
 			require.Equal(t, full, <-requests)
+			assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, PendingStatus)
+			assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, FailedStatus)
 			require.Empty(t, appEvents, "selecting a complete recipient should not request another field")
+		})
+	}
+}
+
+func TestManagerUpdateTransferStatus(t *testing.T) {
+	const id = "send"
+	entry := &transferEntry{transfer: &send{}, direction: TransferSend, status: DraftStatus}
+	m := &Manager{transfers: map[TransferId]*transferEntry{
+		id: entry,
+	}}
+	var emitted []event.Event
+	m.emitAppEvent = func(e event.Event) error {
+		payload := e.Payload().(*TransferStatusChangedPayload)
+		m.mu.Lock()
+		entry := m.transfers[payload.TransferId]
+		m.mu.Unlock()
+		require.Equal(t, payload.Status, entry.status)
+		emitted = append(emitted, e)
+		return errors.New("event delivery failed")
+	}
+
+	m.updateTransferStatus("unknown", PendingStatus)
+	m.updateTransferStatus(id, DraftStatus)
+	require.Empty(t, emitted)
+	m.updateTransferStatus(id, PendingStatus)
+	m.updateTransferStatus(id, PendingStatus)
+	m.updateTransferStatus(id, ActiveStatus)
+	require.Same(t, entry, m.transfers[id])
+	require.Equal(t, ActiveStatus, m.transfers[id].status)
+	require.Empty(t, assertSendStatusSequence(t, emitted, id, PendingStatus, ActiveStatus))
+}
+
+func TestManagerSendContinuesWhenStatusDeliveryFails(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var response bytes.Buffer
+	require.NoError(t, wire.WriteMessage(&response, &models.TransferResponse{ProtocolVersion: metadata.TransferProtocolVersion, Accepted: true}))
+	require.NoError(t, wire.WriteMessage(&response, &models.TransferReceipt{ProtocolVersion: metadata.TransferProtocolVersion, Committed: true}))
+	var events []event.Event
+	nodeEvents := make(chan event.Event, 1)
+	m := &Manager{
+		transfers: make(map[TransferId]*transferEntry), ctx: ctx, cancel: cancel,
+		generateID: generateTransferId, addr: testAddr(), senderName: testSenderName,
+		openReader: func(string) (file.Reader, error) { return newMockReader("hello") },
+		emitAppEvent: func(e event.Event) error {
+			events = append(events, e)
+			if e.Name() == TransferStatusChangedEvtName {
+				return errors.New("status delivery failed")
+			}
+			return nil
+		},
+		emitNodeEvent: func(e event.Event) error { nodeEvents <- e; return nil },
+	}
+	t.Cleanup(func() { m.CleanUp(); m.Wait() })
+	id, err := sendTestStream(m, ctx, &mockStream{readFunc: response.Read}, "test.txt", nil)
+	require.NoError(t, err)
+	completed := waitForReceiveEvent(t, nodeEvents).Payload().(*SendTransferCompletedPayload)
+	require.Equal(t, TransferSucceeded, completed.Outcome)
+	require.NoError(t, completed.Result.(*SendResult).Err)
+	assertProgressReports(t, assertSendStatusSequence(t, events, id, PendingStatus, ActiveStatus, SucceededStatus), id, TransferSend, 5, 5)
+}
+
+func TestClassifyTransferOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		accepted bool
+		err      error
+		want     TransferOutcome
+	}{
+		{"success", true, nil, TransferSucceeded},
+		{"declined", false, nil, TransferDeclined},
+		{"failure after acceptance", true, io.ErrUnexpectedEOF, TransferFailed},
+		{"local cancellation", false, context.Canceled, TransferCanceled},
+		{"remote stream cancellation", true, &quic.StreamError{Remote: true, ErrorCode: metadata.StreamCancelCode}, TransferCanceled},
+		{"remote connection cancellation", false, &quic.ApplicationError{Remote: true, ErrorCode: metadata.ConnectionCancelCode}, TransferCanceled},
+		{"unrelated remote connection error", true, &quic.ApplicationError{Remote: true, ErrorCode: 99}, TransferFailed},
+		{"local stream error", true, &quic.StreamError{Remote: false, ErrorCode: metadata.StreamCancelCode}, TransferFailed},
+		{"deadline", false, errors.Join(io.EOF, context.DeadlineExceeded), TransferTimedOut},
+		{"OS deadline", false, os.ErrDeadlineExceeded, TransferTimedOut},
+		{"QUIC idle timeout", false, &quic.IdleTimeoutError{}, TransferTimedOut},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outcome, code := ClassifyTransferOutcome(tc.accepted, tc.err)
+			require.Equal(t, tc.want, outcome)
+			require.Equal(t, "transfer_"+string(tc.want), code)
 		})
 	}
 }

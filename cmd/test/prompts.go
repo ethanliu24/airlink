@@ -106,6 +106,8 @@ func (c *promptConsole) enqueue(request promptRequest) error {
 func (c *promptConsole) eventHandler(n *node.P2PNode) event.EventHandlerFunc {
 	return func(e event.Event) error {
 		switch e.Name() {
+		case transfer.TransferStatusChangedEvtName:
+			return nil
 		case transfer.RequestSendFilePathEvtName:
 			payload, ok := e.Payload().(*transfer.RequestSendFilePathPayload)
 			if !ok || payload == nil {

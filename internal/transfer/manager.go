@@ -13,14 +13,37 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"sync"
+
+	"github.com/quic-go/quic-go"
 )
 
 const idGenRetryTimes = 3
 
+type TransferStatus string
+
+const (
+	DraftStatus     TransferStatus = "draft"   // Send awaiting required inputs.
+	PendingStatus   TransferStatus = "pending" // Preparing, connecting or awaiting remote acceptance.
+	BlockedStatus   TransferStatus = "blocked" // Receive awaiting local input.
+	ActiveStatus    TransferStatus = "active"  // Transferring data or finalizing.
+	SucceededStatus TransferStatus = TransferStatus(TransferSucceeded)
+	FailedStatus    TransferStatus = TransferStatus(TransferFailed)
+	CanceledStatus  TransferStatus = TransferStatus(TransferCanceled)
+	DeclinedStatus  TransferStatus = TransferStatus(TransferDeclined)
+	TimedOutStatus  TransferStatus = TransferStatus(TransferTimedOut)
+)
+
+type transferEntry struct {
+	transfer  transfer
+	status    TransferStatus
+	direction TransferDirection
+}
+
 type Manager struct {
 	logger    *slog.Logger
-	transfers map[string]transfer
+	transfers map[TransferId]*transferEntry
 	mu        sync.Mutex
 	workers   sync.WaitGroup
 	closing   bool
@@ -39,13 +62,18 @@ type Manager struct {
 
 func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream OpenSendStreamFunc) (TransferId, error) {
 	ctx, cancel := context.WithCancel(m.ctx)
-	t, err := newSendTransfer(ctx, cancel, setupCtx, request, m.openReader, openStream, m.emitAppEvent, m.addr, m.senderName)
+	t, err := newSendTransfer(ctx, cancel, setupCtx, request, m.openReader, openStream, m.emitAppEvent, m.updateTransferStatus, m.addr, m.senderName)
 	if err != nil {
 		cancel()
 		return "", err
 	}
 
-	id, err := m.register(setupCtx, t)
+	initialStatus := DraftStatus
+	if request.hasAllInputs() {
+		initialStatus = PendingStatus
+	}
+
+	id, err := m.register(setupCtx, &transferEntry{transfer: t, status: initialStatus, direction: TransferSend})
 	if err != nil {
 		cancel()
 		t.closeSetup(err)
@@ -54,7 +82,10 @@ func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream
 
 	go func() {
 		defer m.workers.Done()
+		m.emitTransferStatusChanged(id, TransferSend, initialStatus)
 		result := t.run().(*SendResult)
+		outcome, code := ClassifyTransferOutcome(result.Accepted, result.Err)
+		m.updateTransferStatus(id, TransferStatus(outcome))
 		m.unregister(id)
 		cancel()
 		t.complete(result.Err)
@@ -62,7 +93,7 @@ func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream
 			SendTransferCompletedEvtName,
 			id,
 			"send",
-			&SendTransferCompletedPayload{TransferId: id, Result: result},
+			&SendTransferCompletedPayload{TransferId: id, Result: result, Outcome: outcome, Code: code},
 		)
 	}()
 
@@ -107,7 +138,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		settings.DuplicateFileAction,
 	)
 
-	id, err := m.register(ctx, transfer)
+	id, err := m.register(ctx, &transferEntry{transfer: transfer, direction: TransferReceive})
 
 	if err != nil {
 		cancel()
@@ -133,7 +164,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 	return id, nil
 }
 
-func (m *Manager) register(ctx context.Context, t transfer) (TransferId, error) {
+func (m *Manager) register(ctx context.Context, entry *transferEntry) (TransferId, error) {
 	for range idGenRetryTimes {
 		id, err := m.generateID()
 		if err != nil {
@@ -162,8 +193,8 @@ func (m *Manager) register(ctx context.Context, t transfer) (TransferId, error) 
 
 		_, used := m.transfers[id]
 		if !used {
-			t.setId(id)
-			m.transfers[id] = t
+			entry.transfer.setId(id)
+			m.transfers[id] = entry
 			m.workers.Add(1)
 			m.mu.Unlock()
 			return id, nil
@@ -175,12 +206,67 @@ func (m *Manager) register(ctx context.Context, t transfer) (TransferId, error) 
 	return "", fmt.Errorf("manager receive transfer id generation max retries reached - impossible!")
 }
 
+func (m *Manager) updateTransferStatus(id TransferId, status TransferStatus) {
+	m.mu.Lock()
+	entry, ok := m.transfers[id]
+	if !ok || entry.status == status {
+		m.mu.Unlock()
+		return
+	}
+	entry.status = status
+	direction := entry.direction
+	m.mu.Unlock()
+	m.emitTransferStatusChanged(id, direction, status)
+}
+
+func (m *Manager) emitTransferStatusChanged(id TransferId, direction TransferDirection, status TransferStatus) {
+	if m.emitAppEvent == nil {
+		return
+	}
+	e, err := event.NewEvent(TransferStatusChangedEvtName, &TransferStatusChangedPayload{
+		TransferId: id,
+		Direction:  direction,
+		Status:     status,
+	})
+	if err == nil {
+		err = m.emitAppEvent(e)
+	}
+	// Status notifications must not interrupt a transfer.
+	if err != nil && !errors.Is(err, event.ErrManagerClosed) && m.logger != nil {
+		logging.Failure(m.logger, slog.LevelWarn, "Could not publish transfer status", "emit_status", "status_delivery_failed", err, slog.String("transfer_id", id), slog.String("status", string(status)))
+	}
+}
+
+func ClassifyTransferOutcome(accepted bool, err error) (TransferOutcome, string) {
+	_, idleTimeout := errors.AsType[*quic.IdleTimeoutError](err)
+	streamError, streamCanceled := errors.AsType[*quic.StreamError](err)
+	connectionError, connectionCanceled := errors.AsType[*quic.ApplicationError](err)
+
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded), idleTimeout:
+		return TransferTimedOut, "transfer_timed_out"
+	case errors.Is(err, context.Canceled),
+		streamCanceled && streamError.Remote && streamError.ErrorCode == metadata.StreamCancelCode,
+		connectionCanceled && connectionError.Remote && connectionError.ErrorCode == metadata.ConnectionCancelCode:
+		return TransferCanceled, "transfer_canceled"
+	case err != nil:
+		return TransferFailed, "transfer_failed"
+	case accepted:
+		return TransferSucceeded, "transfer_succeeded"
+	default:
+		return TransferDeclined, "transfer_declined"
+	}
+}
+
 func (m *Manager) getTransfer(id TransferId) (transfer, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	transfer, ok := m.transfers[id]
-	return transfer, ok
+	entry, ok := m.transfers[id]
+	if !ok {
+		return nil, false
+	}
+	return entry.transfer, true
 }
 
 func (m *Manager) unregister(id TransferId) {
@@ -375,7 +461,7 @@ func NewManager(
 ) *Manager {
 	return &Manager{
 		logger:        logging.Component(logger, "transfer"),
-		transfers:     make(map[string]transfer),
+		transfers:     make(map[TransferId]*transferEntry),
 		ctx:           ctx,
 		cancel:        cancel,
 		addr:          addr,
