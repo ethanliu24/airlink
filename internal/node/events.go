@@ -38,7 +38,7 @@ func (n *P2PNode) nodeEventHandler() event.EventHandlerFunc {
 			finished.Outcome, finished.Code = payload.Outcome, payload.Code
 		case transfer.ReceiveTransferCompletedEvtName:
 			payload, ok := e.Payload().(*transfer.ReceiveTransferCompletedPayload)
-			if !ok || payload == nil || payload.TransferId == "" {
+			if !ok || payload == nil || payload.TransferId == "" || payload.Outcome == "" || payload.Code == "" {
 				return errors.New("invalid receive completion payload")
 			}
 
@@ -48,13 +48,10 @@ func (n *P2PNode) nodeEventHandler() event.EventHandlerFunc {
 			}
 
 			cause = result.Err
-			if cause == nil && result.Response == nil {
-				cause = errors.New("missing transfer response")
-			}
 
 			finished.TransferId = payload.TransferId
 			finished.Direction = transfer.TransferReceive
-			finished.Outcome, finished.Code = transfer.ClassifyTransferOutcome(result.Response.GetAccepted(), cause)
+			finished.Outcome, finished.Code = payload.Outcome, payload.Code
 			if finished.Outcome == transfer.TransferSucceeded && result.AcceptDecision == transfer.TransferAcceptAndTrust {
 				if err := n.saveTransferTrust(payload.Peer); err != nil {
 					finished.WarningCode = transfer.TrustSaveFailedWarningCode

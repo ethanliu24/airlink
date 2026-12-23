@@ -118,6 +118,8 @@ type ReceiveTransferCompletedPayload struct {
 	TransferId TransferId
 	Result     TransferResult
 	Peer       *security.PeerIdentity
+	Outcome    TransferOutcome
+	Code       string
 }
 
 const ProgressReportEvtName = moduleEventPrefix + "." + "progressReport"

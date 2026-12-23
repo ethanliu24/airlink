@@ -160,6 +160,8 @@ func TestShutdownWaitsForDiscoveryAndPendingReceive(t *testing.T) {
 	_, err := sender.SendFile(receiver.NodeID(), receiver.addr.(*net.UDPAddr), source)
 	require.NoError(t, err)
 
+	require.Equal(t, transfer.TransferStatusChangedEvtName, nextAppEvent(t, events).Name())
+	require.Equal(t, transfer.TransferStatusChangedEvtName, nextAppEvent(t, events).Name())
 	e := nextAppEvent(t, events)
 	require.Equal(t, transfer.RequestTransferAcceptanceEvtName, e.Name())
 	prompt := e.Payload().(*transfer.RequestTransferAcceptancePayload)
@@ -228,7 +230,7 @@ func TestShutdownDuringPendingFileCommit(t *testing.T) {
 			t.Parallel()
 			received := make(chan event.Event, 4)
 			receiver := newLoopbackTestNode(t, func(e event.Event) error {
-				if e.Name() != transfer.ProgressReportEvtName {
+				if e.Name() != transfer.ProgressReportEvtName && e.Name() != transfer.TransferStatusChangedEvtName {
 					received <- e
 				}
 				return nil

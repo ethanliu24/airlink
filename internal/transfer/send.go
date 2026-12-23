@@ -76,7 +76,7 @@ type send struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
 	emitAppEvent    event.EmitEventFunc
-	updateStatus    func(TransferId, TransferStatus)
+	updateStatus    updateTransferStatusFunc
 
 	senderAddr           net.Addr
 	senderName           string
@@ -682,7 +682,7 @@ func newSendTransfer(
 	openReader file.OpenReaderFunc,
 	openStream OpenSendStreamFunc,
 	emitAppEvent event.EmitEventFunc,
-	updateStatus func(TransferId, TransferStatus),
+	updateStatus updateTransferStatusFunc,
 	addr net.Addr,
 	senderName string,
 ) (*send, error) {

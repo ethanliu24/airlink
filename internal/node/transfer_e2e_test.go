@@ -40,11 +40,11 @@ func collectTransferOutcome(t *testing.T, events <-chan event.Event) (*transfer.
 	}
 }
 
-func assertNodeSendStatuses(t *testing.T, statuses []*transfer.TransferStatusChangedPayload, id transfer.TransferId, want ...transfer.TransferStatus) {
+func assertNodeTransferStatuses(t *testing.T, statuses []*transfer.TransferStatusChangedPayload, id transfer.TransferId, direction transfer.TransferDirection, want ...transfer.TransferStatus) {
 	t.Helper()
 	require.Len(t, statuses, len(want))
 	for i, status := range statuses {
-		require.Equal(t, &transfer.TransferStatusChangedPayload{TransferId: id, Direction: transfer.TransferSend, Status: want[i]}, status)
+		require.Equal(t, &transfer.TransferStatusChangedPayload{TransferId: id, Direction: direction, Status: want[i]}, status)
 	}
 }
 
@@ -94,7 +94,7 @@ func TestTransferFileContents(t *testing.T) {
 			if tc.requestInputs {
 				e := nextAppEvent(t, sent)
 				require.Equal(t, transfer.TransferStatusChangedEvtName, e.Name())
-				assertNodeSendStatuses(t, []*transfer.TransferStatusChangedPayload{e.Payload().(*transfer.TransferStatusChangedPayload)}, id, transfer.DraftStatus)
+				assertNodeTransferStatuses(t, []*transfer.TransferStatusChangedPayload{e.Payload().(*transfer.TransferStatusChangedPayload)}, id, transfer.TransferSend, transfer.DraftStatus)
 				e = nextAppEvent(t, sent)
 				require.Equal(t, transfer.RequestSendFilePathEvtName, e.Name())
 				require.Equal(t, id, e.Payload().(*transfer.RequestSendFilePathPayload).TransferId)
@@ -123,6 +123,8 @@ func TestTransferFileContents(t *testing.T) {
 					require.NoError(t, sender.SubmitSendPeerId(id, receiver.nodeId))
 				}
 			}
+			pending := nextAppEvent(t, received)
+			blocked := nextAppEvent(t, received)
 			request := nextAppEvent(t, received)
 			require.Equal(t, transfer.RequestTransferAcceptanceEvtName, request.Name())
 			approval := request.Payload().(*transfer.RequestTransferAcceptancePayload)
@@ -132,7 +134,10 @@ func TestTransferFileContents(t *testing.T) {
 			require.NoError(t, receiver.SubmitDownloadDestination(approval.TransferId, destination))
 
 			receiveOutcome, receiveReports, receiveStatuses := collectTransferOutcome(t, received)
-			require.Empty(t, receiveStatuses)
+			require.Equal(t, transfer.TransferStatusChangedEvtName, pending.Name())
+			require.Equal(t, transfer.TransferStatusChangedEvtName, blocked.Name())
+			receiveStatuses = append([]*transfer.TransferStatusChangedPayload{pending.Payload().(*transfer.TransferStatusChangedPayload), blocked.Payload().(*transfer.TransferStatusChangedPayload)}, receiveStatuses...)
+			assertNodeTransferStatuses(t, receiveStatuses, approval.TransferId, transfer.TransferReceive, transfer.PendingStatus, transfer.BlockedStatus, transfer.ActiveStatus, transfer.SucceededStatus)
 			require.Equal(t, approval.TransferId, receiveOutcome.TransferId)
 			require.Equal(t, transfer.TransferSucceeded, receiveOutcome.Outcome)
 			assertNodeProgress(t, receiveReports, approval.TransferId, transfer.TransferReceive, uint64(len(tc.data)))
@@ -140,7 +145,7 @@ func TestTransferFileContents(t *testing.T) {
 			require.Equal(t, id, sendOutcome.TransferId)
 			require.Equal(t, transfer.TransferSucceeded, sendOutcome.Outcome)
 			assertNodeProgress(t, sendReports, id, transfer.TransferSend, uint64(len(tc.data)))
-			assertNodeSendStatuses(t, sendStatuses, id, transfer.PendingStatus, transfer.ActiveStatus, transfer.SucceededStatus)
+			assertNodeTransferStatuses(t, sendStatuses, id, transfer.TransferSend, transfer.PendingStatus, transfer.ActiveStatus, transfer.SucceededStatus)
 
 			actual, err := os.ReadFile(destination)
 			require.NoError(t, err)
@@ -203,6 +208,8 @@ func TestReceiveAbortsWhenPeerDisconnectsMidTransfer(t *testing.T) {
 		Sha256:          checksum[:],
 	}))
 
+	pending := nextAppEvent(t, events)
+	blocked := nextAppEvent(t, events)
 	e := nextAppEvent(t, events)
 	require.Equal(t, transfer.RequestTransferAcceptanceEvtName, e.Name())
 	approval := e.Payload().(*transfer.RequestTransferAcceptancePayload)
@@ -228,7 +235,10 @@ func TestReceiveAbortsWhenPeerDisconnectsMidTransfer(t *testing.T) {
 	require.NoError(t, conn.CloseWithError(0, "test sender disconnected"))
 
 	finished, reports, statuses := collectTransferOutcome(t, events)
-	require.Empty(t, statuses)
+	require.Equal(t, transfer.TransferStatusChangedEvtName, pending.Name())
+	require.Equal(t, transfer.TransferStatusChangedEvtName, blocked.Name())
+	statuses = append([]*transfer.TransferStatusChangedPayload{pending.Payload().(*transfer.TransferStatusChangedPayload), blocked.Payload().(*transfer.TransferStatusChangedPayload)}, statuses...)
+	assertNodeTransferStatuses(t, statuses, approval.TransferId, transfer.TransferReceive, transfer.PendingStatus, transfer.BlockedStatus, transfer.ActiveStatus, transfer.FailedStatus)
 	require.Equal(t, transfer.TransferFailed, finished.Outcome)
 	require.Equal(t, approval.TransferId, finished.TransferId)
 	require.Equal(t, transfer.TransferReceive, finished.Direction)
@@ -310,7 +320,7 @@ func TestSendFailsWhenPeerDisconnectsMidTransfer(t *testing.T) {
 		require.Equal(t, registration.id, finished.TransferId)
 		require.Equal(t, transfer.TransferFailed, finished.Outcome)
 		require.Equal(t, transfer.TransferSend, finished.Direction)
-		assertNodeSendStatuses(t, statuses, registration.id, transfer.PendingStatus, transfer.ActiveStatus, transfer.FailedStatus)
+		assertNodeTransferStatuses(t, statuses, registration.id, transfer.TransferSend, transfer.PendingStatus, transfer.ActiveStatus, transfer.FailedStatus)
 		require.GreaterOrEqual(t, len(reports), 2)
 		require.Zero(t, reports[0].BytesProcessed)
 		require.Less(t, reports[len(reports)-1].BytesProcessed, uint64(len(data)))
@@ -352,7 +362,9 @@ func TestReceiverRejectsInvalidTransferMetadata(t *testing.T) {
 			require.NoError(t, stream.Close())
 			var response transferModels.TransferResponse
 			require.Error(t, wire.ReadMessage(stream, &response))
-			finished := nextTransferOutcome(t, events)
+			finished, reports, statuses := collectTransferOutcome(t, events)
+			require.Empty(t, reports)
+			assertNodeTransferStatuses(t, statuses, finished.TransferId, transfer.TransferReceive, transfer.PendingStatus, transfer.FailedStatus)
 			require.Equal(t, transfer.TransferFailed, finished.Outcome)
 			require.Equal(t, transfer.TransferReceive, finished.Direction)
 			require.Empty(t, events)

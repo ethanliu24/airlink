@@ -54,7 +54,7 @@ func assertSendStatus(t *testing.T, e event.Event, id TransferId, status Transfe
 }
 
 // Return the other app events so existing progress assertions still check all progress reports.
-func assertSendStatusSequence(t *testing.T, events []event.Event, id TransferId, expected ...TransferStatus) []event.Event {
+func assertTransferStatusSequence(t *testing.T, events []event.Event, id TransferId, direction TransferDirection, expected ...TransferStatus) []event.Event {
 	t.Helper()
 	var statuses []TransferStatus
 	var other []event.Event
@@ -65,7 +65,7 @@ func assertSendStatusSequence(t *testing.T, events []event.Event, id TransferId,
 		}
 		payload := e.Payload().(*TransferStatusChangedPayload)
 		require.Equal(t, id, payload.TransferId)
-		require.Equal(t, TransferSend, payload.Direction)
+		require.Equal(t, direction, payload.Direction)
 		statuses = append(statuses, payload.Status)
 	}
 	require.Equal(t, expected, statuses)
@@ -315,7 +315,7 @@ func TestManagerSend(t *testing.T) {
 		assertSendStatus(t, progressEvents[0], gotID, PendingStatus)
 		assertSendStatus(t, progressEvents[1], gotID, ActiveStatus)
 		assertSendStatus(t, progressEvents[len(progressEvents)-1], gotID, SucceededStatus)
-		progressEvents = assertSendStatusSequence(t, progressEvents, gotID, PendingStatus, ActiveStatus, SucceededStatus)
+		progressEvents = assertTransferStatusSequence(t, progressEvents, gotID, TransferSend, PendingStatus, ActiveStatus, SucceededStatus)
 		assertProgressReports(t, progressEvents, gotID, TransferSend, uint64(len(data)), uint64(len(data)))
 		assert.Empty(t, nodeEvents)
 		_, registered := manager.getTransfer(id)
@@ -506,78 +506,95 @@ func TestManagerReceive(t *testing.T) {
 
 	untrusted := func(*security.PeerIdentity) (bool, error) { return false, nil }
 
-	t.Run("successful registration starts transfer", func(t *testing.T) {
-		t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		readErr error
+		status  TransferStatus
+		code    string
+	}{
+		{"read failure", errors.New("mock stream read failed"), FailedStatus, "transfer_failed"},
+		{"read timeout", context.DeadlineExceeded, TimedOutStatus, "transfer_timed_out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-		const id = "transfer-123"
+			const id = "transfer-123"
 
-		readErr := errors.New("mock stream read failed")
-		readStarted := make(chan struct{})
-		streamClosed := make(chan struct{})
-		nodeEvents := make(chan event.Event, 2)
+			readStarted := make(chan struct{})
+			streamClosed := make(chan struct{})
+			nodeEvents := make(chan event.Event, 2)
+			var statusEvents []event.Event
 
-		var (
-			readOnce         sync.Once
-			closeOnce        sync.Once
-			streamCloseCount atomic.Int32
-		)
+			var (
+				readOnce         sync.Once
+				closeOnce        sync.Once
+				streamCloseCount atomic.Int32
+			)
 
-		stream := &mockStream{
-			readFunc: func([]byte) (int, error) {
-				readOnce.Do(func() {
-					close(readStarted)
-				})
-				return 0, readErr
-			},
-			writeFunc: func(data []byte) (int, error) {
-				return len(data), nil
-			},
-			closeFunc: func() error {
-				streamCloseCount.Add(1)
-				closeOnce.Do(func() {
-					close(streamClosed)
-				})
-				return nil
-			},
-		}
+			stream := &mockStream{
+				readFunc: func([]byte) (int, error) {
+					readOnce.Do(func() {
+						close(readStarted)
+					})
+					return 0, tc.readErr
+				},
+				writeFunc: func(data []byte) (int, error) {
+					return len(data), nil
+				},
+				closeFunc: func() error {
+					streamCloseCount.Add(1)
+					closeOnce.Do(func() {
+						close(streamClosed)
+					})
+					return nil
+				},
+			}
 
-		manager := &Manager{
-			transfers:     make(map[TransferId]*transferEntry),
-			ctx:           context.Background(),
-			peerIsTrusted: untrusted,
-			settings:      testManagerSettings(t),
-			generateID: func() (string, error) {
-				return id, nil
-			},
-			emitNodeEvent: func(e event.Event) error {
-				nodeEvents <- e
-				return nil
-			},
-		}
+			manager := &Manager{
+				transfers:     make(map[TransferId]*transferEntry),
+				ctx:           context.Background(),
+				peerIsTrusted: untrusted,
+				settings:      testManagerSettings(t),
+				generateID: func() (string, error) {
+					return id, nil
+				},
+				emitAppEvent: func(e event.Event) error {
+					statusEvents = append(statusEvents, e)
+					return nil
+				},
+				emitNodeEvent: func(e event.Event) error {
+					nodeEvents <- e
+					return nil
+				},
+			}
 
-		gotID, err := manager.Receive(stream, nil)
+			gotID, err := manager.Receive(stream, nil)
 
-		require.NoError(t, err)
-		assert.Equal(t, TransferId(id), gotID)
+			require.NoError(t, err)
+			assert.Equal(t, TransferId(id), gotID)
 
-		waitForManagerChannel(t, readStarted, "transfer read")
-		waitForManagerChannel(t, streamClosed, "stream")
+			waitForManagerChannel(t, readStarted, "transfer read")
+			waitForManagerChannel(t, streamClosed, "stream")
 
-		assert.EqualValues(t, 1, streamCloseCount.Load())
-		completed := waitForReceiveEvent(t, nodeEvents)
-		assert.Equal(t, ReceiveTransferCompletedEvtName, completed.Name())
-		payload, ok := completed.Payload().(*ReceiveTransferCompletedPayload)
-		require.True(t, ok)
-		assert.Equal(t, gotID, payload.TransferId)
-		assert.Nil(t, payload.Peer)
-		result, ok := payload.Result.(*ReceiveResult)
-		require.True(t, ok)
-		assert.ErrorIs(t, result.Err, readErr)
-		assert.Nil(t, result.Response)
-		assert.Empty(t, nodeEvents)
-		_, registered := manager.getTransfer(id)
-		require.False(t, registered)
-	})
+			assert.EqualValues(t, 1, streamCloseCount.Load())
+			completed := waitForReceiveEvent(t, nodeEvents)
+			assert.Equal(t, ReceiveTransferCompletedEvtName, completed.Name())
+			payload, ok := completed.Payload().(*ReceiveTransferCompletedPayload)
+			require.True(t, ok)
+			assert.Equal(t, gotID, payload.TransferId)
+			assert.Nil(t, payload.Peer)
+			result, ok := payload.Result.(*ReceiveResult)
+			require.True(t, ok)
+			assert.ErrorIs(t, result.Err, tc.readErr)
+			assert.Equal(t, TransferOutcome(tc.status), payload.Outcome)
+			assert.Equal(t, tc.code, payload.Code)
+			require.Empty(t, assertTransferStatusSequence(t, statusEvents, gotID, TransferReceive, PendingStatus, tc.status))
+			assert.Nil(t, result.Response)
+			assert.Empty(t, nodeEvents)
+			_, registered := manager.getTransfer(id)
+			require.False(t, registered)
+		})
+	}
 
 	t.Run("registration error closes stream", func(t *testing.T) {
 		t.Parallel()
@@ -763,10 +780,10 @@ func TestManagerCancelSend(t *testing.T) {
 			require.Error(t, manager.CancelSend(id))
 			require.Empty(t, nodeEvents)
 			if sending {
-				progressEvents = assertSendStatusSequence(t, progressEvents, id, PendingStatus, ActiveStatus, CanceledStatus)
+				progressEvents = assertTransferStatusSequence(t, progressEvents, id, TransferSend, PendingStatus, ActiveStatus, CanceledStatus)
 				assertProgressReports(t, progressEvents, id, TransferSend, uint64(len(data)), uint64(metadata.TransferSendBufferBytes))
 			} else {
-				progressEvents = assertSendStatusSequence(t, progressEvents, id, PendingStatus, CanceledStatus)
+				progressEvents = assertTransferStatusSequence(t, progressEvents, id, TransferSend, PendingStatus, CanceledStatus)
 				assert.Empty(t, progressEvents)
 			}
 
@@ -837,13 +854,13 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 			if tc.response == nil {
 				assert.ErrorIs(t, result.Err, io.EOF)
 				assert.Nil(t, result.RejectReason)
-				progressEvents = assertSendStatusSequence(t, progressEvents, id, PendingStatus, FailedStatus)
+				progressEvents = assertTransferStatusSequence(t, progressEvents, id, TransferSend, PendingStatus, FailedStatus)
 				require.Equal(t, TransferFailed, payload.Outcome)
 			} else {
 				assert.NoError(t, result.Err)
 				require.NotNil(t, result.RejectReason)
 				assert.Equal(t, rejectReason, *result.RejectReason)
-				progressEvents = assertSendStatusSequence(t, progressEvents, id, PendingStatus, DeclinedStatus)
+				progressEvents = assertTransferStatusSequence(t, progressEvents, id, TransferSend, PendingStatus, DeclinedStatus)
 				require.Equal(t, TransferDeclined, payload.Outcome)
 			}
 			assert.Empty(t, nodeEvents)
@@ -906,7 +923,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			stream, streamClosed, _ := newReceiveTestStream(incoming.Read, outgoing.Write)
 			appEvents := make(chan event.Event, 4)
 			nodeEvents := make(chan event.Event, 2)
-			var progressEvents []event.Event
+			var progressEvents, statusEvents []event.Event
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
@@ -918,6 +935,8 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				func(e event.Event) error {
 					if e.Name() == ProgressReportEvtName {
 						progressEvents = append(progressEvents, e)
+					} else if e.Name() == TransferStatusChangedEvtName {
+						statusEvents = append(statusEvents, e)
 					} else {
 						appEvents <- e
 					}
@@ -1070,6 +1089,31 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			}
 			assert.Empty(t, nodeEvents)
 			assert.Empty(t, appEvents)
+			wantStatuses := []TransferStatus{PendingStatus}
+			if !tc.trusted || tc.disableAutoAccept || (tc.accepted && !tc.autoDownload) {
+				wantStatuses = append(wantStatuses, BlockedStatus)
+			}
+			if tc.accepted {
+				wantStatuses = append(wantStatuses, ActiveStatus)
+			}
+			if tc.duplicate != "" {
+				wantStatuses = append(wantStatuses, BlockedStatus)
+				if !abortedDuplicate {
+					wantStatuses = append(wantStatuses, ActiveStatus)
+				}
+			}
+			terminal := SucceededStatus
+			switch {
+			case abortedDuplicate:
+				terminal = CanceledStatus
+			case tc.invalidDefaultDir || (tc.accepted && tc.data != fileData):
+				terminal = FailedStatus
+			case !tc.accepted:
+				terminal = DeclinedStatus
+			}
+			wantStatuses = append(wantStatuses, terminal)
+			require.Empty(t, assertTransferStatusSequence(t, statusEvents, id, TransferReceive, wantStatuses...))
+			require.Equal(t, TransferOutcome(terminal), payload.Outcome)
 			if tc.accepted && !tc.invalidDefaultDir {
 				assertProgressReports(t, progressEvents, id, TransferReceive, request.FileSize, uint64(len(tc.data)))
 			} else {
@@ -1505,7 +1549,7 @@ func TestManagerSendRequestsMissingInputs(t *testing.T) {
 			}
 			require.NotEmpty(t, progressEvents)
 			assertSendStatus(t, progressEvents[len(progressEvents)-1], id, SucceededStatus)
-			progressEvents = assertSendStatusSequence(t, progressEvents, id, SucceededStatus)
+			progressEvents = assertTransferStatusSequence(t, progressEvents, id, TransferSend, SucceededStatus)
 			assertProgressReports(t, progressEvents, id, TransferSend, 5, 5)
 			require.Error(t, m.CancelSend(id))
 		})
@@ -1792,7 +1836,7 @@ func TestManagerUpdateTransferStatus(t *testing.T) {
 	m.updateTransferStatus(id, ActiveStatus)
 	require.Same(t, entry, m.transfers[id])
 	require.Equal(t, ActiveStatus, m.transfers[id].status)
-	require.Empty(t, assertSendStatusSequence(t, emitted, id, PendingStatus, ActiveStatus))
+	require.Empty(t, assertTransferStatusSequence(t, emitted, id, TransferSend, PendingStatus, ActiveStatus))
 }
 
 func TestManagerSendContinuesWhenStatusDeliveryFails(t *testing.T) {
@@ -1822,7 +1866,7 @@ func TestManagerSendContinuesWhenStatusDeliveryFails(t *testing.T) {
 	completed := waitForReceiveEvent(t, nodeEvents).Payload().(*SendTransferCompletedPayload)
 	require.Equal(t, TransferSucceeded, completed.Outcome)
 	require.NoError(t, completed.Result.(*SendResult).Err)
-	assertProgressReports(t, assertSendStatusSequence(t, events, id, PendingStatus, ActiveStatus, SucceededStatus), id, TransferSend, 5, 5)
+	assertProgressReports(t, assertTransferStatusSequence(t, events, id, TransferSend, PendingStatus, ActiveStatus, SucceededStatus), id, TransferSend, 5, 5)
 }
 
 func TestClassifyTransferOutcome(t *testing.T) {
@@ -1845,7 +1889,7 @@ func TestClassifyTransferOutcome(t *testing.T) {
 		{"QUIC idle timeout", false, &quic.IdleTimeoutError{}, TransferTimedOut},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			outcome, code := ClassifyTransferOutcome(tc.accepted, tc.err)
+			outcome, code := classifyTransferOutcome(tc.accepted, tc.err)
 			require.Equal(t, tc.want, outcome)
 			require.Equal(t, "transfer_"+string(tc.want), code)
 		})

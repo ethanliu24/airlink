@@ -35,6 +35,8 @@ const (
 	TimedOutStatus  TransferStatus = TransferStatus(TransferTimedOut)
 )
 
+type updateTransferStatusFunc func(TransferId, TransferStatus)
+
 type transferEntry struct {
 	transfer  transfer
 	status    TransferStatus
@@ -84,7 +86,7 @@ func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream
 		defer m.workers.Done()
 		m.emitTransferStatusChanged(id, TransferSend, initialStatus)
 		result := t.run().(*SendResult)
-		outcome, code := ClassifyTransferOutcome(result.Accepted, result.Err)
+		outcome, code := classifyTransferOutcome(result.Accepted, result.Err)
 		m.updateTransferStatus(id, TransferStatus(outcome))
 		m.unregister(id)
 		cancel()
@@ -129,6 +131,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		stream,
 		file.OpenWriter,
 		m.emitAppEvent,
+		m.updateTransferStatus,
 		ctx,
 		cancel,
 		metadata.TransferAcceptTimeout,
@@ -138,7 +141,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 		settings.DuplicateFileAction,
 	)
 
-	id, err := m.register(ctx, &transferEntry{transfer: transfer, direction: TransferReceive})
+	id, err := m.register(ctx, &transferEntry{transfer: transfer, status: PendingStatus, direction: TransferReceive})
 
 	if err != nil {
 		cancel()
@@ -149,7 +152,13 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 	go func() {
 		defer m.workers.Done()
 
-		result := transfer.run()
+		m.emitTransferStatusChanged(id, TransferReceive, PendingStatus)
+		result := transfer.run().(*ReceiveResult)
+		if result.Err == nil && result.Response == nil {
+			result.Err = errors.New("missing transfer response")
+		}
+		outcome, code := classifyTransferOutcome(result.Response.GetAccepted(), result.Err)
+		m.updateTransferStatus(id, TransferStatus(outcome))
 		m.unregister(id)
 		cancel()
 
@@ -157,7 +166,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 			ReceiveTransferCompletedEvtName,
 			id,
 			"receive",
-			&ReceiveTransferCompletedPayload{TransferId: id, Result: result, Peer: peer},
+			&ReceiveTransferCompletedPayload{TransferId: id, Result: result, Peer: peer, Outcome: outcome, Code: code},
 		)
 	}()
 
@@ -237,7 +246,7 @@ func (m *Manager) emitTransferStatusChanged(id TransferId, direction TransferDir
 	}
 }
 
-func ClassifyTransferOutcome(accepted bool, err error) (TransferOutcome, string) {
+func classifyTransferOutcome(accepted bool, err error) (TransferOutcome, string) {
 	_, idleTimeout := errors.AsType[*quic.IdleTimeoutError](err)
 	streamError, streamCanceled := errors.AsType[*quic.StreamError](err)
 	connectionError, connectionCanceled := errors.AsType[*quic.ApplicationError](err)

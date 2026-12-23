@@ -38,12 +38,14 @@ func newTestPeerIdentity(t *testing.T, id metadata.PeerId) *security.PeerIdentit
 	return peer
 }
 
-func newReceiveCompletedEvent(t *testing.T, peer *security.PeerIdentity, result transfer.TransferResult) event.Event {
+func newReceiveCompletedEvent(t *testing.T, peer *security.PeerIdentity, result transfer.TransferResult, outcome transfer.TransferOutcome) event.Event {
 	t.Helper()
 	completed, err := event.NewEvent(transfer.ReceiveTransferCompletedEvtName, &transfer.ReceiveTransferCompletedPayload{
 		TransferId: "transfer-123",
 		Result:     result,
 		Peer:       peer,
+		Outcome:    outcome,
+		Code:       "transfer_" + string(outcome),
 	})
 	require.NoError(t, err)
 	return completed
@@ -106,7 +108,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 		AcceptDecision: transfer.TransferAcceptAndTrust,
 	}
 	peer := newTestPeerIdentity(t, "laptop")
-	completed := newReceiveCompletedEvent(t, peer, result)
+	completed := newReceiveCompletedEvent(t, peer, result, transfer.TransferSucceeded)
 	require.False(t, docs.TrustedPeers.Exists())
 	require.NoError(t, node.nodeEventManager.EmitEvent(completed))
 	finished := nextTransferOutcome(t, appEvents)
@@ -124,7 +126,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 
 	handler := node.nodeEventHandler()
 	secondPeer := newTestPeerIdentity(t, "desktop")
-	require.NoError(t, handler(newReceiveCompletedEvent(t, secondPeer, result)))
+	require.NoError(t, handler(newReceiveCompletedEvent(t, secondPeer, result, transfer.TransferSucceeded)))
 	require.Empty(t, nextTransferOutcome(t, appEvents).WarningCode)
 	got, err := reopened.TrustedPeers.Read()
 	require.NoError(t, err)
@@ -140,7 +142,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	require.Empty(t, nextTransferOutcome(t, appEvents).WarningCode)
 
 	changedPeer := newTestPeerIdentity(t, peer.PeerID())
-	require.NoError(t, handler(newReceiveCompletedEvent(t, changedPeer, result)))
+	require.NoError(t, handler(newReceiveCompletedEvent(t, changedPeer, result, transfer.TransferSucceeded)))
 	finished = nextTransferOutcome(t, appEvents)
 	require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
 	require.Equal(t, transfer.TrustSaveFailedWarningCode, finished.WarningCode)
@@ -156,14 +158,15 @@ func TestNodeEventSkipsTrustForOtherReceiveOutcomes(t *testing.T) {
 	peer := newTestPeerIdentity(t, "laptop")
 	accepted := &models.TransferResponse{Accepted: true}
 	for _, tc := range []struct {
-		name   string
-		result *transfer.ReceiveResult
+		name    string
+		result  *transfer.ReceiveResult
+		outcome transfer.TransferOutcome
 	}{
-		{"accept once", &transfer.ReceiveResult{Response: accepted, AcceptDecision: transfer.TransferAccept}},
-		{"declined", &transfer.ReceiveResult{Response: &models.TransferResponse{}, AcceptDecision: transfer.TransferDecline}},
-		{"failed after acceptance", &transfer.ReceiveResult{Response: accepted, AcceptDecision: transfer.TransferAcceptAndTrust, Err: errors.New("write failed")}},
-		{"failed before response", &transfer.ReceiveResult{AcceptDecision: transfer.TransferAcceptAndTrust, Err: errors.New("read failed")}},
-		{"missing response", &transfer.ReceiveResult{AcceptDecision: transfer.TransferAcceptAndTrust}},
+		{"accept once", &transfer.ReceiveResult{Response: accepted, AcceptDecision: transfer.TransferAccept}, transfer.TransferSucceeded},
+		{"declined", &transfer.ReceiveResult{Response: &models.TransferResponse{}, AcceptDecision: transfer.TransferDecline}, transfer.TransferDeclined},
+		{"failed after acceptance", &transfer.ReceiveResult{Response: accepted, AcceptDecision: transfer.TransferAcceptAndTrust, Err: errors.New("write failed")}, transfer.TransferFailed},
+		{"failed before response", &transfer.ReceiveResult{AcceptDecision: transfer.TransferAcceptAndTrust, Err: errors.New("read failed")}, transfer.TransferFailed},
+		{"missing response", &transfer.ReceiveResult{AcceptDecision: transfer.TransferAcceptAndTrust, Err: errors.New("missing transfer response")}, transfer.TransferFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -175,7 +178,7 @@ func TestNodeEventSkipsTrustForOtherReceiveOutcomes(t *testing.T) {
 				trustedPeersDocument: docs.TrustedPeers,
 			}
 			appEvents := collectAppEvents(t, node)
-			require.NoError(t, node.nodeEventHandler()(newReceiveCompletedEvent(t, peer, tc.result)))
+			require.NoError(t, node.nodeEventHandler()(newReceiveCompletedEvent(t, peer, tc.result, tc.outcome)))
 			require.Empty(t, nextTransferOutcome(t, appEvents).WarningCode)
 			require.False(t, docs.TrustedPeers.Exists())
 		})
@@ -199,10 +202,10 @@ func TestNodeEventTrustErrors(t *testing.T) {
 		Response:       &models.TransferResponse{Accepted: true},
 		AcceptDecision: transfer.TransferAcceptAndTrust,
 	}
-	require.NoError(t, handler(newReceiveCompletedEvent(t, nil, result)))
+	require.NoError(t, handler(newReceiveCompletedEvent(t, nil, result, transfer.TransferSucceeded)))
 	require.Equal(t, transfer.TrustSaveFailedWarningCode, nextTransferOutcome(t, appEvents).WarningCode)
 
-	require.ErrorContains(t, handler(newReceiveCompletedEvent(t, nil, &transfer.SendResult{})), "invalid receive completion result")
+	require.ErrorContains(t, handler(newReceiveCompletedEvent(t, nil, &transfer.SendResult{}, transfer.TransferFailed)), "invalid receive completion result")
 	require.Empty(t, appEvents)
 	require.False(t, docs.TrustedPeers.Exists())
 
@@ -210,7 +213,7 @@ func TestNodeEventTrustErrors(t *testing.T) {
 	const corrupt = "invalid JSON"
 	require.NoError(t, os.WriteFile(path, []byte(corrupt), 0600))
 	peer := newTestPeerIdentity(t, "laptop")
-	require.NoError(t, handler(newReceiveCompletedEvent(t, peer, result)))
+	require.NoError(t, handler(newReceiveCompletedEvent(t, peer, result, transfer.TransferSucceeded)))
 	finished := nextTransferOutcome(t, appEvents)
 	require.Equal(t, transfer.TransferSucceeded, finished.Outcome)
 	require.Equal(t, transfer.TrustSaveFailedWarningCode, finished.WarningCode)
@@ -242,7 +245,7 @@ func TestNodeTransferOutcomes(t *testing.T) {
 		{"send timeout", &transfer.SendResult{Err: errors.Join(failure, context.DeadlineExceeded)}, transfer.TransferTimedOut, "transfer_timed_out", "WARN"},
 		{"receive success", &transfer.ReceiveResult{Response: accepted}, transfer.TransferSucceeded, "transfer_succeeded", "INFO"},
 		{"receive declined", &transfer.ReceiveResult{Response: declined}, transfer.TransferDeclined, "transfer_declined", "INFO"},
-		{"receive missing response", &transfer.ReceiveResult{}, transfer.TransferFailed, "transfer_failed", "WARN"},
+		{"receive missing response", &transfer.ReceiveResult{Err: errors.New("missing transfer response")}, transfer.TransferFailed, "transfer_failed", "WARN"},
 		{"receive canceled", &transfer.ReceiveResult{Err: errors.Join(failure, context.Canceled)}, transfer.TransferCanceled, "transfer_canceled", "INFO"},
 		{"receive canceled by connection close", &transfer.ReceiveResult{Err: &quic.ApplicationError{Remote: true, ErrorCode: metadata.ConnectionCancelCode}}, transfer.TransferCanceled, "transfer_canceled", "INFO"},
 		{"receive timeout", &transfer.ReceiveResult{Err: context.DeadlineExceeded}, transfer.TransferTimedOut, "transfer_timed_out", "WARN"},
@@ -257,12 +260,11 @@ func TestNodeTransferOutcomes(t *testing.T) {
 
 			direction := transfer.TransferReceive
 			internalName := transfer.ReceiveTransferCompletedEvtName
-			var internalPayload any = &transfer.ReceiveTransferCompletedPayload{TransferId: "transfer-123", Result: tc.result}
-			if result, ok := tc.result.(*transfer.SendResult); ok {
+			var internalPayload any = &transfer.ReceiveTransferCompletedPayload{TransferId: "transfer-123", Result: tc.result, Outcome: tc.outcome, Code: tc.code}
+			if _, ok := tc.result.(*transfer.SendResult); ok {
 				direction = transfer.TransferSend
 				internalName = transfer.SendTransferCompletedEvtName
-				outcome, code := transfer.ClassifyTransferOutcome(result.Accepted, result.Err)
-				internalPayload = &transfer.SendTransferCompletedPayload{TransferId: "transfer-123", Result: tc.result, Outcome: outcome, Code: code}
+				internalPayload = &transfer.SendTransferCompletedPayload{TransferId: "transfer-123", Result: tc.result, Outcome: tc.outcome, Code: tc.code}
 			}
 
 			completed, err := event.NewEvent(internalName, internalPayload)
