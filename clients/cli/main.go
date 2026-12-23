@@ -2,10 +2,12 @@ package main
 
 import (
 	"airlink/clients/cli/model"
+	"airlink/internal/node"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"charm.land/bubbletea/v2"
 )
@@ -15,13 +17,14 @@ func main() {
 	if errors.Is(err, flag.ErrHelp) {
 		return
 	}
-	
+
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 
-	nodeOptions, err := defaultNodeOptions(os.Stdout)
+	// Background node logs must not overwrite the alternate-screen UI.
+	nodeOptions, err := defaultNodeOptions(nil)
 	if err != nil {
 		fmt.Printf("Error creating node configuration: %v\n", err)
 		os.Exit(1)
@@ -34,15 +37,26 @@ func main() {
 		os.Exit(1)
 	}
 
-	m, err := model.InitialModel(node)
-	if err != nil {
-		fmt.Printf("Error initializing model: %v\n", err)
+	if err := runCLI(node); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func runCLI(n *node.P2PNode) error {
+	defer n.Cleanup()
+	m, err := model.InitialModel(n)
+	if err != nil {
+		return fmt.Errorf("initialize model: %w", err)
+	}
+	if err := n.Start(); err != nil {
+		return fmt.Errorf("start node: %w", err)
+	}
+	n.StartPeerDiscovery(time.Second)
 
 	p := tea.NewProgram(m)
 	if _, err := p.Run(); err != nil {
-		fmt.Printf("Alas, there's been an error: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("run CLI: %w", err)
 	}
+	return nil
 }

@@ -197,7 +197,7 @@ func (p *FilePicker) View(width, height int) string {
 		lines = append(lines, "Loading…")
 	} else {
 		if p.err != nil {
-			lines = append(lines, "! "+safePickerText(p.err.Error()))
+			lines = append(lines, "! "+safeTerminalText(p.err.Error()))
 		}
 		rows := max(0, height-len(lines)-1)
 		first := max(0, p.selected-rows+1)
@@ -205,7 +205,7 @@ func (p *FilePicker) View(width, height int) string {
 			name := "../"
 			if index > 0 {
 				entry := p.entries[index-1]
-				name = safePickerText(entry.Name())
+				name = safeTerminalText(entry.Name())
 				if entry.IsDir() {
 					name += "/"
 				}
@@ -230,7 +230,7 @@ func (p *FilePicker) View(width, height int) string {
 	return strings.Join(lines[:min(height, len(lines))], "\n")
 }
 
-func safePickerText(value string) string {
+func safeTerminalText(value string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return '?'
