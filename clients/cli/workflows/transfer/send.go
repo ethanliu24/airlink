@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"airlink/clients/cli/commands"
+	"airlink/clients/cli/workflows"
 	"airlink/internal/node"
 	"airlink/internal/transfer"
 	"fmt"
@@ -12,7 +13,7 @@ import (
 )
 
 type SendResultMsg struct {
-	WorkflowID string
+	WorkflowId workflows.WorkflowId
 	ID         transfer.TransferId
 	Err        error
 }
@@ -27,7 +28,7 @@ const (
 )
 
 type SendWorkflow struct {
-	ID         string
+	ID         workflows.WorkflowId
 	Request    commands.TransferSendMsg
 	Status     SendWorkflowStatus
 	Missing    MissingSendField

@@ -44,6 +44,8 @@ func TestViewPageContent(t *testing.T) {
 			want := ""
 			if tab == "" || tab == HomeTab {
 				want = ansi.Strip(pages.ViewHome())
+			} else if tab == TransfersTab {
+				want = "Transfers"
 			}
 			if got := strings.TrimSpace(content); got != want {
 				t.Errorf("page content = %q, want %q", got, want)

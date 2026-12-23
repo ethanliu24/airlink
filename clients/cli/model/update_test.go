@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"charm.land/bubbletea/v2"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestCommandInputReceivesKeysWhenFocused(t *testing.T) {
@@ -218,7 +218,7 @@ func TestTransferCommandDispatch(t *testing.T) {
 	if !ok || result.ID != "" || !errors.Is(result.Err, node.ErrNodeNotStarted) {
 		t.Fatalf("send result = %+v, want node.ErrNodeNotStarted", result)
 	}
-	workflow := m.sendWorkflows[result.WorkflowID]
+	workflow := m.sendWorkflows[result.WorkflowId]
 	if workflow == nil || workflow.Status != transfer.SendStarting {
 		t.Fatalf("send workflow = %+v, want starting workflow", workflow)
 	}
