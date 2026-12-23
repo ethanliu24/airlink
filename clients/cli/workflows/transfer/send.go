@@ -18,22 +18,11 @@ type SendResultMsg struct {
 	Err        error
 }
 
-type SendWorkflowStatus string
-
-const (
-	SendDraft    SendWorkflowStatus = "draft"
-	SendStarting SendWorkflowStatus = "starting"
-	SendSending  SendWorkflowStatus = "sending"
-	SendFailed   SendWorkflowStatus = "failed"
-)
-
 type SendWorkflow struct {
-	ID         workflows.WorkflowId
-	Request    commands.TransferSendMsg
-	Status     SendWorkflowStatus
-	Missing    MissingSendField
-	TransferID transfer.TransferId
-	Err        error
+	ID              workflows.WorkflowId
+	Request         commands.TransferSendMsg
+	TransferID      transfer.TransferId
+	CancelRequested bool
 }
 
 // MissingSendField identifies the next input needed before a send can begin.

@@ -276,11 +276,11 @@ func TestTransferCommandDispatch(t *testing.T) {
 		t.Fatalf("send result = %+v, want node.ErrNodeNotStarted", result)
 	}
 	workflow := m.sendWorkflows[result.WorkflowId]
-	if workflow == nil || workflow.Status != transfer.SendStarting {
+	if workflow == nil || workflow.TransferID != "" {
 		t.Fatalf("send workflow = %+v, want starting workflow", workflow)
 	}
 	m.Update(result)
-	if workflow.Status != transfer.SendFailed || !errors.Is(workflow.Err, node.ErrNodeNotStarted) {
-		t.Fatalf("send workflow = %+v, want failed workflow", workflow)
+	if m.sendWorkflows[result.WorkflowId] != nil || m.commandSecState.Error != node.ErrNodeNotStarted.Error() {
+		t.Fatal("failed setup should remove the request and report the error")
 	}
 }

@@ -45,7 +45,7 @@ func TestIncompleteSendWorkflowsPreserveRequests(t *testing.T) {
 	}
 	for id, workflow := range m.sendWorkflows {
 		missing, ok := remaining[workflow.Request]
-		if !ok || id == "" || workflow.ID != id || workflow.Status != transfer.SendDraft || workflow.Missing != missing {
+		if !ok || id == "" || workflow.ID != id || workflow.TransferID != "" || transfer.NextMissingSendField(workflow.Request) != missing {
 			t.Fatalf("unexpected draft workflow: %+v", workflow)
 		}
 		delete(remaining, workflow.Request)
@@ -111,7 +111,7 @@ func TestInteractiveSendWorkflow(t *testing.T) {
 				_, cmd = m.Update(selectedCmd())
 			}
 			if tt.request.PeerId == "" || tt.request.PeerAddr == "" {
-				if m.sendWorkflows[page.WorkflowId].Status != transfer.SendDraft || !strings.Contains(sections.ViewPage(m.pageSecState, 58, 15), "Choose a recipient") {
+				if transfer.NextMissingSendField(m.sendWorkflows[page.WorkflowId].Request) == "" || !strings.Contains(sections.ViewPage(m.pageSecState, 58, 15), "Choose a recipient") {
 					t.Fatal("expected recipient picker step before sending")
 				}
 				layout, _ := m.composeLayout()
@@ -129,11 +129,12 @@ func TestInteractiveSendWorkflow(t *testing.T) {
 			}
 			workflow := m.sendWorkflows[page.WorkflowId]
 			want := commands.TransferSendMsg{AbsPath: path, PeerId: peerID, PeerAddr: peerAddr}
-			if workflow.Request != want || workflow.Missing != "" || workflow.Status != transfer.SendStarting || len(m.sendWorkflows) != 1 {
+			if workflow.Request != want || workflow.TransferID != "" || len(m.sendWorkflows) != 1 {
 				t.Fatalf("unexpected completed request: %+v", workflow)
 			}
-			if m.pageSecState.Transfers.WorkflowId != "" {
-				t.Fatal("completed input step was not cleared")
+			activePage := m.pageSecState.Transfers
+			if activePage.WorkflowId != workflow.ID || activePage.Missing != "" || activePage.FilePicker != nil || activePage.PeerDiscovery != nil {
+				t.Fatal("send setup did not replace the picker with the active transfer page")
 			}
 			msg := cmd()
 			if batch, ok := msg.(tea.BatchMsg); ok {
@@ -172,7 +173,7 @@ func TestSendWorkflowReselectsFile(t *testing.T) {
 		t.Fatal("back did not reopen the file picker for the same workflow")
 	}
 	workflow := m.sendWorkflows[page.WorkflowId]
-	if workflow.Request.AbsPath != first || workflow.Request.PeerId != peerID || workflow.Status != transfer.SendDraft {
+	if workflow.Request.AbsPath != first || workflow.Request.PeerId != peerID || workflow.TransferID != "" {
 		t.Fatalf("back modified the pending request: %+v", workflow)
 	}
 	if _, cmd := m.Update(components.DiscoveredPeerSelectedMsg{Picker: page.PeerDiscovery, PeerID: peerID, PeerAddr: "127.0.0.1:9000"}); cmd != nil {
@@ -227,18 +228,18 @@ func TestSendResultsRouteToTheirWorkflows(t *testing.T) {
 	}
 
 	m.Update(transfer.SendResultMsg{WorkflowId: secondWorkflow.ID, ID: "engine-transfer-2"})
-	if secondWorkflow.Status != transfer.SendSending || secondWorkflow.TransferID != "engine-transfer-2" || firstWorkflow.Status != transfer.SendStarting {
+	if secondWorkflow.TransferID != "engine-transfer-2" || firstWorkflow.TransferID != "" {
 		t.Fatal("second workflow result changed the wrong state")
 	}
 	failure := errors.New("setup failed")
 	m.Update(transfer.SendResultMsg{WorkflowId: firstWorkflow.ID, Err: failure})
-	if firstWorkflow.Status != transfer.SendFailed || !errors.Is(firstWorkflow.Err, failure) {
-		t.Fatalf("first workflow = %+v, want failed workflow", firstWorkflow)
+	if m.sendWorkflows[firstWorkflow.ID] != nil || m.commandSecState.Error != failure.Error() {
+		t.Fatal("failed setup should remove the request and report the error")
 	}
 
 	m.Update(transfer.SendResultMsg{WorkflowId: firstWorkflow.ID, ID: "stale-result"})
 	m.Update(transfer.SendResultMsg{WorkflowId: "unknown", ID: "unknown-result"})
-	if len(m.sendWorkflows) != 2 || firstWorkflow.Status != transfer.SendFailed || secondWorkflow.Status != transfer.SendSending {
+	if len(m.sendWorkflows) != 1 || m.sendWorkflows[firstWorkflow.ID] != nil || secondWorkflow.TransferID != "engine-transfer-2" {
 		t.Fatal("stale or unknown result changed workflow state")
 	}
 }

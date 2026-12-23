@@ -14,10 +14,14 @@ func globalKeybinding(m *Model, key string) (tea.Cmd, bool) {
 	switch key {
 	case "ctrl+c":
 		return tea.Quit, true
+	case "ctrl+x":
+		if m.focusedSection == pageSection && m.pageSecState.ActiveTab == sections.TransfersTab && m.hasTransferPage() {
+			return m.cancelFocusedSend(), true
+		}
 	case "f2":
 		return m.focusCommand(), true
 	case "f3":
-		if m.pageSecState.ActiveTab == sections.TransfersTab && m.hasTransferPicker() {
+		if m.pageSecState.ActiveTab == sections.TransfersTab && m.hasTransferPage() {
 			m.focusTransferPage()
 			return nil, true
 		}
@@ -56,6 +60,9 @@ func (m *Model) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			return picker.Update(msg)
 		}
+		if m.pageSecState.ActiveTab == sections.TransfersTab && msg.Keystroke() == "esc" {
+			return m.focusCommand()
+		}
 	}
 
 	return nil
@@ -77,15 +84,15 @@ func (m *Model) focusTransferPage() {
 	m.focusedSection = pageSection
 }
 
-func (m *Model) hasTransferPicker() bool {
+func (m *Model) hasTransferPage() bool {
 	page := m.pageSecState.Transfers
-	return page.FilePicker != nil || page.PeerDiscovery != nil
+	return page.WorkflowId != ""
 }
 
 func (m *Model) focusCurrentTab() tea.Cmd {
-	if m.pageSecState.ActiveTab == sections.TransfersTab && m.hasTransferPicker() {
+	if m.pageSecState.ActiveTab == sections.TransfersTab && m.hasTransferPage() {
 		m.focusTransferPage()
-	} else if m.focusedSection == pageSection && m.hasTransferPicker() {
+	} else if m.focusedSection == pageSection && m.hasTransferPage() {
 		return m.focusCommand()
 	}
 	return nil
@@ -124,7 +131,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.handlePeerSelected(pages.PeerSelectedMsg{WorkflowId: page.WorkflowId, PeerID: msg.PeerID, PeerAddr: msg.PeerAddr})
 		}
 	case transfer.SendResultMsg:
-		m.handleSendResult(msg)
+		return m, m.handleSendResult(msg)
+	case sendCancelResultMsg:
+		m.handleSendCancelResult(msg)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	default:

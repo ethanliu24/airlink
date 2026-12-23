@@ -33,7 +33,7 @@ func TestRecipientPageGroupsHelpAtBottom(t *testing.T) {
 	}
 	const height = 12
 	lines := strings.Split(ansi.Strip(ViewTransfers(state, 54, height)), "\n")
-	if len(lines) != height || lines[1] != "File: report.pdf" || lines[height-1] != "↑↓ select • enter send • backspace back • esc command" {
+	if len(lines) != height || lines[1] != "File: report.pdf" || lines[height-1] != "↑↓ pick • enter send • backspace back • ctrl+x cancel" {
 		t.Fatalf("expected file summary and grouped footer controls: %q", lines)
 	}
 }

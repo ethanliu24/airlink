@@ -1,6 +1,6 @@
 # CLI send workflow
 
-This design records the intended interactive send workflow for Airlink's Bubble Tea client. The current CLI assigns workflow IDs, preserves incomplete requests as in-memory drafts, validates complete requests, and calls the node asynchronously. Interactive prompts, draft navigation, and engine transfer event routing are planned.
+This design records the interactive send workflow for Airlink's Bubble Tea client. The CLI assigns workflow IDs, preserves incomplete requests as in-memory drafts, collects missing inputs, and calls the node asynchronously. Draft navigation and engine transfer status reporting are planned.
 
 ## Command
 
@@ -45,12 +45,10 @@ An illustrative state definition is shown below. Names and types may be refined 
 
 ```go
 type SendWorkflow struct {
-    ID         string
-    Request    commands.TransferSendMsg
-    Status     SendWorkflowStatus
-    Missing    transfer.MissingSendField
-    TransferID engineTransfer.TransferId
-    Err        error
+    ID              workflows.WorkflowId
+    Request         commands.TransferSendMsg
+    TransferID      engineTransfer.TransferId
+    CancelRequested bool
 }
 ```
 
@@ -63,7 +61,7 @@ activeWorkflowId string
 
 Keep these drafts in memory initially. The transfers section can provide a list of drafts and active transfers with actions to resume or discard drafts.
 
-The CLI workflow ID exists before a file transfer begins. The engine generates its own transfer ID when `node.SendFile()` succeeds. Associate the two IDs so subsequent engine events can update the correct workflow.
+The CLI workflow ID exists before a file transfer begins. The engine generates its own transfer ID when `node.SendFile()` succeeds. Associate the two IDs so the CLI can target cancellation. Missing inputs are derived from the request. The CLI does not maintain transfer lifecycle statuses. Eventually, the engine should expose authoritative transfer status for all clients to consume.
 
 ## Multiple workflows and navigation
 
@@ -73,8 +71,8 @@ Submitting a new send command while a prompt is open creates a new workflow. Pre
 | --- | --- | --- |
 | Submit `transfer send` | Awaiting file path | |
 | Navigate away and submit another send | Draft | Awaiting peer ID |
-| Complete workflow B | Draft | Starting or sending |
-| Resume workflow A | Awaiting file path | Sending or completed |
+| Complete workflow B | Draft | Submitted to engine |
+| Resume workflow A | Awaiting file path | Engine-owned transfer |
 
 Only the visible prompt needs to be active. Other workflows can remain drafts or continue sending independently.
 
@@ -90,11 +88,10 @@ flowchart TD
     F --> G[Typed input message with workflow ID]
     G --> H[Model.Update merges field]
     H --> D
-    D -->|No| I[Set Starting and schedule tea.Cmd]
+    D -->|No| I[Schedule tea.Cmd and close input step]
     I --> J[Validate request and call node.SendFile]
     J --> K[SendResultMsg with workflow ID]
     K --> L[Model.Update records result]
-    M[Engine transfer events] --> L
 ```
 
 Resolve missing fields in a predictable order. The current send workflow checks the file path, peer ID, then peer address. Both missing peer fields lead to the same discovered peers page, which supplies the recipient's ID and address together.
@@ -122,41 +119,27 @@ Peer selection, address submission, resume, and discard messages will follow the
 
 - Resolve the workflow using the message's ID, even when a different workflow is visible.
 - Process input only if that workflow is waiting for the corresponding field. Ignore stale responses from prompts that have been replaced or discarded.
-- Set the workflow to `Starting` before scheduling the send command to prevent duplicate submissions.
+- Close the input step before scheduling send setup to prevent duplicate submissions.
 - Pass a copy of the request into the asynchronous command. Apply results to shared state only within `Update()`.
-- Route engine events using the engine transfer ID. If an event arrives before its send result establishes the ID association, retain the event until it can be matched.
-- Do not infer transfer completion from a successful call to `SendFile()`. The engine's terminal events determine the final transfer outcome.
+- Future engine status reporting should use the engine transfer ID. A successful call to `SendFile()` only establishes the transfer ID.
 
-## Lifecycle
+## Cancellation
 
-```mermaid
-stateDiagram-v2
-    [*] --> Draft
-    Draft --> AwaitingInput: Open incomplete request
-    AwaitingInput --> Draft: Navigate away
-    Draft --> AwaitingInput: Resume
-    AwaitingInput --> Starting: All fields supplied
-    Draft --> Starting: Complete request
-    Starting --> Sending: Engine transfer ID returned
-    Starting --> Failed: Validation or setup error
-    Sending --> Completed: Engine completion
-    Sending --> Failed: Engine failure
-    Sending --> Cancelled: Engine cancellation
-    Draft --> Cancelled: Discard
-    AwaitingInput --> Cancelled: Discard
-```
+Press `Ctrl+X` while the Transfers page is focused to discard an incomplete request or request cancellation of its submitted send. `Ctrl+C` remains the quit shortcut.
 
-A workflow in the `Starting` state has submitted work and must await its result. Navigating away does not cancel that work. A draft can be discarded without calling the engine. Once the engine transfer ID is available, cancellation of an admitted send uses the node's cancellation API and awaits the resulting engine status.
+- If input is missing, discard the draft without calling the engine.
+- If setup has been submitted and the engine transfer ID is still unavailable, remember the cancellation request until setup returns.
+- If the engine transfer ID is available, call `node.CancelSend()` with that ID.
 
-Retain the request on failure so the UI can eventually offer correction or retry. Any retry should be an explicit action and must not overlap an existing send attempt.
+The cancellation request clears the visible prompt and returns focus to the command view. A setup failure removes the workflow and reports an error unless the user already canceled it. Transfer progress, completion, and other lifecycle outcomes belong to the engine and will be exposed to clients in a future implementation.
 
 ## Implementation sequence
 
 1. Introduce CLI workflow IDs and the model's workflow registry. Implemented.
 2. Separate missing-field resolution from asynchronous send setup. Implemented.
-3. Create prompts and typed responses carrying the workflow ID.
+3. Create prompts and typed responses carrying the workflow ID. Implemented.
 4. Add draft listing, resumption, and discard behavior in the transfers section.
-5. Associate engine transfer IDs with CLI workflow IDs and route lifecycle events.
+5. Associate engine transfer IDs with CLI workflow IDs and support cancellation. Implemented. Add shared engine lifecycle reporting later.
 6. Test interleaved input, out-of-order send results, navigation, stale messages, and duplicate submissions.
 
 The underlying send path remains the same for complete commands and interactively completed drafts.
