@@ -38,15 +38,14 @@ func (m *Model) advanceSendWorkflow(workflow *transfer.SendWorkflow) tea.Cmd {
 		if workflow.Missing == transfer.MissingFilePath {
 			picker := components.NewFilePicker()
 			m.pageSecState.Transfers.FilePicker = picker
-			m.focusFilePicker()
+			m.focusTransferPage()
 			return picker.Init()
 		}
 
-		if m.focusedSection == pageSection {
-			return m.focusCommand()
-		}
-		
-		return nil
+		picker := components.NewPeerDiscovery(workflow.Request.PeerId, workflow.Request.PeerAddr)
+		m.pageSecState.Transfers.PeerDiscovery = picker
+		m.focusTransferPage()
+		return m.refreshPeerDiscovery(picker)
 	}
 
 	var focusCmd tea.Cmd

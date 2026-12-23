@@ -3,11 +3,12 @@ package model
 import (
 	"airlink/clients/cli/commands"
 	"airlink/clients/cli/components"
-	"airlink/clients/cli/pages"
 	"airlink/clients/cli/sections"
 	"airlink/clients/cli/workflows/transfer"
+	"airlink/internal/discovery"
 	"airlink/internal/node"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,6 +73,11 @@ func TestInteractiveSendWorkflow(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := newTestModel(80, 24, true)
 			m.node = &node.P2PNode{}
+			m.peerSnapshot = func() []discovery.PeerRecord {
+				return []discovery.PeerRecord{{Peer: discovery.Peer{
+					Id: peerID, Name: "Desktop PC", Address: &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9000},
+				}}}
+			}
 			_, cmd := m.Update(&tt.request)
 			page := m.pageSecState.Transfers
 			if page.WorkflowId == "" || m.pageSecState.ActiveTab != sections.TransfersTab {
@@ -107,7 +113,15 @@ func TestInteractiveSendWorkflow(t *testing.T) {
 				if m.sendWorkflows[page.WorkflowId].Status != transfer.SendDraft || !strings.Contains(sections.ViewPage(m.pageSecState, 58, 15), "Choose a recipient") {
 					t.Fatal("expected recipient picker step before sending")
 				}
-				_, cmd = m.Update(pages.PeerSelectedMsg{WorkflowId: page.WorkflowId, PeerID: peerID, PeerAddr: peerAddr})
+				layout, _ := m.composeLayout()
+				if width, height := lipgloss.Size(layout); width != m.width || height != m.height || !strings.Contains(layout, "Desktop PC") {
+					t.Fatalf("recipient picker layout = %dx%d, expected %dx%d and discovered peer", width, height, m.width, m.height)
+				}
+				_, selectedCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+				if selectedCmd == nil {
+					t.Fatal("expected peer selection from the table")
+				}
+				_, cmd = m.Update(selectedCmd())
 			}
 			if cmd == nil {
 				t.Fatal("complete request should schedule a send")

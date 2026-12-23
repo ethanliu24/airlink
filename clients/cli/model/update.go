@@ -17,8 +17,8 @@ func globalKeybinding(m *Model, key string) (tea.Cmd, bool) {
 	case "f2":
 		return m.focusCommand(), true
 	case "f3":
-		if m.pageSecState.ActiveTab == sections.TransfersTab && m.pageSecState.Transfers.FilePicker != nil {
-			m.focusFilePicker()
+		if m.pageSecState.ActiveTab == sections.TransfersTab && m.hasTransferPicker() {
+			m.focusTransferPage()
 			return nil, true
 		}
 	case "alt+super+left", "ctrl+pgup", "f7":
@@ -47,6 +47,12 @@ func (m *Model) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 			}
 			return picker.Update(msg)
 		}
+		if picker := m.pageSecState.Transfers.PeerDiscovery; picker != nil && m.pageSecState.ActiveTab == sections.TransfersTab {
+			if msg.Keystroke() == "esc" {
+				return m.focusCommand()
+			}
+			return picker.Update(msg)
+		}
 	}
 
 	return nil
@@ -63,15 +69,20 @@ func (m *Model) focusCommand() tea.Cmd {
 	return m.commandSecState.Input.Focus()
 }
 
-func (m *Model) focusFilePicker() {
+func (m *Model) focusTransferPage() {
 	m.commandSecState.Input.Blur()
 	m.focusedSection = pageSection
 }
 
+func (m *Model) hasTransferPicker() bool {
+	page := m.pageSecState.Transfers
+	return page.FilePicker != nil || page.PeerDiscovery != nil
+}
+
 func (m *Model) focusCurrentTab() tea.Cmd {
-	if m.pageSecState.ActiveTab == sections.TransfersTab && m.pageSecState.Transfers.FilePicker != nil {
-		m.focusFilePicker()
-	} else if m.focusedSection == pageSection && m.pageSecState.Transfers.FilePicker != nil {
+	if m.pageSecState.ActiveTab == sections.TransfersTab && m.hasTransferPicker() {
+		m.focusTransferPage()
+	} else if m.focusedSection == pageSection && m.hasTransferPicker() {
 		return m.focusCommand()
 	}
 	return nil
@@ -100,6 +111,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case pages.PeerSelectedMsg:
 		return m, m.handlePeerSelected(msg)
+	case peerDiscoveryRefreshMsg:
+		if picker := m.pageSecState.Transfers.PeerDiscovery; picker != nil && picker == msg.picker {
+			return m, m.refreshPeerDiscovery(picker)
+		}
+	case components.DiscoveredPeerSelectedMsg:
+		page := m.pageSecState.Transfers
+		if page.PeerDiscovery != nil && page.PeerDiscovery == msg.Picker {
+			return m, m.handlePeerSelected(pages.PeerSelectedMsg{WorkflowId: page.WorkflowId, PeerID: msg.PeerID, PeerAddr: msg.PeerAddr})
+		}
 	case transfer.SendResultMsg:
 		m.handleSendResult(msg)
 	case tea.WindowSizeMsg:
