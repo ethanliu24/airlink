@@ -1,7 +1,7 @@
 package sections
 
 import (
-	"airlink/clients/cli/pages"
+	"airlink/clients/cli/views/pages/home"
 	"airlink/clients/cli/workflows/transfer"
 	"strings"
 	"testing"
@@ -44,7 +44,7 @@ func TestViewPageContent(t *testing.T) {
 			_, content, _ := strings.Cut(ansi.Strip(ViewPage(&PageState{ActiveTab: tab}, 58, 15)), "\n")
 			want := ""
 			if tab == "" || tab == HomeTab {
-				want = ansi.Strip(pages.ViewHome())
+				want = ansi.Strip(home.ViewHome())
 			} else if tab == TransfersTab {
 				want = "Transfers"
 			}
@@ -116,7 +116,7 @@ func TestPageStateMoveTab(t *testing.T) {
 func TestPageTabNavigationPreservesTransferStep(t *testing.T) {
 	state := &PageState{
 		ActiveTab: TransfersTab,
-		Transfers: pages.TransfersState{
+		Transfers: transfer.PageState{
 			WorkflowId: "pending-send",
 			Missing:    transfer.MissingFilePath,
 		},

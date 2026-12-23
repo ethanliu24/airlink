@@ -1,4 +1,4 @@
-package pages
+package home
 
 func ViewHome() string {
 	return "Home"

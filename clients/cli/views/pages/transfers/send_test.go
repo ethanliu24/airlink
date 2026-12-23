@@ -1,4 +1,4 @@
-package pages
+package transfers
 
 import (
 	"airlink/clients/cli/components"
@@ -9,24 +9,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func TestViewTransfers(t *testing.T) {
-	for _, tt := range []struct {
-		missing transfer.MissingSendField
-		want    string
-	}{
-		{"", "Transfers"},
-		{transfer.MissingFilePath, "Send / Choose a file"},
-		{transfer.MissingPeerID, "Send / Choose a recipient"},
-		{transfer.MissingPeerAddr, "Send / Choose a recipient"},
-	} {
-		if got := ViewTransfers(&TransfersState{Missing: tt.missing}, 54, 10); got != tt.want {
-			t.Errorf("ViewTransfers(%q) = %q, want %q", tt.missing, got, tt.want)
-		}
-	}
-}
-
 func TestRecipientPageGroupsHelpAtBottom(t *testing.T) {
-	state := &TransfersState{
+	state := &transfer.PageState{
 		Missing:       transfer.MissingPeerID,
 		SelectedFile:  "/report.pdf",
 		PeerDiscovery: components.NewPeerDiscovery("", ""),

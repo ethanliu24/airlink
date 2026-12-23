@@ -1,7 +1,9 @@
 package sections
 
 import (
-	"airlink/clients/cli/pages"
+	"airlink/clients/cli/views/pages/home"
+	"airlink/clients/cli/views/pages/transfers"
+	"airlink/clients/cli/workflows/transfer"
 
 	"charm.land/lipgloss/v2"
 )
@@ -23,7 +25,7 @@ const (
 
 type PageState struct {
 	ActiveTab Tab
-	Transfers pages.TransfersState
+	Transfers transfer.PageState
 }
 
 var pageTabs = []struct {
@@ -32,10 +34,10 @@ var pageTabs = []struct {
 	view  func(*PageState, int, int) string
 }{
 	{HomeTab, "Home", func(_ *PageState, _, _ int) string {
-		return pages.ViewHome()
+		return home.ViewHome()
 	}},
 	{TransfersTab, "Transfers", func(state *PageState, width, height int) string {
-		return pages.ViewTransfers(&state.Transfers, width, height)
+		return transfers.ViewTransfers(&state.Transfers, width, height)
 	}},
 	{PeersTab, "Peers", nil},
 	{SettingsTab, "Settings", nil},

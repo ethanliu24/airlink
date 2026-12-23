@@ -62,7 +62,7 @@ func ViewCommand(state *CommandState, width, maxHeight int) (string, *tea.Cursor
 
 	contents, cursor := state.Input.WrappedView(contentWidth, inputHeight)
 	if state.Error != "" {
-		contents += "\n" + ansi.Truncate("! " + state.Error, contentWidth, "...")
+		contents += "\n" + ansi.Truncate("! "+state.Error, contentWidth, "...")
 	}
 
 	if cursor != nil {

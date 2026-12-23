@@ -1,7 +1,7 @@
 package components
 
 import (
-	"airlink/clients/cli/theme"
+	"airlink/clients/cli/views/theme"
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
