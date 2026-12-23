@@ -25,6 +25,32 @@ type PageState struct {
 	ActiveTab Tab
 }
 
+var pageTabs = []struct {
+	id    Tab
+	title string
+	view  func() string
+}{
+	{HomeTab, "Home", pages.ViewHome},
+	{TransfersTab, "Transfers", nil},
+	{PeersTab, "Peers", nil},
+	{SettingsTab, "Settings", nil},
+	{HelpTab, "Help", nil},
+}
+
+func (state *PageState) MoveTab(offset int) {
+	index := 0
+	for i, tab := range pageTabs {
+		if tab.id == state.ActiveTab {
+			index = i
+			break
+		}
+	}
+
+	count := len(pageTabs)
+	index = (index + offset%count + count) % count
+	state.ActiveTab = pageTabs[index].id
+}
+
 func ViewPage(state *PageState) string {
 	activeTab := state.ActiveTab
 	if activeTab == "" {
@@ -33,24 +59,15 @@ func ViewPage(state *PageState) string {
 
 	tabStyle := lipgloss.NewStyle().Padding(0, 1)
 	activeStyle := tabStyle.Bold(true)
-	tabs := []struct {
-		id      Tab
-		title   string
-		content string
-	}{
-		{HomeTab, "Home", pages.ViewHome()},
-		{TransfersTab, "Transfers", ""},
-		{PeersTab, "Peers", ""},
-		{SettingsTab, "Settings", ""},
-		{HelpTab, "Help", ""},
-	}
-	renderedTabs := make([]string, 0, len(tabs))
+	renderedTabs := make([]string, 0, len(pageTabs))
 	content := ""
 
-	for _, tab := range tabs {
+	for _, tab := range pageTabs {
 		if tab.id == activeTab {
 			renderedTabs = append(renderedTabs, activeStyle.Render("[ "+tab.title+" ]"))
-			content = tab.content
+			if tab.view != nil {
+				content = tab.view()
+			}
 		} else {
 			renderedTabs = append(renderedTabs, tabStyle.Render(tab.title))
 		}
