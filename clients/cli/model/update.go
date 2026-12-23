@@ -2,6 +2,7 @@ package model
 
 import (
 	"airlink/clients/cli/commands"
+	"airlink/clients/cli/components"
 	"airlink/clients/cli/pages"
 	"airlink/clients/cli/sections"
 	"airlink/clients/cli/workflows/transfer"
@@ -13,12 +14,19 @@ func globalKeybinding(m *Model, key string) (tea.Cmd, bool) {
 	switch key {
 	case "ctrl+c":
 		return tea.Quit, true
+	case "f2":
+		return m.focusCommand(), true
+	case "f3":
+		if m.pageSecState.ActiveTab == sections.TransfersTab && m.pageSecState.Transfers.FilePicker != nil {
+			m.focusFilePicker()
+			return nil, true
+		}
 	case "alt+super+left", "ctrl+pgup", "f7":
 		m.pageSecState.MoveTab(-1)
-		return nil, true
+		return m.focusCurrentTab(), true
 	case "alt+super+right", "ctrl+pgdown", "f9":
 		m.pageSecState.MoveTab(1)
-		return nil, true
+		return m.focusCurrentTab(), true
 	}
 
 	return nil, false
@@ -32,8 +40,40 @@ func (m *Model) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 	switch m.focusedSection {
 	case commandSection:
 		return sections.CommandSectionKeybinding(m.commandSecState, msg)
+	case pageSection:
+		if picker := m.pageSecState.Transfers.FilePicker; picker != nil && m.pageSecState.ActiveTab == sections.TransfersTab {
+			if msg.Keystroke() == "esc" && !picker.EditingPath() {
+				return m.focusCommand()
+			}
+			return picker.Update(msg)
+		}
 	}
 
+	return nil
+}
+
+func (m *Model) focusCommand() tea.Cmd {
+	if m.focusedSection == commandSection {
+		return nil
+	}
+	if picker := m.pageSecState.Transfers.FilePicker; picker != nil {
+		picker.Blur()
+	}
+	m.focusedSection = commandSection
+	return m.commandSecState.Input.Focus()
+}
+
+func (m *Model) focusFilePicker() {
+	m.commandSecState.Input.Blur()
+	m.focusedSection = pageSection
+}
+
+func (m *Model) focusCurrentTab() tea.Cmd {
+	if m.pageSecState.ActiveTab == sections.TransfersTab && m.pageSecState.Transfers.FilePicker != nil {
+		m.focusFilePicker()
+	} else if m.focusedSection == pageSection && m.pageSecState.Transfers.FilePicker != nil {
+		return m.focusCommand()
+	}
 	return nil
 }
 
@@ -49,6 +89,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case pages.FileSelectedMsg:
 		return m, m.handleFileSelected(msg)
+	case components.FilePickerLoadedMsg:
+		if picker := m.pageSecState.Transfers.FilePicker; picker != nil {
+			return m, picker.Update(msg)
+		}
+	case components.FilePickerSelectedMsg:
+		page := m.pageSecState.Transfers
+		if page.FilePicker != nil && page.FilePicker == msg.Picker {
+			return m, m.handleFileSelected(pages.FileSelectedMsg{WorkflowId: page.WorkflowId, Path: msg.Path})
+		}
 	case pages.PeerSelectedMsg:
 		return m, m.handlePeerSelected(msg)
 	case transfer.SendResultMsg:
@@ -58,6 +107,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	default:
 		if m.focusedSection == commandSection {
 			return m, m.commandSecState.Input.Update(msg)
+		}
+		if m.focusedSection == pageSection && m.pageSecState.ActiveTab == sections.TransfersTab {
+			if picker := m.pageSecState.Transfers.FilePicker; picker != nil {
+				return m, picker.Update(msg)
+			}
 		}
 	}
 

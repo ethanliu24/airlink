@@ -74,6 +74,10 @@ func (i *Input) Focus() tea.Cmd {
 	return i.ti.Focus()
 }
 
+func (i *Input) Blur() {
+	i.ti.Blur()
+}
+
 func NewInput(options *InputOptions) *Input {
 	ti := textinput.New()
 	ti.Placeholder = options.Placeholder

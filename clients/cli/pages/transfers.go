@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"airlink/clients/cli/components"
 	"airlink/clients/cli/workflows"
 	"airlink/clients/cli/workflows/transfer"
 	"airlink/internal/metadata"
@@ -9,6 +10,7 @@ import (
 type TransfersState struct {
 	WorkflowId workflows.WorkflowId
 	Missing    transfer.MissingSendField
+	FilePicker *components.FilePicker
 }
 
 type FileSelectedMsg struct {
@@ -22,9 +24,12 @@ type PeerSelectedMsg struct {
 	PeerAddr   string
 }
 
-func ViewTransfers(state *TransfersState) string {
+func ViewTransfers(state *TransfersState, width, height int) string {
 	switch state.Missing {
 	case transfer.MissingFilePath:
+		if state.FilePicker != nil && height > 1 {
+			return "Send / Choose a file\n" + state.FilePicker.View(width, height-1)
+		}
 		return "Send / Choose a file"
 	case transfer.MissingPeerID, transfer.MissingPeerAddr:
 		return "Send / Choose a recipient"

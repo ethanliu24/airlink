@@ -2,6 +2,7 @@ package model
 
 import (
 	"airlink/clients/cli/commands"
+	"airlink/clients/cli/components"
 	"airlink/clients/cli/pages"
 	"airlink/clients/cli/sections"
 	"airlink/clients/cli/workflows/transfer"
@@ -11,6 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 func TestIncompleteSendWorkflowsPreserveRequests(t *testing.T) {
@@ -21,8 +25,13 @@ func TestIncompleteSendWorkflowsPreserveRequests(t *testing.T) {
 	}
 	for _, request := range requests {
 		_, cmd := m.Update(&request)
-		if cmd != nil {
-			t.Fatal("incomplete request scheduled send work")
+		if request.AbsPath == "" {
+			if cmd == nil {
+				t.Fatal("expected file picker initialization")
+			}
+			if _, ok := cmd().(components.FilePickerLoadedMsg); !ok {
+				t.Fatal("expected directory load for incomplete request")
+			}
 		}
 	}
 	if len(m.sendWorkflows) != len(requests) {
@@ -65,17 +74,37 @@ func TestInteractiveSendWorkflow(t *testing.T) {
 			m.node = &node.P2PNode{}
 			_, cmd := m.Update(&tt.request)
 			page := m.pageSecState.Transfers
-			if cmd != nil || page.WorkflowId == "" || m.pageSecState.ActiveTab != sections.TransfersTab {
+			if page.WorkflowId == "" || m.pageSecState.ActiveTab != sections.TransfersTab {
 				t.Fatal("incomplete request should open the Transfers page")
 			}
 			if tt.request.AbsPath == "" {
-				if page.Missing != transfer.MissingFilePath || !strings.Contains(sections.ViewPage(m.pageSecState), "Choose a file") {
+				if cmd == nil || page.FilePicker == nil {
+					t.Fatal("expected file picker initialization")
+				}
+				m.Update(cmd())
+				if page.Missing != transfer.MissingFilePath || !strings.Contains(sections.ViewPage(m.pageSecState, 58, 15), "Choose a file") {
 					t.Fatal("expected file picker step")
 				}
-				_, cmd = m.Update(pages.FileSelectedMsg{WorkflowId: page.WorkflowId, Path: path})
+				layout, _ := m.composeLayout()
+				if width, height := lipgloss.Size(layout); width != m.width || height != m.height || !strings.Contains(layout, "Path:") {
+					t.Fatalf("file picker layout = %dx%d, expected %dx%d and editable path", width, height, m.width, m.height)
+				}
+				// Select the file by entering its full path in the real picker.
+				m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+				m.Update(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+				m.Update(tea.PasteMsg{Content: path})
+				_, openCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+				if openCmd == nil {
+					t.Fatal("expected the file picker to open the submitted path")
+				}
+				_, selectedCmd := m.Update(openCmd())
+				if selectedCmd == nil {
+					t.Fatal("expected a file selection message")
+				}
+				_, cmd = m.Update(selectedCmd())
 			}
 			if tt.request.PeerId == "" || tt.request.PeerAddr == "" {
-				if cmd != nil || !strings.Contains(sections.ViewPage(m.pageSecState), "Choose a recipient") {
+				if m.sendWorkflows[page.WorkflowId].Status != transfer.SendDraft || !strings.Contains(sections.ViewPage(m.pageSecState, 58, 15), "Choose a recipient") {
 					t.Fatal("expected recipient picker step before sending")
 				}
 				_, cmd = m.Update(pages.PeerSelectedMsg{WorkflowId: page.WorkflowId, PeerID: peerID, PeerAddr: peerAddr})
@@ -91,7 +120,11 @@ func TestInteractiveSendWorkflow(t *testing.T) {
 			if m.pageSecState.Transfers.WorkflowId != "" {
 				t.Fatal("completed input step was not cleared")
 			}
-			result, ok := cmd().(transfer.SendResultMsg)
+			msg := cmd()
+			if batch, ok := msg.(tea.BatchMsg); ok {
+				msg = batch[0]() // Send setup precedes the focus command.
+			}
+			result, ok := msg.(transfer.SendResultMsg)
 			if !ok || result.WorkflowId != workflow.ID || !errors.Is(result.Err, node.ErrNodeNotStarted) {
 				t.Fatalf("send result = %+v, want send to have reached the node", result)
 			}

@@ -29,10 +29,14 @@ type PageState struct {
 var pageTabs = []struct {
 	id    Tab
 	title string
-	view  func(*PageState) string
+	view  func(*PageState, int, int) string
 }{
-	{HomeTab, "Home", func(_ *PageState) string { return pages.ViewHome() }},
-	{TransfersTab, "Transfers", func(state *PageState) string { return pages.ViewTransfers(&state.Transfers) }},
+	{HomeTab, "Home", func(_ *PageState, _, _ int) string {
+		return pages.ViewHome()
+	}},
+	{TransfersTab, "Transfers", func(state *PageState, width, height int) string {
+		return pages.ViewTransfers(&state.Transfers, width, height)
+	}},
 	{PeersTab, "Peers", nil},
 	{SettingsTab, "Settings", nil},
 	{HelpTab, "Help", nil},
@@ -52,7 +56,7 @@ func (state *PageState) MoveTab(offset int) {
 	state.ActiveTab = pageTabs[index].id
 }
 
-func ViewPage(state *PageState) string {
+func ViewPage(state *PageState, width, height int) string {
 	activeTab := state.ActiveTab
 	if activeTab == "" {
 		activeTab = HomeTab
@@ -67,7 +71,7 @@ func ViewPage(state *PageState) string {
 		if tab.id == activeTab {
 			renderedTabs = append(renderedTabs, activeStyle.Render("[ "+tab.title+" ]"))
 			if tab.view != nil {
-				content = tab.view(state)
+				content = tab.view(state, max(0, width-2*contentPaddingX), max(0, height-1-2*contentPaddingY))
 			}
 		} else {
 			renderedTabs = append(renderedTabs, tabStyle.Render(tab.title))
