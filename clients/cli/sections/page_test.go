@@ -67,3 +67,16 @@ func TestViewPageSwitchesContent(t *testing.T) {
 		t.Error("returning to Home did not restore its view")
 	}
 }
+
+func TestViewPageContentPadding(t *testing.T) {
+	lines := strings.Split(ansi.Strip(ViewPage(&PageState{ActiveTab: HomeTab})), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("rendered page has %d lines, want tab row, content and two padding rows", len(lines))
+	}
+	if strings.TrimSpace(lines[1]) != "" || strings.TrimSpace(lines[3]) != "" {
+		t.Error("page content is missing vertical padding")
+	}
+	if !strings.HasPrefix(lines[2], "  Home") {
+		t.Errorf("page content line = %q, want Home with two spaces of left padding", lines[2])
+	}
+}

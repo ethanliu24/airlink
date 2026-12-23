@@ -99,7 +99,7 @@ func TestCommandLayoutScrollsWithinTerminal(t *testing.T) {
 	m := newTestModel(80, 24, false)
 	m.Init()
 	m.Update(tea.PasteMsg{Content: strings.Repeat("x", 5000)})
-	assertCommandLayout(t, m, 15)
+	assertCommandLayout(t, m, 12)
 
 	layout, cursor := m.composeLayout()
 	if strings.Contains(layout, "> ") {
@@ -114,8 +114,57 @@ func TestCommandLayoutScrollsWithinTerminal(t *testing.T) {
 	if !strings.Contains(layout, "> ") {
 		t.Error("expected Home to scroll back to the command prompt")
 	}
-	if cursor == nil || cursor.Position.X != 4 || cursor.Position.Y != 10 {
+	if cursor == nil || cursor.Position.X != 4 || cursor.Position.Y != 13 {
 		t.Fatalf("cursor should be at the start of the command: %+v", cursor)
+	}
+}
+
+func TestPageLayoutWithLongCommand(t *testing.T) {
+	tabs := []struct {
+		id    sections.Tab
+		title string
+	}{
+		{sections.HomeTab, "Home"},
+		{sections.TransfersTab, "Transfers"},
+		{sections.PeersTab, "Peers"},
+		{sections.SettingsTab, "Settings"},
+		{sections.HelpTab, "Help"},
+	}
+	for _, tab := range tabs {
+		t.Run(string(tab.id), func(t *testing.T) {
+			m := newTestModel(80, 24, false)
+			m.pageSecState.ActiveTab = tab.id
+			m.Init()
+			m.Update(tea.PasteMsg{Content: strings.Repeat("x", 5000)})
+			for _, size := range [][2]int{{80, 24}, {81, 25}, {120, 40}, {80, 24}} {
+				m.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+				// The top row and page must each retain six rows.
+				assertCommandLayout(t, m, size[1]-12)
+				layout, cursor := m.composeLayout()
+				if !strings.Contains(layout, "[ "+tab.title+" ]") {
+					t.Errorf("active %s tab missing after resize to %dx%d", tab.title, size[0], size[1])
+				}
+				if tab.id == sections.HomeTab && !strings.Contains(layout, "│  Home") {
+					t.Error("Home content disappeared while the command was expanded")
+				}
+				if cursor == nil || cursor.Position.Y != size[1]-2 || cursor.Position.X >= size[0]-1 {
+					t.Errorf("command cursor outside final input row: %+v", cursor)
+				}
+			}
+		})
+	}
+}
+
+func TestLayoutUsesRoundedSectionBorders(t *testing.T) {
+	m := newTestModel(80, 24, true)
+	layout, _ := m.composeLayout()
+	for _, corner := range []string{"╭", "╮", "╰", "╯"} {
+		if got := strings.Count(layout, corner); got != 5 {
+			t.Errorf("layout has %d %s corners, want one per section", got, corner)
+		}
+	}
+	if strings.ContainsAny(layout, "└┘") {
+		t.Error("layout contains square bottom corners")
 	}
 }
 

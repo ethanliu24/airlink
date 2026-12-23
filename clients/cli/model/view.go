@@ -162,8 +162,7 @@ func (m *Model) composeLayout() (string, *tea.Cursor) {
 	notificationsStyle := panelStyle
 	commandStyle := panelStyle.AlignVertical(lipgloss.Center)
 
-	// Leave room for the top row and the main page when the command wraps.
-	const topMinHeight, pageMinHeight = 6, 3
+	const topMinHeight, pageMinHeight = 6, 6 // leave room for the top row and the page's tabs, padding and content.
 	commandWidth := m.width - commandStyle.GetHorizontalFrameSize()
 	maxCommandHeight := m.height - topMinHeight - pageMinHeight - commandStyle.GetVerticalFrameSize()
 	command, commandCursor := sections.ViewCommand(m.commandSecState, commandWidth, maxCommandHeight)
