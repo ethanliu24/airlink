@@ -18,13 +18,6 @@ type SendResultMsg struct {
 	Err        error
 }
 
-type SendWorkflow struct {
-	ID              workflows.WorkflowId
-	Request         commands.TransferSendMsg
-	TransferID      transfer.TransferId
-	CancelRequested bool
-}
-
 // MissingSendField identifies the next input needed before a send can begin.
 type MissingSendField string
 

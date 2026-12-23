@@ -14,17 +14,20 @@ A complete command starts the send immediately. An incomplete command becomes a 
 
 ## Architecture
 
-Follow Bubble Tea's Elm Architecture. The model owns application state, `Update()` handles messages and state transitions, and the view renders the current state. Use `tea.Cmd` for filesystem and network operations that could block the UI.
+Follow Bubble Tea's Elm Architecture. The application model owns global state, `Update()` handles messages and state transitions, and the view renders the current state. Use `tea.Cmd` for filesystem and network operations that could block the UI.
 
 | Package | Responsibility |
 | --- | --- |
 | `clients/cli/commands` | Parse command input into `TransferSendMsg` |
-| `clients/cli/workflows/transfer` | Identify missing input, validate send requests, and initiate transfers |
-| `clients/cli/model` | Own workflow state, route messages, and schedule commands |
-| `clients/cli/sections` | Render prompts and emit user responses |
+| `clients/cli/workflows/transfer` | Own workflow state, resolve missing inputs, process transfer messages, and schedule send and cancel operations |
+| `clients/cli/app` | Own application state, route messages, apply workflow results, and manage navigation |
+| `clients/cli/views/sections` | Render persistent regions and host the active page |
+| `clients/cli/views/pages/transfers` | Render the existing send prompts from workflow page state |
+| `clients/cli/components` | Provide reusable interactive UI components |
+| `clients/cli/views` | Compose the terminal layout |
 | `internal/node` | Start file transfers and emit engine events |
 
-The page only needs the workflow ID, the requested field, and any data needed for the prompt. It emits a typed message when the user submits a value. The model looks up the corresponding workflow and updates its request.
+The page only needs the workflow ID, the requested field, and any data needed for the prompt. It emits a typed message when the user submits a value. The transfer workflow model looks up the corresponding workflow and updates its request.
 
 ## Send input pages
 
@@ -52,11 +55,11 @@ type SendWorkflow struct {
 }
 ```
 
-The model can own a map of workflow IDs to workflow state and one active workflow ID for the visible prompt.
+The transfer workflow model owns a map of workflow IDs to workflow state. The transfer page state tracks the workflow ID for the visible prompt.
 
 ```go
-sendWorkflows    map[string]*SendWorkflow
-activeWorkflowId string
+Workflows  map[workflows.WorkflowId]*SendWorkflow
+WorkflowId workflows.WorkflowId
 ```
 
 Keep these drafts in memory initially. The transfers section can provide a list of drafts and active transfers with actions to resume or discard drafts.
@@ -96,7 +99,7 @@ flowchart TD
 
 Resolve missing fields in a predictable order. The current send workflow checks the file path, peer ID, then peer address. Both missing peer fields lead to the same discovered peers page, which supplies the recipient's ID and address together.
 
-Checking which fields are empty is synchronous and inexpensive. The model can do this through a workflow helper before scheduling work. Only schedule validation and send setup once the required inputs are present. Keep the final required-field checks in the send workflow as well.
+Checking which fields are empty is synchronous and inexpensive. The workflow model can do this through a helper before scheduling work. Only schedule validation and send setup once the required inputs are present. Keep the final required-field checks in the send workflow as well.
 
 ## Message routing
 
@@ -115,7 +118,7 @@ type SendResultMsg struct {
 }
 ```
 
-Peer selection, address submission, resume, and discard messages will follow the same pattern. `SendResultMsg` carries the workflow ID, engine transfer ID, and error. The model uses the workflow ID to locate the original request and apply the result.
+Peer selection, address submission, resume, and discard messages will follow the same pattern. `SendResultMsg` carries the workflow ID, engine transfer ID, and error. The workflow model uses the workflow ID to locate the original request and apply the result.
 
 - Resolve the workflow using the message's ID, even when a different workflow is visible.
 - Process input only if that workflow is waiting for the corresponding field. Ignore stale responses from prompts that have been replaced or discarded.
@@ -135,7 +138,7 @@ The cancellation request clears the visible prompt and returns focus to the comm
 
 ## Implementation sequence
 
-1. Introduce CLI workflow IDs and the model's workflow registry. Implemented.
+1. Introduce CLI workflow IDs and the workflow registry. Implemented.
 2. Separate missing-field resolution from asynchronous send setup. Implemented.
 3. Create prompts and typed responses carrying the workflow ID. Implemented.
 4. Add draft listing, resumption, and discard behavior in the transfers section.

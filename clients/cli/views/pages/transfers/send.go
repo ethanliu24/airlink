@@ -1,10 +1,8 @@
-package pages
+package transfers
 
 import (
 	"airlink/clients/cli/components"
-	"airlink/clients/cli/workflows"
 	"airlink/clients/cli/workflows/transfer"
-	"airlink/internal/metadata"
 	"path/filepath"
 	"strings"
 
@@ -17,26 +15,7 @@ const (
 	peerDiscoveryMinTitleGapHeight = 12
 )
 
-type TransfersState struct {
-	WorkflowId    workflows.WorkflowId
-	Missing       transfer.MissingSendField // Displayed step; may be file selection during reselecting.
-	SelectedFile  string
-	FilePicker    *components.FilePicker
-	PeerDiscovery *components.PeerDiscovery
-}
-
-type FileSelectedMsg struct {
-	WorkflowId workflows.WorkflowId
-	Path       string
-}
-
-type PeerSelectedMsg struct {
-	WorkflowId workflows.WorkflowId
-	PeerID     metadata.PeerId
-	PeerAddr   string
-}
-
-func ViewTransfers(state *TransfersState, width, height int) string {
+func viewSend(state *transfer.PageState, width, height int) string {
 	cancel := key.NewBinding(key.WithKeys("ctrl+x"), key.WithHelp("ctrl+x", "cancel"))
 	switch state.Missing {
 	case transfer.MissingFilePath:
@@ -62,14 +41,11 @@ func ViewTransfers(state *TransfersState, width, height int) string {
 		}
 		return title
 	default:
-		if state.WorkflowId != "" {
-			return viewCancelableSend(state, width, height, cancel)
-		}
-		return "Transfers"
+		return viewCancelableSend(state, width, height, cancel)
 	}
 }
 
-func viewCancelableSend(state *TransfersState, width, height int, cancel key.Binding) string {
+func viewCancelableSend(state *transfer.PageState, width, height int, cancel key.Binding) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}

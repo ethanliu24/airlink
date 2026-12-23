@@ -1,7 +1,7 @@
 package main
 
 import (
-	"airlink/clients/cli/model"
+	"airlink/clients/cli/app"
 	"airlink/internal/node"
 	"errors"
 	"flag"
@@ -45,18 +45,21 @@ func main() {
 
 func runCLI(n *node.P2PNode) error {
 	defer n.Cleanup()
-	m, err := model.InitialModel(n)
+	m, err := app.InitialModel(n)
 	if err != nil {
 		return fmt.Errorf("initialize model: %w", err)
 	}
+	
 	if err := n.Start(); err != nil {
 		return fmt.Errorf("start node: %w", err)
 	}
+
 	n.StartPeerDiscovery(time.Second)
 
 	p := tea.NewProgram(m)
 	if _, err := p.Run(); err != nil {
 		return fmt.Errorf("run CLI: %w", err)
 	}
+
 	return nil
 }

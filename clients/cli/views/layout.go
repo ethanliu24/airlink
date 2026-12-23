@@ -1,29 +1,15 @@
-package model
+package views
 
 import (
-	"airlink/clients/cli/sections"
+	"airlink/clients/cli/views/sections"
 
 	"charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
-func (m *Model) View() tea.View {
-	layout, cursor := m.composeLayout()
-
-	view := tea.NewView(layout)
-	view.AltScreen = true
-	view.Cursor = cursor
-
-	return view
-}
-
 // Cursor
 
-func (m *Model) setupCursor(cursor *tea.Cursor, style lipgloss.Style, top int, content string) *tea.Cursor {
-	if m.focusedSection != commandSection {
-		return nil
-	}
-
+func setupCursor(cursor *tea.Cursor, style lipgloss.Style, top int, content string) *tea.Cursor {
 	if cursor == nil {
 		return nil
 	}
@@ -137,22 +123,32 @@ func split(total int, sizes ...splitSize) []int {
 	return out
 }
 
-func (m *Model) composeLayout() (string, *tea.Cursor) {
-	if m.width <= 0 || m.height <= 0 {
+type LayoutState struct {
+	Width, Height  int
+	CommandFocused bool
+	Profile        *sections.ProfileState
+	Transfers      *sections.TransfersState
+	Notifications  *sections.NotificationsState
+	Page           *sections.PageState
+	Command        *sections.CommandState
+}
+
+func RenderLayout(state LayoutState) (string, *tea.Cursor) {
+	if state.Width <= 0 || state.Height <= 0 {
 		return "", nil
 	}
 
-	if m.width < minTerminalWidth || m.height < minTerminalHeight {
+	if state.Width < minTerminalWidth || state.Height < minTerminalHeight {
 		return lipgloss.NewStyle().
-			Width(m.width).
-			MaxWidth(m.width).
-			MaxHeight(m.height).
+			Width(state.Width).
+			MaxWidth(state.Width).
+			MaxHeight(state.Height).
 			Render("Terminal too small. Resize to at least 80 x 24."), nil
 	}
 
-	profile := sections.ViewProfile(m.profileSecState)
-	transfers := sections.ViewTransfers(m.transfersSecState)
-	notifications := sections.ViewNotification(m.notificationsSecState)
+	profile := sections.ViewProfile(state.Profile)
+	transfers := sections.ViewTransfers(state.Transfers)
+	notifications := sections.ViewNotification(state.Notifications)
 
 	panelStyle := lipgloss.NewStyle().Border(sectionBorder)
 	profileStyle := panelStyle
@@ -162,14 +158,14 @@ func (m *Model) composeLayout() (string, *tea.Cursor) {
 	commandStyle := panelStyle.AlignVertical(lipgloss.Center)
 
 	const topMinHeight, pageMinHeight = 6, 6 // leave room for the top row and the page's tabs, padding and content.
-	commandWidth := m.width - commandStyle.GetHorizontalFrameSize()
-	maxCommandHeight := m.height - topMinHeight - pageMinHeight - commandStyle.GetVerticalFrameSize()
-	command, commandCursor := sections.ViewCommand(m.commandSecState, commandWidth, maxCommandHeight)
+	commandWidth := state.Width - commandStyle.GetHorizontalFrameSize()
+	maxCommandHeight := state.Height - topMinHeight - pageMinHeight - commandStyle.GetVerticalFrameSize()
+	command, commandCursor := sections.ViewCommand(state.Command, commandWidth, maxCommandHeight)
 	commandHeight := lipgloss.Height(command) + commandStyle.GetVerticalFrameSize()
 
 	plan := layoutPlan{
-		totalWidth:  m.width,
-		totalHeight: m.height,
+		totalWidth:  state.Width,
+		totalHeight: state.Height,
 		verticalSplits: []gridVSplit{
 			{
 				size: splitSize{weight: 0.18, min: topMinHeight},
@@ -199,7 +195,7 @@ func (m *Model) composeLayout() (string, *tea.Cursor) {
 			Width(w).
 			Height(h)
 	})
-	page := sections.ViewPage(m.pageSecState,
+	page := sections.ViewPage(state.Page,
 		pageStyle.GetWidth()-pageStyle.GetHorizontalFrameSize(),
 		pageStyle.GetHeight()-pageStyle.GetVerticalFrameSize(),
 	)
@@ -226,5 +222,8 @@ func (m *Model) composeLayout() (string, *tea.Cursor) {
 	)
 
 	commandTop := lipgloss.Height(top) + lipgloss.Height(middle)
-	return layout, m.setupCursor(commandCursor, commandStyle, commandTop, command)
+	if !state.CommandFocused {
+		return layout, nil
+	}
+	return layout, setupCursor(commandCursor, commandStyle, commandTop, command)
 }

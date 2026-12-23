@@ -1,4 +1,4 @@
-package pages
+package home
 
 import "testing"
 
