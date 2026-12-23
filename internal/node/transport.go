@@ -6,6 +6,8 @@ import (
 	"net"
 )
 
+// SendFile starts a send. Empty IDs and filenames and a nil address are
+// requested through app events; those sends are admitted before connecting.
 func (n *P2PNode) SendFile(expectedPeerID NodeId, receiverAddr *net.UDPAddr, filename string) (transfer.TransferId, error) {
 	n.lifecycleMu.Lock()
 	if n.closing {
@@ -23,6 +25,26 @@ func (n *P2PNode) SendFile(expectedPeerID NodeId, receiverAddr *net.UDPAddr, fil
 	defer n.workers.Done()
 
 	return n.sender.Send(expectedPeerID, receiverAddr, filename, n.clientTLS, n.quicConfig)
+}
+
+func (n *P2PNode) SubmitSendFilePath(id transfer.TransferId, path string) error {
+	return n.transferManager.SubmitSendFilePath(id, path)
+}
+
+func (n *P2PNode) SubmitSendPeerAddr(id transfer.TransferId, addr *net.UDPAddr) error {
+	return n.transferManager.SubmitSendPeerAddr(id, addr)
+}
+
+func (n *P2PNode) SubmitSendPeerId(id transfer.TransferId, peerId NodeId) error {
+	return n.transferManager.SubmitSendPeerId(id, peerId)
+}
+
+func (n *P2PNode) SubmitSendPeer(id transfer.TransferId, peerId NodeId, addr *net.UDPAddr) error {
+	return n.transferManager.SubmitSendPeer(id, peerId, addr)
+}
+
+func (n *P2PNode) UpdateSendFilePath(id transfer.TransferId, path string) error {
+	return n.transferManager.UpdateSendFilePath(id, path)
 }
 
 func (n *P2PNode) listen() error {

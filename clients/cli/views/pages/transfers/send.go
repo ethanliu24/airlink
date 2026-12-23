@@ -17,12 +17,13 @@ const (
 
 func viewSend(state *transfer.PageState, width, height int) string {
 	cancel := key.NewBinding(key.WithKeys("ctrl+x"), key.WithHelp("ctrl+x", "cancel"))
-	switch state.Missing {
-	case transfer.MissingFilePath:
+	if state.FilePicker != nil || state.Missing == transfer.MissingFilePath {
 		if state.FilePicker != nil && height > 1 {
 			return "Send / Choose a file\n" + state.FilePicker.View(width, height-1, cancel)
 		}
 		return "Send / Choose a file"
+	}
+	switch state.Missing {
 	case transfer.MissingPeerID, transfer.MissingPeerAddr:
 		title := "Send / Choose a recipient"
 		remaining := height - 1

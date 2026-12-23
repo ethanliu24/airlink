@@ -37,49 +37,27 @@ type Manager struct {
 	generateID    generateIdTransferFunc
 }
 
-func (m *Manager) Send(setupCtx context.Context, stream TransferStream, filename string, onComplete func(error)) (TransferId, error) {
-	if err := setupCtx.Err(); err != nil {
-		_ = stream.Close()
+func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream OpenSendStreamFunc) (TransferId, error) {
+	ctx, cancel := context.WithCancel(m.ctx)
+	t, err := newSendTransfer(ctx, cancel, setupCtx, request, m.openReader, openStream, m.emitAppEvent, m.addr, m.senderName)
+	if err != nil {
+		cancel()
 		return "", err
 	}
 
-	reader, err := m.openReader(filename)
-	if err != nil {
-		_ = stream.Close()
-		return "", fmt.Errorf("open source file: %w", err)
-	}
-
-	ctx, cancel := context.WithCancel(m.ctx)
-	transfer := newSendTransfer(
-		ctx,
-		cancel,
-		m.emitAppEvent,
-		reader,
-		stream,
-		m.addr,
-		m.senderName,
-		metadata.TransferAcceptTimeout,
-	)
-
-	id, err := m.register(setupCtx, transfer)
+	id, err := m.register(setupCtx, t)
 	if err != nil {
 		cancel()
-		_ = reader.Close()
-		_ = stream.Close()
+		t.closeSetup(err)
 		return "", fmt.Errorf("register send transfer: %w", err)
 	}
 
 	go func() {
 		defer m.workers.Done()
-
-		result := transfer.run().(*SendResult)
+		result := t.run().(*SendResult)
 		m.unregister(id)
 		cancel()
-
-		if onComplete != nil {
-			onComplete(result.Err)
-		}
-
+		t.complete(result.Err)
 		m.emitTransferCompletedEvent(
 			SendTransferCompletedEvtName,
 			id,
@@ -272,17 +250,80 @@ func (m *Manager) CancelReceive(id TransferId) error {
 	return nil
 }
 
-func (m *Manager) CancelSend(id TransferId) error {
+func (m *Manager) getSendTransfer(id TransferId, callsite string) (*send, error) {
 	sendTransfer, exist := m.getTransfer(id)
 	if !exist {
-		return fmt.Errorf("CancelSend send transfer does not exist - id: %s", id)
+		return nil, fmt.Errorf("%s send transfer does not exist - id: %s", callsite, id)
 	}
 
 	transfer, ok := sendTransfer.(*send)
 	if !ok {
-		return fmt.Errorf("CancelSend transfer is not a send transfer - id: %s", id)
+		return nil, fmt.Errorf("%s transfer is not a send transfer - id: %s", callsite, id)
 	}
+	return transfer, nil
+}
 
+func (m *Manager) submitSendInput(id TransferId, input SendRequest) error {
+	send, err := m.getSendTransfer(id, "SubmitSendInput")
+	if err != nil {
+		return err
+	}
+	if send.setup == nil {
+		return fmt.Errorf("transfer is not awaiting send inputs - id: %s", id)
+	}
+	return send.submit(input)
+}
+
+func (m *Manager) SubmitSendFilePath(id TransferId, path string) error {
+	if err := validateSendFilePath(path); err != nil {
+		return err
+	}
+	return m.submitSendInput(id, SendRequest{FilePath: path})
+}
+
+func (m *Manager) SubmitSendPeerAddr(id TransferId, addr *net.UDPAddr) error {
+	if err := validateSendPeerAddr(addr); err != nil {
+		return err
+	}
+	return m.submitSendInput(id, SendRequest{PeerAddr: clonePeerAddr(addr)})
+}
+
+func (m *Manager) SubmitSendPeerId(id TransferId, peerId metadata.PeerId) error {
+	if err := validateSendPeerId(peerId); err != nil {
+		return err
+	}
+	return m.submitSendInput(id, SendRequest{PeerId: peerId})
+}
+
+func (m *Manager) SubmitSendPeer(id TransferId, peerId metadata.PeerId, addr *net.UDPAddr) error {
+	if err := validateSendPeerId(peerId); err != nil {
+		return err
+	}
+	if err := validateSendPeerAddr(addr); err != nil {
+		return err
+	}
+	return m.submitSendInput(id, SendRequest{PeerId: peerId, PeerAddr: clonePeerAddr(addr)})
+}
+
+func (m *Manager) UpdateSendFilePath(id TransferId, path string) error {
+	if err := validateSendFilePath(path); err != nil {
+		return err
+	}
+	t, err := m.getSendTransfer(id, "UpdateSendFilePath")
+	if err != nil {
+		return err
+	}
+	if t.setup == nil {
+		return fmt.Errorf("transfer is not awaiting send inputs - id: %s", id)
+	}
+	return t.updateFilePath(path)
+}
+
+func (m *Manager) CancelSend(id TransferId) error {
+	transfer, err := m.getSendTransfer(id, "CancelSend")
+	if err != nil {
+		return err
+	}
 	transfer.cancel()
 	return nil
 }

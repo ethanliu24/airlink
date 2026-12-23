@@ -16,36 +16,19 @@ type TransferSendMsg struct {
 	PeerAddr string
 }
 
-func (m *TransferSendMsg) FieldEmpty(field string) (bool, error) {
-	if m == nil {
-		return true, nil
-	}
-
-	switch field {
-	case "AbsPath":
-		return m.AbsPath == "", nil
-	case "PeerId":
-		return m.PeerId == "", nil
-	case "PeerAddr":
-		return m.PeerAddr == "", nil
-	default:
-		return false, fmt.Errorf("unknown TransferSendMsg field: %s", field)
-	}
-}
-
 func parseTransferSendCmd(args []string) (tea.Msg, error) {
-    msg := &TransferSendMsg{}
+	msg := &TransferSendMsg{}
 
 	// Flags
-    fs := flag.NewFlagSet("transfer send", flag.ContinueOnError)
-    fs.SetOutput(io.Discard)
+	fs := flag.NewFlagSet("transfer send", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
 
-    fs.StringVar(&msg.PeerId, "peer-id", "", "Recipient peer ID")
-    fs.StringVar(&msg.PeerAddr, "peer-addr", "", "Recipient address")
+	fs.StringVar(&msg.PeerId, "peer-id", "", "Recipient peer ID")
+	fs.StringVar(&msg.PeerAddr, "peer-addr", "", "Recipient address")
 
-    if err := fs.Parse(args); err != nil {
-        return nil, fmt.Errorf("%w: %v", FlagParseErr, err)
-    }
+	if err := fs.Parse(args); err != nil {
+		return nil, fmt.Errorf("%w: %v", FlagParseErr, err)
+	}
 
 	// Positional args
 	args = fs.Args()
@@ -67,5 +50,5 @@ func parseTransferSendCmd(args []string) (tea.Msg, error) {
 		}
 	}
 
-    return msg, nil
+	return msg, nil
 }

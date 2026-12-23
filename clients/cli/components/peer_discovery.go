@@ -125,21 +125,30 @@ func (p *PeerDiscovery) View(width, height int, extraHelp ...key.Binding) string
 		return ansi.Truncate(status, width, "...")
 	}
 
-	// Give each column room on both sides, with compact padding on narrow pages.
+	deviceWidth, addressWidth, idWidth := len("DEVICE"), len("ADDRESS"), len("PEER ID")
+	for _, peer := range p.peers {
+		deviceWidth = max(deviceWidth, ansi.StringWidth(SafeTerminalText(peer.Name)))
+		addressWidth = max(addressWidth, ansi.StringWidth(SafeTerminalText(peer.Address.String())))
+		idWidth = max(idWidth, ansi.StringWidth(SafeTerminalText(peer.Id)))
+	}
+
+	// Use compact padding when it allows all three columns to fit.
 	columnPadding := peerTableColumnPadding
-	if width < peerTableMinPaddedWidth {
+	contentWidth := deviceWidth + addressWidth + idWidth
+	if width < peerTableMinPaddedWidth ||
+		(contentWidth+6*peerTableColumnPadding > width && contentWidth+6*peerTableCompactColumnPadding <= width) {
 		columnPadding = peerTableCompactColumnPadding
 	}
 	available := max(0, width-6*columnPadding)
-	addressWidth := max(len("ADDRESS"), available/3)
-	deviceWidth := max(len("DEVICE"), available/3)
-	for _, peer := range p.peers {
-		addressWidth = max(addressWidth, ansi.StringWidth(peer.Address.String()))
-		deviceWidth = max(deviceWidth, ansi.StringWidth(SafeTerminalText(peer.Name)))
+	addressWidth = min(addressWidth, max(0, available-len("DEVICE")-len("PEER ID")))
+	remaining := available - addressWidth
+	// Reserve the full peer ID when the address and device header also fit.
+	if remaining >= len("DEVICE")+idWidth {
+		deviceWidth = remaining - idWidth
+	} else {
+		deviceWidth = min(deviceWidth, max(0, remaining-len("PEER ID")))
+		idWidth = remaining - deviceWidth
 	}
-	addressWidth = min(addressWidth, max(0, available-6-7))
-	deviceWidth = min(deviceWidth, max(0, available-addressWidth-7))
-	idWidth := max(0, available-addressWidth-deviceWidth)
 
 	cols := []table.Column{
 		{Title: "DEVICE", Width: deviceWidth},

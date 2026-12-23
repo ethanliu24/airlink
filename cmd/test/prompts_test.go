@@ -1,14 +1,19 @@
 package main
 
 import (
+	"airlink/internal/documents"
 	"airlink/internal/event"
+	"airlink/internal/node"
 	"airlink/internal/security"
 	"airlink/internal/transfer"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -233,5 +238,125 @@ func TestEventCleanupWithIdlePrompt(t *testing.T) {
 	case <-consoleDone:
 	case <-time.After(promptTestTimeout):
 		t.Fatal("console waited for input after shutdown")
+	}
+}
+
+func TestConsoleSendInputEvents(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		question string
+		payload  func(<-chan struct{}) any
+	}{
+		{transfer.RequestSendFilePathEvtName, "Enter file path: ", func(done <-chan struct{}) any {
+			return &transfer.RequestSendFilePathPayload{TransferId: "send", Done: done}
+		}},
+		{transfer.RequestSendPeerAddrEvtName, "Enter peer IP:PORT: ", func(done <-chan struct{}) any {
+			return &transfer.RequestSendPeerAddrPayload{TransferId: "send", Done: done}
+		}},
+		{transfer.RequestSendPeerIdEvtName, "Enter expected peer ID: ", func(done <-chan struct{}) any {
+			return &transfer.RequestSendPeerIdPayload{TransferId: "send", Done: done}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			console := newPromptConsole(io.Discard, io.Discard)
+			handle := console.eventHandler(nil)
+			e, err := event.NewEvent(tc.name, &struct{}{})
+			require.NoError(t, err)
+			require.Error(t, handle(e))
+			require.Empty(t, console.prompts)
+
+			done := make(chan struct{})
+			e, err = event.NewEvent(tc.name, tc.payload(done))
+			require.NoError(t, err)
+			require.NoError(t, handle(e))
+			require.Len(t, console.prompts, 1)
+			prompt := <-console.prompts
+			require.Equal(t, tc.question, prompt.question)
+			require.Equal(t, (<-chan struct{})(done), prompt.done)
+			require.NotNil(t, prompt.submit)
+			require.NotNil(t, prompt.cancel)
+			close(done)
+			require.NoError(t, handle(e))
+			require.Empty(t, console.prompts)
+		})
+	}
+}
+
+func TestConsoleSendFileRequestsInputs(t *testing.T) {
+	newNode := func(handler func(*node.P2PNode) event.EventHandlerFunc) *node.P2PNode {
+		n, err := node.NewP2PNode(node.NodeOptions{IP: "127.0.0.1", ProfileDir: t.TempDir(), KeyStore: documents.KeyStoreFile, Logger: slog.New(slog.DiscardHandler)})
+		if errors.Is(err, os.ErrPermission) {
+			t.Skipf("loopback UDP unavailable: %v", err)
+		}
+		require.NoError(t, err)
+		t.Cleanup(n.Cleanup)
+		require.NoError(t, n.UpdateSettings(func(s *documents.SettingsDocument) error { s.VisibleOnNetwork = false; return nil }))
+		require.NoError(t, n.RegisterEventHandler(handler(n)))
+		require.NoError(t, n.Start())
+		return n
+	}
+	var output bytes.Buffer
+	console := newPromptConsole(io.Discard, &output)
+	sender := newNode(console.eventHandler)
+	requests := make(chan *transfer.RequestTransferAcceptancePayload, 2)
+	receiver := newNode(func(*node.P2PNode) event.EventHandlerFunc {
+		return func(e event.Event) error {
+			if payload, ok := e.Payload().(*transfer.RequestTransferAcceptancePayload); ok {
+				requests <- payload
+			}
+			return nil
+		}
+	})
+	path := filepath.Join(t.TempDir(), "source.txt")
+	require.NoError(t, os.WriteFile(path, []byte("hello"), 0600))
+
+	waitPrompt := func(question string) promptRequest {
+		t.Helper()
+		select {
+		case prompt := <-console.prompts:
+			require.Equal(t, question, prompt.question)
+			return prompt
+		case <-time.After(promptTestTimeout):
+			t.Fatalf("missing prompt %s", question)
+			return promptRequest{}
+		}
+	}
+	for _, initialPath := range []string{"", path} {
+		require.NoError(t, console.sendFile(context.Background(), sender, initialPath))
+		require.Contains(t, output.String(), "Started send ")
+		if initialPath == "" {
+			require.NoError(t, waitPrompt("Enter file path: ").submit(path))
+		}
+		address := waitPrompt("Enter peer IP:PORT: ")
+		require.Error(t, address.submit("invalid address"))
+		require.NoError(t, address.submit(receiver.LocalAddr().String()))
+		peerId := waitPrompt("Enter expected peer ID: ")
+		require.Error(t, peerId.submit("invalid"))
+		require.NoError(t, peerId.submit(receiver.NodeID()))
+		select {
+		case request := <-requests:
+			require.Equal(t, "source.txt", request.Filename)
+			require.NoError(t, receiver.SubmitTransferAcceptDecision(request.TransferId, transfer.TransferDecline))
+		case <-time.After(promptTestTimeout):
+			t.Fatal("receiver did not receive the transfer")
+		}
+		select {
+		case notice := <-console.notices:
+			require.Contains(t, notice.message, "(send) was declined")
+		case <-time.After(promptTestTimeout):
+			t.Fatal("missing send outcome")
+		}
+		require.Empty(t, console.prompts)
+	}
+
+	// Canceling a prompt uses the transfer ID supplied by the engine.
+	require.NoError(t, console.sendFile(context.Background(), sender, ""))
+	prompt := waitPrompt("Enter file path: ")
+	require.NoError(t, prompt.cancel())
+	select {
+	case notice := <-console.notices:
+		require.Contains(t, notice.message, "(send) was canceled")
+	case <-time.After(promptTestTimeout):
+		t.Fatal("missing canceled send outcome")
 	}
 }

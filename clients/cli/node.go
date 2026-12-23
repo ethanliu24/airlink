@@ -5,6 +5,8 @@ import (
 	"airlink/internal/event"
 	"airlink/internal/metadata"
 	"airlink/internal/node"
+	"airlink/internal/transfer"
+	tea "charm.land/bubbletea/v2"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,9 +14,16 @@ import (
 	"path/filepath"
 )
 
-func nodeEventHandler(_ *node.P2PNode) event.EventHandlerFunc {
+func nodeEventHandler(send func(tea.Msg)) event.EventHandlerFunc {
 	return func(e event.Event) error {
-		// TODO fill this up later
+		switch payload := e.Payload().(type) {
+		case *transfer.RequestSendFilePathPayload, *transfer.RequestSendPeerAddrPayload, *transfer.RequestSendPeerIdPayload:
+			send(payload)
+		case *transfer.TransferFinishedPayload:
+			if payload != nil && payload.Direction == transfer.TransferSend {
+				send(payload)
+			}
+		}
 		return nil
 	}
 }
@@ -41,14 +50,5 @@ func defaultNodeOptions(logOutput io.Writer) (node.NodeOptions, error) {
 }
 
 func initNode(options node.NodeOptions) (*node.P2PNode, error) {
-	node, err := node.NewP2PNode(options)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := node.RegisterEventHandler(nodeEventHandler(node)); err != nil {
-		return nil, err
-	}
-
-	return node, nil
+	return node.NewP2PNode(options)
 }

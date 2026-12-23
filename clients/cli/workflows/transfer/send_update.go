@@ -3,126 +3,141 @@ package transfer
 import (
 	"airlink/clients/cli/commands"
 	"airlink/clients/cli/components"
-	"airlink/clients/cli/workflows"
+	engineTransfer "airlink/internal/transfer"
+	"fmt"
+	"net"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 )
 
-func (c *Model) startSendWorkflow(page *PageState, request commands.TransferSendMsg) UpdateResult {
-	workflow := &SendWorkflow{
-		ID:      workflows.NewWorkflowId(),
-		Request: request,
+func (c *Model) startSend(page *PageState, request commands.TransferSendMsg) UpdateResult {
+	start := &sendStart{}
+	// A complete command has no input prompt, but setup may take time.
+	if request.AbsPath != "" && request.PeerId != "" && request.PeerAddr != "" && page.Missing == "" {
+		*page = PageState{Starting: start, SelectedFile: request.AbsPath}
 	}
-
-	if c.Workflows == nil {
-		c.Workflows = make(map[workflows.WorkflowId]*SendWorkflow)
-	}
-
-	c.Workflows[workflow.ID] = workflow
-	return c.advanceSendWorkflow(page, workflow)
-}
-
-func (c *Model) advanceSendWorkflow(page *PageState, workflow *SendWorkflow) UpdateResult {
-	if missing := NextMissingSendField(workflow.Request); missing != "" {
-		return c.showSendStep(page, workflow, missing)
-	}
-
-	// Keep the selected workflow accessible after send setup begins.
-	if page.WorkflowId == workflow.ID || page.Missing == "" {
-		*page = PageState{WorkflowId: workflow.ID, SelectedFile: workflow.Request.AbsPath}
-	}
-	workflowId := workflow.ID
-	request := workflow.Request
 	n := c.Node
-
-	sendCmd := func() tea.Msg {
+	return UpdateResult{Command: func() tea.Msg {
 		id, err := Send(n, request)
-		return SendResultMsg{WorkflowId: workflowId, ID: id, Err: err}
-	}
-	return UpdateResult{Command: sendCmd}
-}
-
-func (c *Model) showSendStep(page *PageState, workflow *SendWorkflow, step MissingSendField) UpdateResult {
-	*page = PageState{
-		WorkflowId:   workflow.ID,
-		Missing:      step,
-		SelectedFile: workflow.Request.AbsPath,
-	}
-	if step == MissingFilePath {
-		picker := components.NewFilePicker()
-		page.FilePicker = picker
-		if workflow.Request.AbsPath != "" {
-			return UpdateResult{Command: picker.InitAtFile(workflow.Request.AbsPath), Focus: FocusPage}
-		}
-		return UpdateResult{Command: picker.Init(), Focus: FocusPage}
-	}
-
-	picker := components.NewPeerDiscovery(workflow.Request.PeerId, workflow.Request.PeerAddr)
-	page.PeerDiscovery = picker
-	return UpdateResult{Command: c.refreshPeerDiscovery(picker), Focus: FocusPage}
-}
-
-func (c *Model) backToFilePicker(page *PageState) UpdateResult {
-	workflow, ok := c.Workflows[page.WorkflowId]
-	if !ok || page.PeerDiscovery == nil {
-		return UpdateResult{}
-	}
-	return c.showSendStep(page, workflow, MissingFilePath)
-}
-
-func (c *Model) handleFileSelected(page *PageState, msg FileSelectedMsg) UpdateResult {
-	workflow, ok := c.Workflows[msg.WorkflowId]
-	if !ok || page.WorkflowId != msg.WorkflowId || page.Missing != MissingFilePath || msg.Path == "" {
-		return UpdateResult{}
-	}
-
-	workflow.Request.AbsPath = msg.Path
-	return c.advanceSendWorkflow(page, workflow)
-}
-
-func (c *Model) handlePeerSelected(page *PageState, msg PeerSelectedMsg) UpdateResult {
-	workflow, ok := c.Workflows[msg.WorkflowId]
-	if !ok || page.WorkflowId != msg.WorkflowId || msg.PeerID == "" || msg.PeerAddr == "" {
-		return UpdateResult{}
-	}
-
-	missing := NextMissingSendField(workflow.Request)
-	if (missing != MissingPeerID && missing != MissingPeerAddr) || page.Missing != missing {
-		return UpdateResult{}
-	}
-
-	// The recipient page must respect any peer field supplied in the command.
-	if (workflow.Request.PeerId != "" && workflow.Request.PeerId != msg.PeerID) ||
-		(workflow.Request.PeerAddr != "" && workflow.Request.PeerAddr != msg.PeerAddr) {
-		return UpdateResult{}
-	}
-
-	workflow.Request.PeerId = msg.PeerID
-	workflow.Request.PeerAddr = msg.PeerAddr
-	return c.advanceSendWorkflow(page, workflow)
+		return SendResultMsg{start: start, ID: id, Err: err}
+	}}
 }
 
 func (c *Model) handleSendResult(page *PageState, msg SendResultMsg) UpdateResult {
-	workflow, ok := c.Workflows[msg.WorkflowId]
-	if !ok || workflow.TransferID != "" || NextMissingSendField(workflow.Request) != "" {
-		return UpdateResult{}
-	}
-
-	if msg.Err != nil {
-		delete(c.Workflows, workflow.ID)
-		if !workflow.CancelRequested {
-			if page.WorkflowId == workflow.ID {
-				*page = PageState{}
-				return UpdateResult{Err: msg.Err, Focus: FocusCommand}
-			}
-			return UpdateResult{Err: msg.Err}
+	if msg.start != nil && msg.start.canceled {
+		if msg.Err == nil && msg.ID != "" {
+			return UpdateResult{Err: c.Node.CancelSend(msg.ID)}
 		}
 		return UpdateResult{}
 	}
-
-	workflow.TransferID = msg.ID
-	if workflow.CancelRequested {
-		return UpdateResult{Command: CancelSend(workflow, c.Cancel)}
+	if msg.start == nil || page.Starting != msg.start {
+		return UpdateResult{Err: msg.Err}
 	}
+	if msg.Err != nil {
+		*page = PageState{}
+		return UpdateResult{Err: msg.Err, Focus: FocusCommand}
+	}
+	if slices.Contains(msg.start.finished, msg.ID) {
+		*page = PageState{}
+		return UpdateResult{Focus: FocusCommand}
+	}
+	page.Starting = nil
+	page.TransferId = msg.ID
 	return UpdateResult{}
+}
+
+func (c *Model) showFilePrompt(page *PageState, msg *engineTransfer.RequestSendFilePathPayload) UpdateResult {
+	if msg == nil || msg.TransferId == "" || !promptOpen(msg.Done) {
+		return UpdateResult{}
+	}
+	picker := components.NewFilePicker()
+	*page = PageState{TransferId: msg.TransferId, Missing: MissingFilePath, Done: msg.Done, FilePicker: picker}
+	return UpdateResult{Command: picker.Init(), Focus: FocusPage}
+}
+
+func (c *Model) showPeerAddrPrompt(page *PageState, msg *engineTransfer.RequestSendPeerAddrPayload) UpdateResult {
+	if msg == nil || msg.TransferId == "" || !promptOpen(msg.Done) {
+		return UpdateResult{}
+	}
+	*page = PageState{TransferId: msg.TransferId, Missing: MissingPeerAddr, Done: msg.Done, SelectedFile: msg.FilePath, PeerId: msg.PeerId}
+	return c.showRecipient(page)
+}
+
+func (c *Model) showPeerIdPrompt(page *PageState, msg *engineTransfer.RequestSendPeerIdPayload) UpdateResult {
+	if msg == nil || msg.TransferId == "" || !promptOpen(msg.Done) {
+		return UpdateResult{}
+	}
+	*page = PageState{TransferId: msg.TransferId, Missing: MissingPeerID, Done: msg.Done, SelectedFile: msg.FilePath}
+	if msg.PeerAddr != nil {
+		page.PeerAddr = msg.PeerAddr.String()
+	}
+	return c.showRecipient(page)
+}
+
+func (c *Model) showRecipient(page *PageState) UpdateResult {
+	page.FilePicker = nil
+	page.PeerDiscovery = components.NewPeerDiscovery(page.PeerId, page.PeerAddr)
+	return UpdateResult{Command: c.refreshPeerDiscovery(page.PeerDiscovery), Focus: FocusPage}
+}
+
+func (c *Model) backToFilePicker(page *PageState) UpdateResult {
+	if page.PeerDiscovery == nil || !promptOpen(page.Done) {
+		return UpdateResult{}
+	}
+	picker := components.NewFilePicker()
+	page.PeerDiscovery = nil
+	page.FilePicker = picker
+	return UpdateResult{Command: picker.InitAtFile(page.SelectedFile), Focus: FocusPage}
+}
+
+func (c *Model) handleFileSelected(page *PageState, path string) UpdateResult {
+	if path == "" || !promptOpen(page.Done) {
+		return UpdateResult{}
+	}
+	if page.Missing != MissingFilePath {
+		if err := c.Node.UpdateSendFilePath(page.TransferId, path); err != nil {
+			return UpdateResult{Err: err}
+		}
+		page.SelectedFile = path
+		return c.showRecipient(page)
+	}
+	if err := c.Node.SubmitSendFilePath(page.TransferId, path); err != nil {
+		return UpdateResult{Err: err}
+	}
+	*page = PageState{TransferId: page.TransferId, SelectedFile: path}
+	return UpdateResult{}
+}
+
+func (c *Model) handlePeerSelected(page *PageState, msg components.DiscoveredPeerSelectedMsg) UpdateResult {
+	if !promptOpen(page.Done) {
+		return UpdateResult{}
+	}
+	addr, err := net.ResolveUDPAddr("udp", msg.PeerAddr)
+	if err != nil {
+		return UpdateResult{Err: fmt.Errorf("invalid peer address: %w", err)}
+	}
+	if err := c.Node.SubmitSendPeer(page.TransferId, msg.PeerID, addr); err != nil {
+		return UpdateResult{Err: err}
+	}
+	*page = PageState{TransferId: page.TransferId, SelectedFile: page.SelectedFile}
+	return UpdateResult{}
+}
+
+func handleTransferFinished(page *PageState, msg *engineTransfer.TransferFinishedPayload) UpdateResult {
+	if msg == nil || msg.TransferId == "" || msg.Direction != engineTransfer.TransferSend {
+		return UpdateResult{}
+	}
+	result := UpdateResult{}
+	if page.Starting != nil {
+		page.Starting.finished = append(page.Starting.finished, msg.TransferId)
+	}
+	if page.TransferId == msg.TransferId {
+		*page = PageState{}
+		result.Focus = FocusCommand
+	}
+	if msg.Outcome == engineTransfer.TransferFailed || msg.Outcome == engineTransfer.TransferTimedOut {
+		result.Err = fmt.Errorf("send %s", msg.Outcome)
+	}
+	return result
 }

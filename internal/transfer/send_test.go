@@ -331,17 +331,7 @@ func sendTestAddr() net.Addr {
 
 func newTestSender(reader file.Reader) *send {
 	stream, _ := newSendTestStream()
-
-	return newSendTransfer(
-		context.Background(),
-		nil,
-		nil,
-		reader,
-		stream,
-		sendTestAddr(),
-		testSenderName,
-		testAcceptWaitTimeout,
-	)
+	return newTestSenderWithStream(context.Background(), reader, stream, testAcceptWaitTimeout)
 }
 
 func newTestSenderWithStream(
@@ -350,16 +340,16 @@ func newTestSenderWithStream(
 	stream TransferStream,
 	timeout time.Duration,
 ) *send {
-	return newSendTransfer(
-		ctx,
-		nil,
-		nil,
-		reader,
-		stream,
-		sendTestAddr(),
-		testSenderName,
-		timeout,
-	)
+	sender, err := newSendTransfer(ctx, nil, ctx, completeSendTestRequest(), func(string) (file.Reader, error) {
+		return reader, nil
+	}, func(context.Context, SendRequest) (TransferStream, func(error), error) {
+		return stream, nil, nil
+	}, nil, sendTestAddr(), testSenderName)
+	if err != nil {
+		panic(err)
+	}
+	sender.acceptWaitTimeoutDur = timeout
+	return sender
 }
 
 func awaitSendTestSignal(t *testing.T, ch <-chan struct{}) {
@@ -583,16 +573,8 @@ func TestInitRequest(t *testing.T) {
 		}
 		stream, _ := newSendTestStream()
 
-		sender := newSendTransfer(
-			context.Background(),
-			nil,
-			nil,
-			reader,
-			stream,
-			invalidAddr,
-			testSenderName,
-			testAcceptWaitTimeout,
-		)
+		sender := newTestSenderWithStream(context.Background(), reader, stream, testAcceptWaitTimeout)
+		sender.senderAddr = invalidAddr
 
 		request, err := sender.initRequest()
 
@@ -1493,4 +1475,224 @@ func TestTransferSendRun(t *testing.T) {
 		assert.Equal(t, closeCallsAfterFirstRun, closeCallsAfterSecondRun)
 		assert.Equal(t, writtenAfterFirstRun, writtenAfterSecondRun)
 	})
+}
+
+const setupTestPeerId = "a10b3c90-c197-4e42-b3cc-239bd8f66510"
+
+func completeSendTestRequest() SendRequest {
+	return SendRequest{FilePath: "source.txt", PeerAddr: testAddr().(*net.UDPAddr), PeerId: setupTestPeerId}
+}
+
+func TestNewSendTransfer(t *testing.T) {
+	t.Run("rejects invalid initial peer addresses", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		for _, addr := range []*net.UDPAddr{
+			{Port: 9000},
+			{IP: net.IPv4zero, Port: 9000},
+			{IP: net.IPv4(127, 0, 0, 1)},
+			{IP: net.IP{1, 2, 3}, Port: 9000},
+		} {
+			request := completeSendTestRequest()
+			request.PeerAddr = addr
+			s, err := newSendTransfer(ctx, cancel, ctx, request, nil, nil, nil, testAddr(), testSenderName)
+			require.Nil(t, s)
+			require.ErrorContains(t, err, "valid port")
+		}
+	})
+
+	t.Run("complete request prepares synchronously and owns its address", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		request := completeSendTestRequest()
+		reader := newSendTestReader(request.FilePath, []byte("hello"))
+		streamClosed := 0
+		stream := &mockStream{closeFunc: func() error { streamClosed++; return nil }}
+		var completed []error
+		s, err := newSendTransfer(ctx, cancel, ctx, request, func(path string) (file.Reader, error) {
+			require.Equal(t, request.FilePath, path)
+			return reader, nil
+		}, func(gotCtx context.Context, got SendRequest) (TransferStream, func(error), error) {
+			require.Equal(t, ctx, gotCtx)
+			require.Equal(t, request, got)
+			return stream, func(err error) { completed = append(completed, err) }, nil
+		}, func(event.Event) error { t.Fatal("unexpected request event"); return nil }, testAddr(), testSenderName)
+		require.NoError(t, err)
+		require.Same(t, reader, s.reader)
+		require.Same(t, stream, s.stream)
+		request.PeerAddr.IP[0] ^= 0xff
+		request.PeerAddr.Port++
+		require.Equal(t, completeSendTestRequest(), s.setup.request)
+		failure := errors.New("registration failed")
+		s.closeSetup(failure)
+		s.complete(failure)
+		require.Equal(t, 1, reader.closeCalls)
+		require.Equal(t, 1, streamClosed)
+		require.Equal(t, []error{failure}, completed)
+	})
+
+	for _, mode := range []string{"open stream", "open reader", "context canceled"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			failure := errors.New("setup failed")
+			streamClosed, readerOpened := 0, 0
+			var completed []error
+			s, err := newSendTransfer(ctx, cancel, ctx, completeSendTestRequest(), func(string) (file.Reader, error) {
+				readerOpened++
+				return nil, failure
+			}, func(context.Context, SendRequest) (TransferStream, func(error), error) {
+				if mode == "open stream" {
+					return nil, nil, failure
+				}
+				if mode == "context canceled" {
+					cancel()
+				}
+				return &mockStream{closeFunc: func() error { streamClosed++; return nil }}, func(err error) { completed = append(completed, err) }, nil
+			}, nil, testAddr(), testSenderName)
+			require.Nil(t, s)
+			if mode == "context canceled" {
+				require.ErrorIs(t, err, context.Canceled)
+			} else {
+				require.ErrorIs(t, err, failure)
+			}
+			if mode == "open stream" {
+				require.Zero(t, streamClosed)
+				require.Empty(t, completed)
+			} else {
+				require.Equal(t, 1, streamClosed)
+				require.Equal(t, []error{err}, completed)
+			}
+			if mode == "open reader" {
+				require.Equal(t, 1, readerOpened)
+			} else {
+				require.Zero(t, readerOpened)
+			}
+		})
+	}
+}
+
+func TestSendCollectInputs(t *testing.T) {
+	full := completeSendTestRequest()
+	for _, tc := range []struct {
+		name    string
+		request SendRequest
+		want    []string
+	}{
+		{"all missing", SendRequest{}, []string{RequestSendFilePathEvtName, RequestSendPeerAddrEvtName, RequestSendPeerIdEvtName}},
+		{"only file", SendRequest{FilePath: full.FilePath}, []string{RequestSendPeerAddrEvtName, RequestSendPeerIdEvtName}},
+		{"only address", SendRequest{PeerAddr: full.PeerAddr}, []string{RequestSendFilePathEvtName, RequestSendPeerIdEvtName}},
+		{"only ID", SendRequest{PeerId: full.PeerId}, []string{RequestSendFilePathEvtName, RequestSendPeerAddrEvtName}},
+		{"missing file", SendRequest{PeerAddr: full.PeerAddr, PeerId: full.PeerId}, []string{RequestSendFilePathEvtName}},
+		{"missing address", SendRequest{FilePath: full.FilePath, PeerId: full.PeerId}, []string{RequestSendPeerAddrEvtName}},
+		{"missing ID", SendRequest{FilePath: full.FilePath, PeerAddr: full.PeerAddr}, []string{RequestSendPeerIdEvtName}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var s *send
+			var names []string
+			var done []<-chan struct{}
+			var opened bool
+			var err error
+			s, err = newSendTransfer(ctx, cancel, ctx, tc.request, func(string) (file.Reader, error) { return newMockReader("hello") }, func(_ context.Context, request SendRequest) (TransferStream, func(error), error) {
+				opened = true
+				require.Equal(t, full, request)
+				return &mockStream{}, nil, nil
+			}, func(e event.Event) error {
+				names = append(names, e.Name())
+				switch payload := e.Payload().(type) {
+				case *RequestSendFilePathPayload:
+					require.Equal(t, s.id, payload.TransferId)
+					done = append(done, payload.Done)
+					return s.submit(SendRequest{FilePath: full.FilePath})
+				case *RequestSendPeerAddrPayload:
+					require.Equal(t, s.id, payload.TransferId)
+					done = append(done, payload.Done)
+					return s.submit(SendRequest{PeerAddr: full.PeerAddr})
+				case *RequestSendPeerIdPayload:
+					require.Equal(t, s.id, payload.TransferId)
+					done = append(done, payload.Done)
+					return s.submit(SendRequest{PeerId: full.PeerId})
+				default:
+					t.Fatalf("unexpected event %s", e.Name())
+					return nil
+				}
+			}, testAddr(), testSenderName)
+			require.NoError(t, err)
+			require.False(t, opened)
+			require.Empty(t, names)
+			s.setId("test-send")
+			require.NoError(t, s.prepare(s.ctx))
+			defer s.closeSetup(nil)
+			require.True(t, opened)
+			require.Equal(t, tc.want, names)
+			require.Equal(t, full, s.setup.request)
+			for _, ch := range done {
+				waitForManagerChannel(t, ch, "resolved send request")
+			}
+			require.Error(t, s.submit(SendRequest{FilePath: "late.txt"}))
+		})
+	}
+}
+
+func TestSendInputRequestFailure(t *testing.T) {
+	full := completeSendTestRequest()
+	for _, tc := range []struct {
+		name    string
+		request SendRequest
+	}{
+		{"path", SendRequest{PeerAddr: full.PeerAddr, PeerId: full.PeerId}},
+		{"address", SendRequest{FilePath: full.FilePath, PeerId: full.PeerId}},
+		{"ID", SendRequest{FilePath: full.FilePath, PeerAddr: full.PeerAddr}},
+	} {
+		for _, mode := range []string{"event error", "cancel"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				failure := errors.New("emit failed")
+				var done <-chan struct{}
+				s, err := newSendTransfer(ctx, cancel, ctx, tc.request, nil, func(context.Context, SendRequest) (TransferStream, func(error), error) {
+					t.Fatal("failed request attempted connection")
+					return nil, nil, nil
+				}, func(e event.Event) error {
+					switch payload := e.Payload().(type) {
+					case *RequestSendFilePathPayload:
+						done = payload.Done
+					case *RequestSendPeerAddrPayload:
+						done = payload.Done
+					case *RequestSendPeerIdPayload:
+						done = payload.Done
+					}
+					if mode == "cancel" {
+						cancel()
+						return nil
+					}
+					return failure
+				}, testAddr(), testSenderName)
+				require.NoError(t, err)
+				s.setId("test-send")
+				if mode == "cancel" {
+					failure = context.Canceled
+				}
+				require.ErrorIs(t, s.prepare(s.ctx), failure)
+				waitForManagerChannel(t, done, "failed request")
+				require.Empty(t, s.setup.pending)
+			})
+		}
+	}
+}
+
+func TestSendRequestInputAlreadyCanceledOrInvalidPayload(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s, err := newSendTransfer(ctx, cancel, ctx, SendRequest{}, nil, nil, func(event.Event) error { t.Fatal("unexpected event"); return nil }, testAddr(), testSenderName)
+	require.NoError(t, err)
+	s.setId("test-send")
+	_, err = s.requestInput(RequestSendFilePathEvtName, func(<-chan struct{}) any { return "invalid payload" })
+	require.Error(t, err)
+	require.Empty(t, s.setup.pending)
+	cancel()
+	_, err = s.requestInput(RequestSendFilePathEvtName, func(<-chan struct{}) any { t.Fatal("unexpected payload"); return nil })
+	require.ErrorIs(t, err, context.Canceled)
 }

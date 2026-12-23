@@ -65,7 +65,7 @@ func (m *Model) focusTransferPage() {
 
 func (m *Model) hasTransferPage() bool {
 	page := m.pageSecState.Transfers
-	return page.WorkflowId != ""
+	return page.HasSend()
 }
 
 func (m *Model) focusCurrentTab() tea.Cmd {

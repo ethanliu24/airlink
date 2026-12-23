@@ -99,6 +99,21 @@ func newSenderTLSState(t *testing.T) (*security.Identity, tls.ConnectionState) {
 	}
 }
 
+// Exercise the transport's stream setup before invoking a mocked manager.
+func sendOnStream(send func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error)) transfer.SendFunc {
+	return func(ctx context.Context, request transfer.SendRequest, open transfer.OpenSendStreamFunc) (transfer.TransferId, error) {
+		stream, complete, err := open(ctx, request)
+		if err != nil {
+			return "", err
+		}
+		id, err := send(ctx, stream, request.FilePath, complete)
+		if err != nil {
+			complete(err)
+		}
+		return id, err
+	}
+}
+
 func newTestSender(t *testing.T, s *sender) *sender {
 	t.Helper()
 
@@ -107,6 +122,12 @@ func newTestSender(t *testing.T, s *sender) *sender {
 
 	if s.conns == nil {
 		s.conns = make(map[Conn]struct{})
+	}
+
+	if s.send == nil {
+		s.send = sendOnStream(func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
+			return "", errors.New("unexpected transfer stream")
+		})
 	}
 
 	s.logger = discardTransportTestLogger
@@ -126,7 +147,7 @@ func TestNewSender(t *testing.T) {
 	transportSender := NewSender(
 		"test",
 		transport,
-		send,
+		sendOnStream(send),
 		allowTestPeer,
 		nil,
 	)
@@ -155,10 +176,10 @@ func TestSend(t *testing.T) {
 		sender := newTestSender(t, &sender{
 			dial: mockDialErr,
 
-			send: func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
+			send: sendOnStream(func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
 				sendCalled = true
 				return "", nil
-			},
+			}),
 		})
 
 		id, err := sender.Send(testRemotePeerID, addr, "test.txt", tlsConfig, quicConfig)
@@ -204,10 +225,10 @@ func TestSend(t *testing.T) {
 				return conn, nil
 			},
 
-			send: func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
+			send: sendOnStream(func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
 				sendCalled <- struct{}{}
 				return "", nil
-			},
+			}),
 		})
 
 		id, err := sender.Send(
@@ -279,9 +300,9 @@ func TestSend(t *testing.T) {
 				return conn, nil
 			},
 
-			send: func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
+			send: sendOnStream(func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
 				return "", nil
-			},
+			}),
 		})
 
 		id, err := sender.Send(
@@ -349,10 +370,10 @@ func TestSend(t *testing.T) {
 				return conn, nil
 			},
 
-			send: func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
+			send: sendOnStream(func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
 				sendCalled = true
 				return "", nil
-			},
+			}),
 		})
 
 		require.NotNil(t, remoteIdentity)
@@ -446,7 +467,7 @@ func TestSend(t *testing.T) {
 			},
 
 			checkPeerTrust: allowTestPeer,
-			send: func(
+			send: sendOnStream(func(
 				_ context.Context,
 				gotStream transfer.TransferStream,
 				gotFilename string,
@@ -458,7 +479,7 @@ func TestSend(t *testing.T) {
 				}
 
 				return transfer.TransferId(transferID), nil
-			},
+			}),
 		})
 
 		id, err := sender.Send(
@@ -549,10 +570,10 @@ func TestSend(t *testing.T) {
 			},
 
 			checkPeerTrust: allowTestPeer,
-			send: func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
+			send: sendOnStream(func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
 				sendCalled <- struct{}{}
 				return "", nil
-			},
+			}),
 		})
 
 		addr := senderTestAddr().(*net.UDPAddr)
@@ -607,10 +628,10 @@ func TestSendClosesCompletedConnection(t *testing.T) {
 				id:             testLocalPeerID,
 				dial:           func(context.Context, net.Addr, *tls.Config, *quic.Config) (Conn, error) { return conn, nil },
 				checkPeerTrust: allowTestPeer,
-				send: func(_ context.Context, _ transfer.TransferStream, _ string, complete func(error)) (transfer.TransferId, error) {
+				send: sendOnStream(func(_ context.Context, _ transfer.TransferStream, _ string, complete func(error)) (transfer.TransferId, error) {
 					onComplete = complete
 					return "transfer-123", nil
-				},
+				}),
 			})
 			id, err := s.Send(testRemotePeerID, senderTestAddr().(*net.UDPAddr), "test.txt", tlsConfig, quicConfig)
 			require.NoError(t, err)
@@ -704,11 +725,11 @@ func TestSendSetupCleanup(t *testing.T) {
 				return conn, nil
 			},
 			checkPeerTrust: allowTestPeer,
-			send: func(ctx context.Context, _ transfer.TransferStream, _ string, _ func(error)) (transfer.TransferId, error) {
+			send: sendOnStream(func(ctx context.Context, _ transfer.TransferStream, _ string, _ func(error)) (transfer.TransferId, error) {
 				close(registering)
 				<-ctx.Done()
 				return "", ctx.Err()
-			},
+			}),
 		})
 
 		result := make(chan error, 1)
@@ -789,10 +810,10 @@ func TestSendChecksPeerBeforeOpeningFileStream(t *testing.T) {
 					assert.Empty(t, opened)
 					return tc.trustErr
 				},
-				send: func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
+				send: sendOnStream(func(context.Context, transfer.TransferStream, string, func(error)) (transfer.TransferId, error) {
 					sent <- struct{}{}
 					return "transfer-123", nil
-				},
+				}),
 			})
 
 			id, err := s.Send(tc.expectedID, senderTestAddr().(*net.UDPAddr), "test.txt", tlsConfig, quicConfig)

@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/clients/cli/commands"
 	"airlink/clients/cli/components"
+	engineTransfer "airlink/internal/transfer"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -25,30 +26,32 @@ func (c *Model) Update(page *PageState, msg tea.Msg) (UpdateResult, bool) {
 	switch msg := msg.(type) {
 	case *commands.TransferSendMsg:
 		if msg != nil {
-			return c.startSendWorkflow(page, *msg), true
+			return c.startSend(page, *msg), true
 		}
-	case FileSelectedMsg:
-		return c.handleFileSelected(page, msg), true
+	case *engineTransfer.RequestSendFilePathPayload:
+		return c.showFilePrompt(page, msg), true
+	case *engineTransfer.RequestSendPeerAddrPayload:
+		return c.showPeerAddrPrompt(page, msg), true
+	case *engineTransfer.RequestSendPeerIdPayload:
+		return c.showPeerIdPrompt(page, msg), true
+	case *engineTransfer.TransferFinishedPayload:
+		return handleTransferFinished(page, msg), true
 	case components.FilePickerLoadedMsg:
 		return UpdateResult{Command: page.UpdateInput(msg)}, true
 	case components.FilePickerSelectedMsg:
 		if page.FilePicker != nil && page.FilePicker == msg.Picker {
-			return c.handleFileSelected(page, FileSelectedMsg{WorkflowId: page.WorkflowId, Path: msg.Path}), true
+			return c.handleFileSelected(page, msg.Path), true
 		}
-	case PeerSelectedMsg:
-		return c.handlePeerSelected(page, msg), true
 	case PeerDiscoveryRefreshMsg:
 		if page.PeerDiscovery != nil && page.PeerDiscovery == msg.Picker {
 			return UpdateResult{Command: c.refreshPeerDiscovery(page.PeerDiscovery)}, true
 		}
 	case components.DiscoveredPeerSelectedMsg:
 		if page.PeerDiscovery != nil && page.PeerDiscovery == msg.Picker {
-			return c.handlePeerSelected(page, PeerSelectedMsg{WorkflowId: page.WorkflowId, PeerID: msg.PeerID, PeerAddr: msg.PeerAddr}), true
+			return c.handlePeerSelected(page, msg), true
 		}
 	case SendResultMsg:
 		return c.handleSendResult(page, msg), true
-	case SendCancelResultMsg:
-		return c.handleSendCancelResult(page, msg), true
 	default:
 		return UpdateResult{}, false
 	}

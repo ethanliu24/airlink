@@ -3,74 +3,120 @@ package transfer
 import (
 	"airlink/clients/cli/commands"
 	"airlink/clients/cli/components"
-	"airlink/internal/node"
+	"airlink/internal/metadata"
+	engineTransfer "airlink/internal/transfer"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/stretchr/testify/require"
 )
 
+type testSendNode struct {
+	send       func(metadata.PeerId, *net.UDPAddr, string) (engineTransfer.TransferId, error)
+	submitFile func(engineTransfer.TransferId, string) error
+	updateFile func(engineTransfer.TransferId, string) error
+	submitPeer func(engineTransfer.TransferId, metadata.PeerId, *net.UDPAddr) error
+	cancel     func(engineTransfer.TransferId) error
+}
+
+func (n *testSendNode) SendFile(id metadata.PeerId, addr *net.UDPAddr, file string) (engineTransfer.TransferId, error) {
+	return n.send(id, addr, file)
+}
+func (n *testSendNode) SubmitSendFilePath(id engineTransfer.TransferId, path string) error {
+	return n.submitFile(id, path)
+}
+func (n *testSendNode) UpdateSendFilePath(id engineTransfer.TransferId, path string) error {
+	return n.updateFile(id, path)
+}
+func (n *testSendNode) SubmitSendPeer(id engineTransfer.TransferId, peer metadata.PeerId, addr *net.UDPAddr) error {
+	return n.submitPeer(id, peer, addr)
+}
+func (n *testSendNode) CancelSend(id engineTransfer.TransferId) error { return n.cancel(id) }
+
 func TestSendWorkflowSelection(t *testing.T) {
+	const id = "engine-transfer"
 	const peerID = "12345678-1234-1234-1234-123456789abc"
 	const peerAddr = "127.0.0.1:9000"
 	path := filepath.Join(t.TempDir(), "file.txt")
-	if err := os.WriteFile(path, []byte("file"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	model := Model{Node: &node.P2PNode{}}
+	require.NoError(t, os.WriteFile(path, []byte("file"), 0600))
+	var submittedFile, updatedFile, selectedPeer string
+	failure := errors.New("recipient mismatch")
+	model := Model{Node: &testSendNode{
+		submitFile: func(got, file string) error { require.Equal(t, id, got); submittedFile = file; return nil },
+		updateFile: func(got, file string) error { require.Equal(t, id, got); updatedFile = file; return nil },
+		submitPeer: func(got, peer string, addr *net.UDPAddr) error {
+			require.Equal(t, id, got)
+			require.Equal(t, peerAddr, addr.String())
+			if peer != peerID {
+				return failure
+			}
+			selectedPeer = peer
+			return nil
+		},
+	}}
 	var page PageState
-	model.Update(&page, &commands.TransferSendMsg{PeerId: peerID})
-	id, picker := page.WorkflowId, page.FilePicker
-	if id == "" || picker == nil || page.Missing != MissingFilePath {
-		t.Fatal("expected file selection step")
-	}
-	result, _ := model.Update(&page, components.FilePickerSelectedMsg{Picker: picker, Path: path})
-	if result.Focus != FocusPage || page.WorkflowId != id || page.PeerDiscovery == nil || page.Missing != MissingPeerAddr {
-		t.Fatal("file selection did not advance to the recipient")
-	}
+	fileDone := make(chan struct{})
+	result, _ := model.Update(&page, &engineTransfer.RequestSendFilePathPayload{TransferId: id, Done: fileDone})
+	require.Equal(t, FocusPage, result.Focus)
+	require.Equal(t, id, page.TransferId)
+	picker := page.FilePicker
+	require.NotNil(t, picker)
+	result, _ = model.Update(&page, components.FilePickerSelectedMsg{Picker: picker, Path: path})
+	require.NoError(t, result.Err)
+	require.Equal(t, path, submittedFile)
+	require.Nil(t, page.PeerDiscovery)
+	close(fileDone)
+
+	peerDone := make(chan struct{})
+	model.Update(&page, &engineTransfer.RequestSendPeerAddrPayload{TransferId: id, FilePath: path, PeerId: peerID, Done: peerDone})
 	oldPeerPicker := page.PeerDiscovery
+	require.NotNil(t, oldPeerPicker)
 	result = model.HandleKey(&page, tea.KeyPressMsg{Code: tea.KeyBackspace})
-	if result.Command == nil || page.WorkflowId != id || page.FilePicker == nil || page.Missing != MissingFilePath {
-		t.Fatal("back did not restore the file picker")
-	}
-	if result, _ := model.Update(&page, components.DiscoveredPeerSelectedMsg{Picker: oldPeerPicker, PeerID: peerID, PeerAddr: peerAddr}); result.Command != nil {
-		t.Fatal("stale peer selection started a send")
-	}
-	model.Update(&page, components.FilePickerSelectedMsg{Picker: page.FilePicker, Path: path})
-	if result, _ := model.Update(&page, PeerSelectedMsg{WorkflowId: id, PeerID: "different", PeerAddr: peerAddr}); result.Command != nil {
-		t.Fatal("recipient inconsistent with the request started a send")
-	}
+	require.NotNil(t, result.Command)
+	require.Equal(t, id, page.TransferId)
+	require.NotNil(t, page.FilePicker)
+	model.Update(&page, components.DiscoveredPeerSelectedMsg{Picker: oldPeerPicker, PeerID: peerID, PeerAddr: peerAddr})
+	require.Empty(t, selectedPeer)
+	second := filepath.Join(filepath.Dir(path), "second.txt")
+	model.Update(&page, components.FilePickerSelectedMsg{Picker: page.FilePicker, Path: second})
+	require.Equal(t, second, updatedFile)
+	require.Equal(t, second, page.SelectedFile)
+	require.NotSame(t, oldPeerPicker, page.PeerDiscovery)
+	result, _ = model.Update(&page, components.DiscoveredPeerSelectedMsg{Picker: page.PeerDiscovery, PeerID: "different", PeerAddr: peerAddr})
+	require.ErrorIs(t, result.Err, failure)
+	require.NotNil(t, page.PeerDiscovery)
 	result, _ = model.Update(&page, components.DiscoveredPeerSelectedMsg{Picker: page.PeerDiscovery, PeerID: peerID, PeerAddr: peerAddr})
-	workflow := model.Workflows[id]
-	if result.Command == nil || page.Missing != "" || page.FilePicker != nil || page.PeerDiscovery != nil || workflow.Request != (commands.TransferSendMsg{AbsPath: path, PeerId: peerID, PeerAddr: peerAddr}) {
-		t.Fatalf("unexpected completed workflow: %+v", workflow)
-	}
-	msg, ok := result.Command().(SendResultMsg)
-	if !ok || msg.WorkflowId != id || !errors.Is(msg.Err, node.ErrNodeNotStarted) {
-		t.Fatalf("unexpected send result: %+v", msg)
-	}
-	result, _ = model.Update(&page, msg)
-	if !errors.Is(result.Err, node.ErrNodeNotStarted) || result.Focus != FocusCommand || model.Workflows[id] != nil || page != (PageState{}) {
-		t.Fatal("send failure did not clear the workflow and report the error")
-	}
+	require.NoError(t, result.Err)
+	require.Equal(t, peerID, selectedPeer)
+	require.Equal(t, PageState{TransferId: id, SelectedFile: second}, page)
 }
 
-func TestSendResultPreservesNewerDraft(t *testing.T) {
-	var model Model
-	var page PageState
-	request := commands.TransferSendMsg{AbsPath: "/file.txt", PeerId: "peer", PeerAddr: "127.0.0.1:9000"}
-	model.Update(&page, &request)
-	first := page.WorkflowId
-	model.Update(&page, &commands.TransferSendMsg{})
-	draft := page
-	if first == draft.WorkflowId || len(model.Workflows) != 2 {
-		t.Fatal("expected two independent workflows")
-	}
+func TestSendResultPreservesNewerPrompt(t *testing.T) {
 	failure := errors.New("send failed")
-	result, _ := model.Update(&page, SendResultMsg{WorkflowId: first, Err: failure})
-	if !errors.Is(result.Err, failure) || result.Focus != KeepFocus || model.Workflows[first] != nil || page != draft {
-		t.Fatal("older send failure disturbed the current draft")
-	}
+	model := Model{Node: &testSendNode{send: func(string, *net.UDPAddr, string) (string, error) { return "", failure }}}
+	var page PageState
+	result, _ := model.Update(&page, &commands.TransferSendMsg{AbsPath: "/file.txt", PeerId: "peer", PeerAddr: "127.0.0.1:9000"})
+	first := result.Command
+	model.Update(&page, &engineTransfer.RequestSendFilePathPayload{TransferId: "newer", Done: make(chan struct{})})
+	prompt := page
+	result, _ = model.Update(&page, first())
+	require.ErrorIs(t, result.Err, failure)
+	require.Equal(t, KeepFocus, result.Focus)
+	require.Equal(t, prompt, page)
+}
+
+func TestSendFinishedBeforeInitialResult(t *testing.T) {
+	model := Model{Node: &testSendNode{send: func(string, *net.UDPAddr, string) (string, error) { return "finished", nil }}}
+	var page PageState
+	result, _ := model.Update(&page, &commands.TransferSendMsg{AbsPath: "/file.txt", PeerId: "peer", PeerAddr: "127.0.0.1:9000"})
+	cmd := result.Command
+	require.NotNil(t, page.Starting)
+	model.Update(&page, &engineTransfer.TransferFinishedPayload{TransferId: "finished", Direction: engineTransfer.TransferSend, Outcome: engineTransfer.TransferSucceeded})
+	model.Update(&page, &engineTransfer.TransferFinishedPayload{TransferId: "other", Direction: engineTransfer.TransferSend, Outcome: engineTransfer.TransferSucceeded})
+	model.Update(&page, cmd())
+	require.False(t, page.HasSend(), "a finished transfer must not reopen the cancelable page")
 }

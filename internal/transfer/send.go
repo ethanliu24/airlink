@@ -14,12 +14,33 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
+
+// SendRequest contains the inputs for an outgoing transfer. Empty strings and
+// a nil address indicate inputs that still need to be requested from the app.
+type SendRequest struct {
+	FilePath string
+	PeerAddr *net.UDPAddr
+	PeerId   metadata.PeerId
+}
+
+type sendSetup struct {
+	ctx        context.Context
+	request    SendRequest
+	openReader file.OpenReaderFunc
+	openStream OpenSendStreamFunc
+	onComplete func(error)
+
+	mu      sync.Mutex
+	pending string
+	input   chan SendRequest
+}
 
 type sendState string
 
@@ -40,6 +61,7 @@ type send struct {
 	id        TransferId
 	setIdOnce sync.Once
 
+	setup    *sendSetup
 	state    sendState
 	request  *models.TransferRequest
 	response *models.TransferResponse
@@ -79,7 +101,30 @@ func (s *send) abortStream() {
 	})
 }
 
+func (s *send) closeResources(writeClosed bool) error {
+	if s.reader != nil {
+		_ = s.reader.Close()
+	}
+	if !writeClosed && s.stream != nil {
+		return s.stream.Close()
+	}
+	return nil
+}
+
 func (s *send) run() TransferResult {
+	if s.setup != nil && s.stream == nil && s.getId() != "" && !s.consumed {
+		stop := context.AfterFunc(s.setup.ctx, s.cancel)
+		defer stop()
+		if err := s.prepare(s.ctx); err != nil {
+			if s.ctx.Err() != nil {
+				err = s.ctx.Err()
+			}
+			s.consumed = true
+			s.state = sendError
+			return &SendResult{Err: err}
+		}
+	}
+
 	result := &SendResult{}
 	var accepted bool
 	var rejectReason *string
@@ -112,11 +157,7 @@ func (s *send) run() TransferResult {
 				}
 			}
 
-			_ = s.reader.Close()
-			if writeClosed {
-				return
-			}
-			if err := s.stream.Close(); err != nil && result.Accepted && result.Err == nil {
+			if err := s.closeResources(writeClosed); err != nil && result.Accepted && result.Err == nil {
 				if cause := s.ctx.Err(); cause != nil {
 					err = errors.Join(err, cause)
 				}
@@ -213,6 +254,154 @@ outer:
 	result.Err = sendErr
 
 	return result
+}
+
+func (s *send) prepare(ctx context.Context) error {
+	if err := s.collectInputs(); err != nil {
+		return err
+	}
+	stream, onComplete, err := s.setup.openStream(ctx, s.setup.request)
+	if err != nil {
+		return err
+	}
+	s.stream = stream
+	s.setup.onComplete = onComplete
+	if err = ctx.Err(); err == nil {
+		s.reader, err = s.setup.openReader(s.setup.request.FilePath)
+		if err != nil {
+			err = fmt.Errorf("open source file: %w", err)
+		}
+	}
+	if err != nil {
+		s.closeSetup(err)
+	}
+	return err
+}
+
+func (s *send) closeSetup(err error) {
+	_ = s.closeResources(false)
+	s.complete(err)
+}
+
+func (s *send) complete(err error) {
+	if s.setup.onComplete != nil {
+		s.setup.onComplete(err)
+		s.setup.onComplete = nil
+	}
+}
+
+func (s *send) collectInputs() error {
+	request := &s.setup.request
+	if request.FilePath == "" {
+		input, err := s.requestInput(RequestSendFilePathEvtName, func(done <-chan struct{}) any {
+			return &RequestSendFilePathPayload{TransferId: s.id, Done: done}
+		})
+		if err != nil {
+			return err
+		}
+		request.FilePath = input.FilePath
+	}
+	if request.PeerAddr == nil {
+		filePath, peerId := request.FilePath, request.PeerId
+		input, err := s.requestInput(RequestSendPeerAddrEvtName, func(done <-chan struct{}) any {
+			return &RequestSendPeerAddrPayload{TransferId: s.id, FilePath: filePath, PeerId: peerId, Done: done}
+		})
+		if err != nil {
+			return err
+		}
+		request.PeerAddr = input.PeerAddr
+		if request.PeerId == "" {
+			request.PeerId = input.PeerId
+		}
+	}
+	if request.PeerId == "" {
+		filePath, peerAddr := request.FilePath, clonePeerAddr(request.PeerAddr)
+		input, err := s.requestInput(RequestSendPeerIdEvtName, func(done <-chan struct{}) any {
+			return &RequestSendPeerIdPayload{TransferId: s.id, FilePath: filePath, PeerAddr: peerAddr, Done: done}
+		})
+		if err != nil {
+			return err
+		}
+		request.PeerId = input.PeerId
+	}
+	return s.ctx.Err()
+}
+
+func (s *send) requestInput(name string, payload func(<-chan struct{}) any) (SendRequest, error) {
+	if err := s.ctx.Err(); err != nil {
+		return SendRequest{}, err
+	}
+
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+
+	s.setup.mu.Lock()
+	s.setup.pending = name
+	s.setup.mu.Unlock()
+	defer func() {
+		s.setup.mu.Lock()
+		s.setup.pending = ""
+		s.setup.mu.Unlock()
+	}()
+
+	e, err := event.NewEvent(name, payload(ctx.Done()))
+	if err != nil {
+		return SendRequest{}, err
+	}
+	if err := s.emitAppEvent(e); err != nil {
+		return SendRequest{}, err
+	}
+
+	select {
+	case <-ctx.Done():
+		return SendRequest{}, ctx.Err()
+	case input := <-s.setup.input:
+		return input, ctx.Err()
+	}
+}
+
+func (s *send) submit(input SendRequest) error {
+	s.setup.mu.Lock()
+	defer s.setup.mu.Unlock()
+
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	var matches bool
+	switch s.setup.pending {
+	case RequestSendFilePathEvtName:
+		matches = input.FilePath != ""
+	case RequestSendPeerAddrEvtName:
+		matches = input.PeerAddr != nil
+	case RequestSendPeerIdEvtName:
+		matches = input.PeerId != ""
+	}
+	if !matches {
+		return fmt.Errorf("send transfer %s is not awaiting the submitted input", s.id)
+	}
+	request := s.setup.request
+	if input.PeerId != "" && request.PeerId != "" && input.PeerId != request.PeerId {
+		return errors.New("selected peer ID does not match the send request")
+	}
+	if input.PeerAddr != nil && request.PeerAddr != nil && input.PeerAddr.String() != request.PeerAddr.String() {
+		return errors.New("selected peer address does not match the send request")
+	}
+	s.setup.pending = ""
+	s.setup.input <- input
+	return nil
+}
+
+func (s *send) updateFilePath(path string) error {
+	s.setup.mu.Lock()
+	defer s.setup.mu.Unlock()
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	if s.setup.pending != RequestSendPeerAddrEvtName && s.setup.pending != RequestSendPeerIdEvtName {
+		return fmt.Errorf("send transfer %s is not awaiting a recipient", s.id)
+	}
+	s.setup.request.FilePath = path
+	return nil
 }
 
 func (s *send) initRequest() (*models.TransferRequest, error) {
@@ -446,28 +635,73 @@ func (s *send) receiveReceipt() error {
 	return nil
 }
 
-// Assume caller will handle opening and closing the file and stream
+func clonePeerAddr(addr *net.UDPAddr) *net.UDPAddr {
+	if addr == nil {
+		return nil
+	}
+	return &net.UDPAddr{IP: slices.Clone(addr.IP), Port: addr.Port, Zone: addr.Zone}
+}
+
+func validateSendPeerAddr(addr *net.UDPAddr) error {
+	if addr == nil || addr.IP.To16() == nil || addr.IP.IsUnspecified() || addr.Port <= 0 || addr.Port > 65535 {
+		return errors.New("send peer address must specify an IP and valid port")
+	}
+	return nil
+}
+
+func validateSendFilePath(path string) error {
+	if path == "" {
+		return errors.New("send file path is empty")
+	}
+	return nil
+}
+
+func validateSendPeerId(peerId metadata.PeerId) error {
+	if err := uuid.Validate(peerId); err != nil {
+		return fmt.Errorf("invalid peer ID: %w", err)
+	}
+	return nil
+}
+
 func newSendTransfer(
 	ctx context.Context,
 	cancel context.CancelFunc,
+	setupCtx context.Context,
+	request SendRequest,
+	openReader file.OpenReaderFunc,
+	openStream OpenSendStreamFunc,
 	emitAppEvent event.EmitEventFunc,
-	reader file.Reader,
-	stream TransferStream,
-	senderAddr net.Addr,
+	addr net.Addr,
 	senderName string,
-	acceptWaitTimeoutDur time.Duration,
-) *send {
-	return &send{
+) (*send, error) {
+	if request.PeerAddr != nil {
+		if err := validateSendPeerAddr(request.PeerAddr); err != nil {
+			return nil, err
+		}
+	}
+	request.PeerAddr = clonePeerAddr(request.PeerAddr)
+	s := &send{
 		state:                sendInit,
 		response:             &models.TransferResponse{},
-		reader:               reader,
-		stream:               stream,
 		ctx:                  ctx,
 		cancel:               cancel,
 		emitAppEvent:         emitAppEvent,
-		senderAddr:           senderAddr,
+		senderAddr:           addr,
 		senderName:           senderName,
-		acceptWaitTimeoutDur: acceptWaitTimeoutDur,
-		consumed:             false,
+		acceptWaitTimeoutDur: metadata.TransferAcceptTimeout,
+		setup: &sendSetup{
+			ctx:        setupCtx,
+			request:    request,
+			openReader: openReader,
+			openStream: openStream,
+			input:      make(chan SendRequest, 1),
+		},
 	}
+	// Preserve synchronous setup errors for callers that supply every input.
+	if request.FilePath != "" && request.PeerAddr != nil && request.PeerId != "" {
+		if err := s.prepare(setupCtx); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
