@@ -48,7 +48,10 @@ func (m *Model) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 			return picker.Update(msg)
 		}
 		if picker := m.pageSecState.Transfers.PeerDiscovery; picker != nil && m.pageSecState.ActiveTab == sections.TransfersTab {
-			if msg.Keystroke() == "esc" {
+			switch msg.Keystroke() {
+			case "backspace":
+				return m.backToFilePicker()
+			case "esc":
 				return m.focusCommand()
 			}
 			return picker.Update(msg)

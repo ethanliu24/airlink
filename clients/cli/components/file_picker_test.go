@@ -121,3 +121,21 @@ func TestFilePickerViewFitsAvailableSpace(t *testing.T) {
 		t.Error("selected file is not visible in the scrolled viewport")
 	}
 }
+
+func TestFilePickerHelpStaysAtBottom(t *testing.T) {
+	picker := NewFilePicker()
+	picker.Update(picker.open(t.TempDir())())
+	const height = 10
+	lines := strings.Split(ansi.Strip(picker.View(60, height)), "\n")
+	if len(lines) != height || lines[height-1] != "↑↓ browse • enter open/select • tab path • esc command" {
+		t.Fatalf("expected browse help at the bottom: %q", lines)
+	}
+	if strings.TrimSpace(lines[height-2]) != "" {
+		t.Fatal("expected space between the short directory list and the help line")
+	}
+	picker.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	lines = strings.Split(ansi.Strip(picker.View(60, height)), "\n")
+	if len(lines) != height || lines[height-1] != "enter jump/select • tab list • esc list" {
+		t.Fatalf("expected path editing help at the bottom: %q", lines)
+	}
+}

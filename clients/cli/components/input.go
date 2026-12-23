@@ -1,10 +1,12 @@
 package components
 
 import (
+	"airlink/clients/cli/theme"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -79,7 +81,7 @@ func (i *Input) Blur() {
 }
 
 func NewInput(options *InputOptions) *Input {
-	ti := textinput.New()
+	ti := newTextInput()
 	ti.Placeholder = options.Placeholder
 	ti.SetVirtualCursor(options.VirtualCursor)
 
@@ -88,4 +90,18 @@ func NewInput(options *InputOptions) *Input {
 	}
 
 	return &Input{ti: ti}
+}
+
+func newTextInput() textinput.Model {
+	input := textinput.New()
+	styles := input.Styles()
+	for _, state := range []*textinput.StyleState{&styles.Focused, &styles.Blurred} {
+		state.Prompt = state.Prompt.Foreground(lipgloss.Color(theme.InputPromptColor))
+		state.Placeholder = state.Placeholder.Foreground(lipgloss.Color(theme.InputPlaceholderColor))
+		state.Suggestion = state.Suggestion.Foreground(lipgloss.Color(theme.InputSuggestionColor))
+	}
+	styles.Blurred.Text = styles.Blurred.Text.Foreground(lipgloss.Color(theme.InputBlurredTextColor))
+	styles.Cursor.Color = lipgloss.Color(theme.InputCursorColor)
+	input.SetStyles(styles)
+	return input
 }

@@ -5,7 +5,11 @@ import (
 	"airlink/clients/cli/workflows"
 	"airlink/clients/cli/workflows/transfer"
 	"airlink/internal/metadata"
+	"path/filepath"
 	"strings"
+
+	"charm.land/bubbles/v2/key"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const (
@@ -15,7 +19,8 @@ const (
 
 type TransfersState struct {
 	WorkflowId    workflows.WorkflowId
-	Missing       transfer.MissingSendField
+	Missing       transfer.MissingSendField // Displayed step; may be file selection during reselecting.
+	SelectedFile  string
 	FilePicker    *components.FilePicker
 	PeerDiscovery *components.PeerDiscovery
 }
@@ -39,14 +44,22 @@ func ViewTransfers(state *TransfersState, width, height int) string {
 		}
 		return "Send / Choose a file"
 	case transfer.MissingPeerID, transfer.MissingPeerAddr:
-		if state.PeerDiscovery != nil && height > 1 {
+		title := "Send / Choose a recipient"
+		remaining := height - 1
+		if state.SelectedFile != "" && remaining > 0 {
+			file := "File: " + components.SafeTerminalText(filepath.Base(state.SelectedFile))
+			title += "\n" + ansi.Truncate(file, width, "...")
+			remaining--
+		}
+		if state.PeerDiscovery != nil && remaining > 0 {
 			gap := 0
 			if height >= peerDiscoveryMinTitleGapHeight {
-				gap = min(peerDiscoveryTitleGap, height-2)
+				gap = min(peerDiscoveryTitleGap, remaining-1)
 			}
-			return "Send / Choose a recipient" + strings.Repeat("\n", 1+gap) + state.PeerDiscovery.View(width, height-1-gap)
+			back := key.NewBinding(key.WithKeys("backspace"), key.WithHelp("backspace", "back"))
+			return title + strings.Repeat("\n", 1+gap) + state.PeerDiscovery.View(width, remaining-gap, back)
 		}
-		return "Send / Choose a recipient"
+		return title
 	default:
 		return "Transfers"
 	}
