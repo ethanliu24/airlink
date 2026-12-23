@@ -23,15 +23,16 @@ const (
 
 type PageState struct {
 	ActiveTab Tab
+	Transfers pages.TransfersState
 }
 
 var pageTabs = []struct {
 	id    Tab
 	title string
-	view  func() string
+	view  func(*PageState) string
 }{
-	{HomeTab, "Home", pages.ViewHome},
-	{TransfersTab, "Transfers", nil},
+	{HomeTab, "Home", func(_ *PageState) string { return pages.ViewHome() }},
+	{TransfersTab, "Transfers", func(state *PageState) string { return pages.ViewTransfers(&state.Transfers) }},
 	{PeersTab, "Peers", nil},
 	{SettingsTab, "Settings", nil},
 	{HelpTab, "Help", nil},
@@ -66,7 +67,7 @@ func ViewPage(state *PageState) string {
 		if tab.id == activeTab {
 			renderedTabs = append(renderedTabs, activeStyle.Render("[ "+tab.title+" ]"))
 			if tab.view != nil {
-				content = tab.view()
+				content = tab.view(state)
 			}
 		} else {
 			renderedTabs = append(renderedTabs, tabStyle.Render(tab.title))

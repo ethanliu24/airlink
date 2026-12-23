@@ -2,8 +2,14 @@ package model
 
 import (
 	"airlink/clients/cli/commands"
+	"airlink/clients/cli/pages"
+	"airlink/clients/cli/sections"
 	"airlink/clients/cli/workflows/transfer"
+	"airlink/internal/node"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -35,6 +41,64 @@ func TestIncompleteSendWorkflowsPreserveRequests(t *testing.T) {
 	}
 }
 
+func TestInteractiveSendWorkflow(t *testing.T) {
+	const peerID = "12345678-1234-1234-1234-123456789abc"
+	const peerAddr = "127.0.0.1:9000"
+	path := filepath.Join(t.TempDir(), "photo.jpg")
+	if err := os.WriteFile(path, []byte("photo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name    string
+		request commands.TransferSendMsg
+	}{
+		{"all fields missing", commands.TransferSendMsg{}},
+		{"file supplied", commands.TransferSendMsg{AbsPath: path}},
+		{"recipient supplied", commands.TransferSendMsg{PeerId: peerID, PeerAddr: peerAddr}},
+		{"peer ID supplied", commands.TransferSendMsg{AbsPath: path, PeerId: peerID}},
+		{"peer address supplied", commands.TransferSendMsg{AbsPath: path, PeerAddr: peerAddr}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := newTestModel(80, 24, true)
+			m.node = &node.P2PNode{}
+			_, cmd := m.Update(&tt.request)
+			page := m.pageSecState.Transfers
+			if cmd != nil || page.WorkflowId == "" || m.pageSecState.ActiveTab != sections.TransfersTab {
+				t.Fatal("incomplete request should open the Transfers page")
+			}
+			if tt.request.AbsPath == "" {
+				if page.Missing != transfer.MissingFilePath || !strings.Contains(sections.ViewPage(m.pageSecState), "Choose a file") {
+					t.Fatal("expected file picker step")
+				}
+				_, cmd = m.Update(pages.FileSelectedMsg{WorkflowId: page.WorkflowId, Path: path})
+			}
+			if tt.request.PeerId == "" || tt.request.PeerAddr == "" {
+				if cmd != nil || !strings.Contains(sections.ViewPage(m.pageSecState), "Choose a recipient") {
+					t.Fatal("expected recipient picker step before sending")
+				}
+				_, cmd = m.Update(pages.PeerSelectedMsg{WorkflowId: page.WorkflowId, PeerID: peerID, PeerAddr: peerAddr})
+			}
+			if cmd == nil {
+				t.Fatal("complete request should schedule a send")
+			}
+			workflow := m.sendWorkflows[page.WorkflowId]
+			want := commands.TransferSendMsg{AbsPath: path, PeerId: peerID, PeerAddr: peerAddr}
+			if workflow.Request != want || workflow.Missing != "" || workflow.Status != transfer.SendStarting || len(m.sendWorkflows) != 1 {
+				t.Fatalf("unexpected completed request: %+v", workflow)
+			}
+			if m.pageSecState.Transfers.WorkflowId != "" {
+				t.Fatal("completed input step was not cleared")
+			}
+			result, ok := cmd().(transfer.SendResultMsg)
+			if !ok || result.WorkflowId != workflow.ID || !errors.Is(result.Err, node.ErrNodeNotStarted) {
+				t.Fatalf("send result = %+v, want send to have reached the node", result)
+			}
+		})
+	}
+}
+
 func TestSendResultsRouteToTheirWorkflows(t *testing.T) {
 	m := newTestModel(80, 24, true)
 	request := commands.TransferSendMsg{
@@ -60,18 +124,18 @@ func TestSendResultsRouteToTheirWorkflows(t *testing.T) {
 		t.Fatal("expected both requests to be preserved")
 	}
 
-	m.Update(transfer.SendResultMsg{WorkflowID: secondWorkflow.ID, ID: "engine-transfer-2"})
+	m.Update(transfer.SendResultMsg{WorkflowId: secondWorkflow.ID, ID: "engine-transfer-2"})
 	if secondWorkflow.Status != transfer.SendSending || secondWorkflow.TransferID != "engine-transfer-2" || firstWorkflow.Status != transfer.SendStarting {
 		t.Fatal("second workflow result changed the wrong state")
 	}
 	failure := errors.New("setup failed")
-	m.Update(transfer.SendResultMsg{WorkflowID: firstWorkflow.ID, Err: failure})
+	m.Update(transfer.SendResultMsg{WorkflowId: firstWorkflow.ID, Err: failure})
 	if firstWorkflow.Status != transfer.SendFailed || !errors.Is(firstWorkflow.Err, failure) {
 		t.Fatalf("first workflow = %+v, want failed workflow", firstWorkflow)
 	}
 
-	m.Update(transfer.SendResultMsg{WorkflowID: firstWorkflow.ID, ID: "stale-result"})
-	m.Update(transfer.SendResultMsg{WorkflowID: "unknown", ID: "unknown-result"})
+	m.Update(transfer.SendResultMsg{WorkflowId: firstWorkflow.ID, ID: "stale-result"})
+	m.Update(transfer.SendResultMsg{WorkflowId: "unknown", ID: "unknown-result"})
 	if len(m.sendWorkflows) != 2 || firstWorkflow.Status != transfer.SendFailed || secondWorkflow.Status != transfer.SendSending {
 		t.Fatal("stale or unknown result changed workflow state")
 	}

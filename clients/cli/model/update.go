@@ -2,6 +2,7 @@ package model
 
 import (
 	"airlink/clients/cli/commands"
+	"airlink/clients/cli/pages"
 	"airlink/clients/cli/sections"
 	"airlink/clients/cli/workflows/transfer"
 
@@ -46,6 +47,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg != nil {
 			return m, m.startSendWorkflow(*msg)
 		}
+	case pages.FileSelectedMsg:
+		return m, m.handleFileSelected(msg)
+	case pages.PeerSelectedMsg:
+		return m, m.handlePeerSelected(msg)
 	case transfer.SendResultMsg:
 		m.handleSendResult(msg)
 	case tea.WindowSizeMsg:

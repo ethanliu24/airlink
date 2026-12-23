@@ -2,39 +2,88 @@ package model
 
 import (
 	"airlink/clients/cli/commands"
+	"airlink/clients/cli/pages"
+	"airlink/clients/cli/sections"
+	"airlink/clients/cli/workflows"
 	"airlink/clients/cli/workflows/transfer"
 
-	"charm.land/bubbletea/v2"
-	"github.com/google/uuid"
+	tea "charm.land/bubbletea/v2"
 )
 
 func (m *Model) startSendWorkflow(request commands.TransferSendMsg) tea.Cmd {
 	workflow := &transfer.SendWorkflow{
-		ID:      uuid.NewString(),
+		ID:      workflows.NewWorkflowId(),
 		Request: request,
 		Status:  transfer.SendDraft,
-		Missing: transfer.NextMissingSendField(request),
 	}
+
 	if m.sendWorkflows == nil {
-		m.sendWorkflows = make(map[string]*transfer.SendWorkflow)
+		m.sendWorkflows = make(map[workflows.WorkflowId]*transfer.SendWorkflow)
 	}
+	
 	m.sendWorkflows[workflow.ID] = workflow
+	return m.advanceSendWorkflow(workflow)
+}
+
+func (m *Model) advanceSendWorkflow(workflow *transfer.SendWorkflow) tea.Cmd {
+	workflow.Missing = transfer.NextMissingSendField(workflow.Request)
 	if workflow.Missing != "" {
-		// TODO expose drafts and prompt for the missing field.
+		m.pageSecState.ActiveTab = sections.TransfersTab
+		m.pageSecState.Transfers = pages.TransfersState{
+			WorkflowId: workflow.ID,
+			Missing:    workflow.Missing,
+		}
 		return nil
 	}
 
+	if m.pageSecState.Transfers.WorkflowId == workflow.ID {
+		m.pageSecState.Transfers = pages.TransfersState{}
+	}
+
 	workflow.Status = transfer.SendStarting
-	workflowID := workflow.ID
+	WorkflowId := workflow.ID
+	request := workflow.Request
 	n := m.node
+
 	return func() tea.Msg {
 		id, err := transfer.Send(n, request)
-		return transfer.SendResultMsg{WorkflowID: workflowID, ID: id, Err: err}
+		return transfer.SendResultMsg{WorkflowId: WorkflowId, ID: id, Err: err}
 	}
 }
 
+func (m *Model) handleFileSelected(msg pages.FileSelectedMsg) tea.Cmd {
+	workflow, ok := m.sendWorkflows[msg.WorkflowId]
+	if !ok || m.pageSecState.Transfers.WorkflowId != msg.WorkflowId || workflow.Status != transfer.SendDraft || workflow.Missing != transfer.MissingFilePath || msg.Path == "" {
+		return nil
+	}
+
+	workflow.Request.AbsPath = msg.Path
+	return m.advanceSendWorkflow(workflow)
+}
+
+func (m *Model) handlePeerSelected(msg pages.PeerSelectedMsg) tea.Cmd {
+	workflow, ok := m.sendWorkflows[msg.WorkflowId]
+	if !ok || m.pageSecState.Transfers.WorkflowId != msg.WorkflowId || workflow.Status != transfer.SendDraft || msg.PeerID == "" || msg.PeerAddr == "" {
+		return nil
+	}
+
+	if workflow.Missing != transfer.MissingPeerID && workflow.Missing != transfer.MissingPeerAddr {
+		return nil
+	}
+
+	// The recipient page must respect any peer field supplied in the command.
+	if (workflow.Request.PeerId != "" && workflow.Request.PeerId != msg.PeerID) ||
+		(workflow.Request.PeerAddr != "" && workflow.Request.PeerAddr != msg.PeerAddr) {
+		return nil
+	}
+
+	workflow.Request.PeerId = msg.PeerID
+	workflow.Request.PeerAddr = msg.PeerAddr
+	return m.advanceSendWorkflow(workflow)
+}
+
 func (m *Model) handleSendResult(msg transfer.SendResultMsg) {
-	workflow, ok := m.sendWorkflows[msg.WorkflowID]
+	workflow, ok := m.sendWorkflows[msg.WorkflowId]
 	if !ok || workflow.Status != transfer.SendStarting {
 		return
 	}

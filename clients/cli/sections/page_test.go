@@ -2,6 +2,7 @@ package sections
 
 import (
 	"airlink/clients/cli/pages"
+	"airlink/clients/cli/workflows/transfer"
 	"strings"
 	"testing"
 
@@ -44,6 +45,8 @@ func TestViewPageContent(t *testing.T) {
 			want := ""
 			if tab == "" || tab == HomeTab {
 				want = ansi.Strip(pages.ViewHome())
+			} else if tab == TransfersTab {
+				want = "Transfers"
 			}
 			if got := strings.TrimSpace(content); got != want {
 				t.Errorf("page content = %q, want %q", got, want)
@@ -107,5 +110,24 @@ func TestPageStateMoveTab(t *testing.T) {
 				t.Errorf("active tab = %q, want %q", state.ActiveTab, tt.want)
 			}
 		})
+	}
+}
+
+func TestPageTabNavigationPreservesTransferStep(t *testing.T) {
+	state := &PageState{
+		ActiveTab: TransfersTab,
+		Transfers: pages.TransfersState{
+			WorkflowId: "pending-send",
+			Missing:    transfer.MissingFilePath,
+		},
+	}
+	want := state.Transfers
+	state.MoveTab(1)
+	if state.ActiveTab != PeersTab || strings.Contains(ViewPage(state), "Choose a file") {
+		t.Fatal("switching away did not open the peers tab")
+	}
+	state.MoveTab(-1)
+	if state.ActiveTab != TransfersTab || state.Transfers != want || !strings.Contains(ViewPage(state), "Choose a file") {
+		t.Fatal("returning to Transfers did not restore the pending send step")
 	}
 }

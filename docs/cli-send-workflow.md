@@ -58,7 +58,7 @@ The model can own a map of workflow IDs to workflow state and one active workflo
 
 ```go
 sendWorkflows    map[string]*SendWorkflow
-activeWorkflowID string
+activeWorkflowId string
 ```
 
 Keep these drafts in memory initially. The transfers section can provide a list of drafts and active transfers with actions to resume or discard drafts.
@@ -107,12 +107,12 @@ Include the workflow ID in each message associated with an existing request. For
 
 ```go
 type FileSelectedMsg struct {
-    WorkflowID string
+    WorkflowId string
     Path       string
 }
 
 type SendResultMsg struct {
-    WorkflowID string
+    WorkflowId string
     ID         engineTransfer.TransferId
     Err        error
 }
