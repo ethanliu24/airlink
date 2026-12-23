@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/table"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -74,7 +75,15 @@ func (p *PeerDiscovery) SetPeers(records []discovery.PeerRecord) {
 	rows := make([]table.Row, 0, len(peers))
 	index := 0
 	for i, peer := range peers {
-		rows = append(rows, table.Row{safeTerminalText(peer.Name), safeTerminalText(peer.Address.String()), safeTerminalText(peer.Id)})
+		rows = append(
+			rows,
+			table.Row{
+				SafeTerminalText(peer.Name),
+				SafeTerminalText(peer.Address.String()),
+				SafeTerminalText(peer.Id),
+			},
+		)
+
 		if peer.Id == selected {
 			index = i
 		}
@@ -100,20 +109,20 @@ func (p *PeerDiscovery) Update(msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (p *PeerDiscovery) View(width, height int) string {
+func (p *PeerDiscovery) View(width, height int, extraHelp ...key.Binding) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
 
-	status := fmt.Sprintf("%d peers detected · Scanning…", len(p.peers))
+	status := fmt.Sprintf("%d peers detected • Scanning...", len(p.peers))
 	if len(p.peers) == 1 {
-		status = "1 peer detected · Scanning…"
+		status = "1 peer detected • Scanning..."
 	}
 	if len(p.peers) == 0 {
-		status = "No matching peers yet · Scanning…"
+		status = "No matching peers yet • Scanning..."
 	}
 	if height == 1 {
-		return ansi.Truncate(status, width, "…")
+		return ansi.Truncate(status, width, "...")
 	}
 
 	// Give each column room on both sides, with compact padding on narrow pages.
@@ -126,7 +135,7 @@ func (p *PeerDiscovery) View(width, height int) string {
 	deviceWidth := max(len("DEVICE"), available/3)
 	for _, peer := range p.peers {
 		addressWidth = max(addressWidth, ansi.StringWidth(peer.Address.String()))
-		deviceWidth = max(deviceWidth, ansi.StringWidth(safeTerminalText(peer.Name)))
+		deviceWidth = max(deviceWidth, ansi.StringWidth(SafeTerminalText(peer.Name)))
 	}
 	addressWidth = min(addressWidth, max(0, available-6-7))
 	deviceWidth = min(deviceWidth, max(0, available-addressWidth-7))
@@ -188,10 +197,16 @@ func (p *PeerDiscovery) View(width, height int) string {
 	}
 	lines = append(lines, status)
 	if footerHeight == 2 {
-		lines = append(lines, "↑↓ Select  Enter send  Esc command")
+		bindings := []key.Binding{
+			key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "select")),
+			key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "send")),
+		}
+		bindings = append(bindings, extraHelp...)
+		bindings = append(bindings, key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "command")))
+		lines = append(lines, ViewHelp(width, bindings...))
 	}
 	for i, line := range lines {
-		lines[i] = ansi.Truncate(line, width, "…")
+		lines[i] = ansi.Truncate(line, width, "...")
 	}
 	return strings.Join(lines[:min(height, len(lines))], "\n")
 }

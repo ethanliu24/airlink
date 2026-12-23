@@ -29,23 +29,7 @@ func (m *Model) startSendWorkflow(request commands.TransferSendMsg) tea.Cmd {
 func (m *Model) advanceSendWorkflow(workflow *transfer.SendWorkflow) tea.Cmd {
 	workflow.Missing = transfer.NextMissingSendField(workflow.Request)
 	if workflow.Missing != "" {
-		m.pageSecState.ActiveTab = sections.TransfersTab
-		m.pageSecState.Transfers = pages.TransfersState{
-			WorkflowId: workflow.ID,
-			Missing:    workflow.Missing,
-		}
-
-		if workflow.Missing == transfer.MissingFilePath {
-			picker := components.NewFilePicker()
-			m.pageSecState.Transfers.FilePicker = picker
-			m.focusTransferPage()
-			return picker.Init()
-		}
-
-		picker := components.NewPeerDiscovery(workflow.Request.PeerId, workflow.Request.PeerAddr)
-		m.pageSecState.Transfers.PeerDiscovery = picker
-		m.focusTransferPage()
-		return m.refreshPeerDiscovery(picker)
+		return m.showSendStep(workflow, workflow.Missing)
 	}
 
 	var focusCmd tea.Cmd
@@ -68,9 +52,40 @@ func (m *Model) advanceSendWorkflow(workflow *transfer.SendWorkflow) tea.Cmd {
 	return tea.Batch(sendCmd, focusCmd)
 }
 
+func (m *Model) showSendStep(workflow *transfer.SendWorkflow, step transfer.MissingSendField) tea.Cmd {
+	m.pageSecState.ActiveTab = sections.TransfersTab
+	m.pageSecState.Transfers = pages.TransfersState{
+		WorkflowId:   workflow.ID,
+		Missing:      step,
+		SelectedFile: workflow.Request.AbsPath,
+	}
+	m.focusTransferPage()
+	if step == transfer.MissingFilePath {
+		picker := components.NewFilePicker()
+		m.pageSecState.Transfers.FilePicker = picker
+		if workflow.Request.AbsPath != "" {
+			return picker.InitAtFile(workflow.Request.AbsPath)
+		}
+		return picker.Init()
+	}
+
+	picker := components.NewPeerDiscovery(workflow.Request.PeerId, workflow.Request.PeerAddr)
+	m.pageSecState.Transfers.PeerDiscovery = picker
+	return m.refreshPeerDiscovery(picker)
+}
+
+func (m *Model) backToFilePicker() tea.Cmd {
+	page := m.pageSecState.Transfers
+	workflow, ok := m.sendWorkflows[page.WorkflowId]
+	if !ok || workflow.Status != transfer.SendDraft || page.PeerDiscovery == nil {
+		return nil
+	}
+	return m.showSendStep(workflow, transfer.MissingFilePath)
+}
+
 func (m *Model) handleFileSelected(msg pages.FileSelectedMsg) tea.Cmd {
 	workflow, ok := m.sendWorkflows[msg.WorkflowId]
-	if !ok || m.pageSecState.Transfers.WorkflowId != msg.WorkflowId || workflow.Status != transfer.SendDraft || workflow.Missing != transfer.MissingFilePath || msg.Path == "" {
+	if !ok || m.pageSecState.Transfers.WorkflowId != msg.WorkflowId || workflow.Status != transfer.SendDraft || m.pageSecState.Transfers.Missing != transfer.MissingFilePath || msg.Path == "" {
 		return nil
 	}
 
@@ -84,7 +99,7 @@ func (m *Model) handlePeerSelected(msg pages.PeerSelectedMsg) tea.Cmd {
 		return nil
 	}
 
-	if workflow.Missing != transfer.MissingPeerID && workflow.Missing != transfer.MissingPeerAddr {
+	if (workflow.Missing != transfer.MissingPeerID && workflow.Missing != transfer.MissingPeerAddr) || m.pageSecState.Transfers.Missing != workflow.Missing {
 		return nil
 	}
 

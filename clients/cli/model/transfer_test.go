@@ -16,6 +16,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestIncompleteSendWorkflowsPreserveRequests(t *testing.T) {
@@ -143,6 +144,60 @@ func TestInteractiveSendWorkflow(t *testing.T) {
 				t.Fatalf("send result = %+v, want send to have reached the node", result)
 			}
 		})
+	}
+}
+
+func TestSendWorkflowReselectsFile(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "first.txt")
+	second := filepath.Join(dir, "second.txt")
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, []byte("file"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const peerID = "12345678-1234-1234-1234-123456789abc"
+	m := newTestModel(80, 24, true)
+	m.peerSnapshot = func() []discovery.PeerRecord {
+		return []discovery.PeerRecord{{Peer: discovery.Peer{Id: peerID, Name: "Desktop", Address: &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 9000}}}}
+	}
+	m.Update(&commands.TransferSendMsg{AbsPath: first, PeerId: peerID})
+	page := m.pageSecState.Transfers
+	if page.PeerDiscovery == nil || page.SelectedFile != first || !strings.Contains(sections.ViewPage(m.pageSecState, 58, 15), "File: first.txt") {
+		t.Fatal("recipient page did not show the selected file")
+	}
+
+	_, backCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if backCmd == nil || m.pageSecState.Transfers.FilePicker == nil || m.pageSecState.Transfers.WorkflowId != page.WorkflowId {
+		t.Fatal("back did not reopen the file picker for the same workflow")
+	}
+	workflow := m.sendWorkflows[page.WorkflowId]
+	if workflow.Request.AbsPath != first || workflow.Request.PeerId != peerID || workflow.Status != transfer.SendDraft {
+		t.Fatalf("back modified the pending request: %+v", workflow)
+	}
+	if _, cmd := m.Update(components.DiscoveredPeerSelectedMsg{Picker: page.PeerDiscovery, PeerID: peerID, PeerAddr: "127.0.0.1:9000"}); cmd != nil {
+		t.Fatal("stale peer selection started a transfer while reselecting the file")
+	}
+	_, _ = m.Update(backCmd())
+	if view := ansi.Strip(sections.ViewPage(m.pageSecState, 58, 15)); !strings.Contains(view, "> first.txt") {
+		t.Fatalf("file picker should highlight the previously selected file: %q", view)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	_, openCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if openCmd == nil {
+		t.Fatal("expected file open command")
+	}
+	_, selectionCmd := m.Update(openCmd())
+	if selectionCmd == nil {
+		t.Fatal("expected file selection command")
+	}
+	m.Update(selectionCmd())
+	updated := m.pageSecState.Transfers
+	if updated.WorkflowId != page.WorkflowId || updated.PeerDiscovery == nil || updated.SelectedFile != second || workflow.Request.AbsPath != second || workflow.Request.PeerId != peerID || len(m.sendWorkflows) != 1 {
+		t.Fatalf("unexpected workflow after reselecting: %+v, page %+v", workflow, updated)
+	}
+	if view := sections.ViewPage(m.pageSecState, 58, 15); !strings.Contains(view, "File: second.txt") || strings.Contains(view, "File: first.txt") {
+		t.Fatalf("recipient page did not update the file summary: %q", view)
 	}
 }
 

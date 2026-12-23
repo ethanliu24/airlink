@@ -117,7 +117,7 @@ func TestPeerDiscoveryFillsPage(t *testing.T) {
 			t.Fatalf("table rendered %dx%d, want 54x12", width, height)
 		}
 		lines := strings.Split(view, "\n")
-		if !strings.Contains(lines[1], "────") || !strings.Contains(lines[10], "Scanning") || !strings.Contains(lines[11], "Enter send") {
+		if !strings.Contains(lines[1], "────") || !strings.Contains(lines[10], "Scanning") || !strings.Contains(lines[11], "enter send") {
 			t.Fatalf("expected header divider and footer at the bottom: %q", view)
 		}
 	}

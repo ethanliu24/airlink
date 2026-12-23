@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -28,16 +29,17 @@ type FilePickerLoadedMsg struct {
 }
 
 type FilePicker struct {
-	directory string
-	entries   []os.DirEntry
-	selected  int
-	pathInput textinput.Model
-	loading   bool
-	err       error
+	directory        string
+	entries          []os.DirEntry
+	selected         int
+	initialSelection string
+	pathInput        textinput.Model
+	loading          bool
+	err              error
 }
 
 func NewFilePicker() *FilePicker {
-	input := textinput.New()
+	input := newTextInput()
 	input.Prompt = "Path: "
 	input.Placeholder = "Enter a file or directory"
 	input.SetVirtualCursor(true)
@@ -47,6 +49,12 @@ func NewFilePicker() *FilePicker {
 
 func (p *FilePicker) Init() tea.Cmd {
 	return p.open(".")
+}
+
+// InitAtFile opens the directory containing a file and highlights that file.
+func (p *FilePicker) InitAtFile(path string) tea.Cmd {
+	p.initialSelection = filepath.Base(path)
+	return p.open(filepath.Dir(path))
 }
 
 // open resolves a file or directory outside the Bubble Tea update loop.
@@ -109,6 +117,8 @@ func (p *FilePicker) Update(msg tea.Msg) tea.Cmd {
 		}
 		p.loading = false
 		p.err = msg.err
+		initialSelection := p.initialSelection
+		p.initialSelection = ""
 		if msg.err != nil {
 			return nil
 		}
@@ -118,6 +128,14 @@ func (p *FilePicker) Update(msg tea.Msg) tea.Cmd {
 		p.directory = msg.path
 		p.entries = msg.entries
 		p.selected = 0
+		if initialSelection != "" {
+			for i, entry := range p.entries {
+				if entry.Name() == initialSelection {
+					p.selected = i + 1
+					break
+				}
+			}
+		}
 		p.pathInput.SetValue(msg.path)
 		p.pathInput.CursorEnd()
 		p.pathInput.Blur()
@@ -192,20 +210,25 @@ func (p *FilePicker) View(width, height int) string {
 	// Recalculate the input's visible range after a resize.
 	path.SetCursor(path.Position())
 	lines := []string{path.View()}
+	contentHeight := height
+	showHelp := height >= 3
+	if showHelp {
+		contentHeight--
+	}
 
 	if p.loading {
-		lines = append(lines, "Loading…")
+		lines = append(lines, "Loading...")
 	} else {
 		if p.err != nil {
-			lines = append(lines, "! "+safeTerminalText(p.err.Error()))
+			lines = append(lines, "! "+SafeTerminalText(p.err.Error()))
 		}
-		rows := max(0, height-len(lines)-1)
+		rows := max(0, contentHeight-len(lines))
 		first := max(0, p.selected-rows+1)
 		for index := first; index <= len(p.entries) && index < first+rows; index++ {
 			name := "../"
 			if index > 0 {
 				entry := p.entries[index-1]
-				name = safeTerminalText(entry.Name())
+				name = SafeTerminalText(entry.Name())
 				if entry.IsDir() {
 					name += "/"
 				}
@@ -218,19 +241,36 @@ func (p *FilePicker) View(width, height int) string {
 			lines = append(lines, prefix+name)
 		}
 	}
-	if p.pathInput.Focused() {
-		lines = append(lines, "Enter jump/select  Tab list  Esc list")
-	} else {
-		lines = append(lines, "↑↓ Browse  Enter open/select  Tab path  Esc command")
+	if showHelp {
+		for len(lines) < contentHeight {
+			lines = append(lines, "")
+		}
+		var bindings []key.Binding
+		if p.pathInput.Focused() {
+			bindings = []key.Binding{
+				key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "jump/select")),
+				key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "list")),
+				key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "list")),
+			}
+		} else {
+			bindings = []key.Binding{
+				key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "browse")),
+				key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open/select")),
+				key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", "path")),
+				key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "command")),
+			}
+		}
+		lines = append(lines[:contentHeight], ViewHelp(width, bindings...))
 	}
 
 	for i, line := range lines {
-		lines[i] = ansi.Truncate(line, width, "…")
+		lines[i] = ansi.Truncate(line, width, "...")
 	}
 	return strings.Join(lines[:min(height, len(lines))], "\n")
 }
 
-func safeTerminalText(value string) string {
+// SafeTerminalText replaces control characters before displaying external text.
+func SafeTerminalText(value string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return '?'
