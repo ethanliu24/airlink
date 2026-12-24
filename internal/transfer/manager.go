@@ -15,11 +15,15 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/quic-go/quic-go"
 )
 
 const idGenRetryTimes = 3
+const transferHistoryLimit = 1000
+
+var errTransferHistoryIDExists = errors.New("transfer history ID already exists")
 
 type TransferStatus string
 
@@ -52,14 +56,15 @@ type Manager struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 
-	addr          net.Addr
-	senderName    string
-	openReader    file.OpenReaderFunc
-	emitAppEvent  event.EmitEventFunc
-	emitNodeEvent event.EmitEventFunc
-	peerIsTrusted CheckPeerIsTrustedFunc
-	settings      *storage.Document[documents.SettingsDocument]
-	generateID    generateIdTransferFunc
+	addr            net.Addr
+	senderName      string
+	openReader      file.OpenReaderFunc
+	emitAppEvent    event.EmitEventFunc
+	emitNodeEvent   event.EmitEventFunc
+	peerIsTrusted   CheckPeerIsTrustedFunc
+	settings        *storage.Document[documents.SettingsDocument]
+	transferHistory *storage.Document[documents.TransferHistoryDocument]
+	generateID      generateIdTransferFunc
 }
 
 func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream OpenSendStreamFunc) (metadata.TransferId, error) {
@@ -202,6 +207,13 @@ func (m *Manager) register(ctx context.Context, entry *transferEntry) (metadata.
 
 		_, used := m.transfers[id]
 		if !used {
+			if err := m.storeTransferHistory(id, entry.direction); err != nil {
+				m.mu.Unlock()
+				if errors.Is(err, errTransferHistoryIDExists) {
+					continue
+				}
+				return "", fmt.Errorf("store transfer history: %w", err)
+			}
 			entry.transfer.setId(id)
 			m.transfers[id] = entry
 			m.workers.Add(1)
@@ -213,6 +225,33 @@ func (m *Manager) register(ctx context.Context, entry *transferEntry) (metadata.
 	}
 
 	return "", fmt.Errorf("manager receive transfer id generation max retries reached - impossible!")
+}
+
+func (m *Manager) storeTransferHistory(id metadata.TransferId, direction metadata.TransferDirection) error {
+	if m.transferHistory == nil {
+		return nil
+	}
+
+	record := documents.TransferHistoryEntry{
+		TransferId: id,
+		Direction:  direction,
+		StartedAt:  time.Now().UTC(),
+	}
+
+	return m.transferHistory.Update(func(history *documents.TransferHistoryDocument) error {
+		for _, entry := range history.Entries {
+			if entry.TransferId == id {
+				return errTransferHistoryIDExists
+			}
+		}
+
+		if excess := len(history.Entries) + 1 - transferHistoryLimit; excess > 0 {
+			history.Entries = history.Entries[excess:]
+		}
+
+		history.Entries = append(history.Entries, record)
+		return nil
+	})
 }
 
 func (m *Manager) updateTransferStatus(id metadata.TransferId, status TransferStatus) {
@@ -464,22 +503,24 @@ func NewManager(
 	emitNodeEvent event.EmitEventFunc,
 	peerIsTrusted CheckPeerIsTrustedFunc,
 	settings *storage.Document[documents.SettingsDocument],
+	transferHistory *storage.Document[documents.TransferHistoryDocument],
 	ctx context.Context,
 	cancel context.CancelFunc,
 	logger *slog.Logger,
 ) *Manager {
 	return &Manager{
-		logger:        logging.Component(logger, "transfer"),
-		transfers:     make(map[metadata.TransferId]*transferEntry),
-		ctx:           ctx,
-		cancel:        cancel,
-		addr:          addr,
-		senderName:    senderName,
-		openReader:    openReader,
-		emitAppEvent:  emitAppEvent,
-		emitNodeEvent: emitNodeEvent,
-		peerIsTrusted: peerIsTrusted,
-		settings:      settings,
-		generateID:    generateTransferId,
+		logger:          logging.Component(logger, "transfer"),
+		transfers:       make(map[metadata.TransferId]*transferEntry),
+		ctx:             ctx,
+		cancel:          cancel,
+		addr:            addr,
+		senderName:      senderName,
+		openReader:      openReader,
+		emitAppEvent:    emitAppEvent,
+		emitNodeEvent:   emitNodeEvent,
+		peerIsTrusted:   peerIsTrusted,
+		settings:        settings,
+		transferHistory: transferHistory,
+		generateID:      generateTransferId,
 	}
 }

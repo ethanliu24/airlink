@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -72,6 +73,34 @@ func assertTransferStatusSequence(t *testing.T, events []event.Event, id metadat
 	return other
 }
 
+func TestManagerRegisterCapsTransferHistory(t *testing.T) {
+	t.Parallel()
+
+	history, err := documents.OpenTransferHistoryDocument(t.TempDir())
+	require.NoError(t, err)
+	existing := make([]documents.TransferHistoryEntry, transferHistoryLimit)
+	for i := range existing {
+		existing[i].TransferId = fmt.Sprintf("previous-%d", i)
+	}
+	require.NoError(t, history.Write(&documents.TransferHistoryDocument{Entries: existing}))
+
+	ctx := context.Background()
+	manager := &Manager{
+		ctx:             ctx,
+		transfers:       make(map[metadata.TransferId]*transferEntry),
+		transferHistory: history,
+		generateID:      func() (metadata.TransferId, error) { return "new-transfer", nil },
+	}
+	id, err := manager.register(ctx, &transferEntry{transfer: &send{}, direction: metadata.TransferSend})
+	require.NoError(t, err)
+
+	stored, err := history.Read()
+	require.NoError(t, err)
+	require.Len(t, stored.Entries, transferHistoryLimit)
+	require.Equal(t, existing[1:], stored.Entries[:transferHistoryLimit-1])
+	require.Equal(t, id, stored.Entries[transferHistoryLimit-1].TransferId)
+}
+
 func TestManagerRegister(t *testing.T) {
 	t.Parallel()
 
@@ -94,6 +123,12 @@ func TestManagerRegister(t *testing.T) {
 			name:          "retry after ID collision",
 			existingIDs:   []string{"existing-id"},
 			generatedIDs:  []string{"existing-id", "new-id"},
+			expectedID:    "new-id",
+			expectedCalls: 2,
+		},
+		{
+			name:          "retry after persisted ID collision",
+			generatedIDs:  []string{"completed-id", "new-id"},
 			expectedID:    "new-id",
 			expectedCalls: 2,
 		},
@@ -131,10 +166,15 @@ func TestManagerRegister(t *testing.T) {
 			}
 
 			calls := 0
+			history, err := documents.OpenTransferHistoryDocument(t.TempDir())
+			require.NoError(t, err)
+			prior := documents.TransferHistoryEntry{TransferId: "completed-id", Outcome: metadata.TransferSucceeded}
+			require.NoError(t, history.Write(&documents.TransferHistoryDocument{Entries: []documents.TransferHistoryEntry{prior}}))
 
 			manager := &Manager{
-				transfers: existing,
-				ctx:       context.Background(),
+				transfers:       existing,
+				transferHistory: history,
+				ctx:             context.Background(),
 				generateID: func() (string, error) {
 					calls++
 
@@ -150,13 +190,17 @@ func TestManagerRegister(t *testing.T) {
 				},
 			}
 
-			id, err := manager.register(context.Background(), &transferEntry{transfer: transferUnderTest, status: PendingStatus, direction: metadata.TransferSend})
+			entry := &transferEntry{transfer: transferUnderTest, status: PendingStatus, direction: metadata.TransferSend}
+			id, err := manager.register(context.Background(), entry)
 
 			assert.Equal(t, tt.expectedCalls, calls)
+			stored, readErr := history.Read()
+			require.NoError(t, readErr)
 
 			if tt.expectedErr != nil {
 				require.Error(t, err)
 				assert.Empty(t, id)
+				assert.Equal(t, []documents.TransferHistoryEntry{prior}, stored.Entries)
 
 				if tt.name == "ID generation error" {
 					assert.ErrorIs(t, err, tt.generateErr)
@@ -176,6 +220,13 @@ func TestManagerRegister(t *testing.T) {
 
 			assert.True(t, exists)
 			assert.Equal(t, transferUnderTest, registeredTransfer.transfer)
+			require.Len(t, stored.Entries, 2)
+			assert.Equal(t, prior, stored.Entries[0])
+			record := stored.Entries[1]
+			assert.Equal(t, id, record.TransferId)
+			assert.Equal(t, metadata.TransferSend, record.Direction)
+			assert.False(t, record.StartedAt.IsZero())
+			assert.True(t, record.FinishedAt.IsZero())
 			assert.Equal(t, PendingStatus, registeredTransfer.status)
 		})
 	}
@@ -832,6 +883,7 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 				},
 				nil,
 				testManagerSettings(t),
+				nil,
 				ctx,
 				cancel,
 				nil,
@@ -956,6 +1008,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 					return tc.trusted, nil
 				},
 				settings,
+				nil,
 				ctx,
 				cancel,
 				nil,
@@ -1138,6 +1191,7 @@ func TestNewManager(t *testing.T) {
 		func(event.Event) error { return nil },
 		nil,
 		testManagerSettings(t),
+		nil,
 		ctx,
 		cancel,
 		nil,
@@ -1168,6 +1222,7 @@ func TestManagerCleanUp(t *testing.T) {
 		func(event.Event) error { return nil },
 		nil,
 		testManagerSettings(t),
+		nil,
 		ctx,
 		cancel,
 		nil,
