@@ -47,14 +47,14 @@ func waitForManagerChannel(
 	}
 }
 
-func assertSendStatus(t *testing.T, e event.Event, id TransferId, status TransferStatus) {
+func assertSendStatus(t *testing.T, e event.Event, id metadata.TransferId, status TransferStatus) {
 	t.Helper()
 	require.Equal(t, TransferStatusChangedEvtName, e.Name())
 	require.Equal(t, &TransferStatusChangedPayload{TransferId: id, Direction: TransferSend, Status: status}, e.Payload())
 }
 
 // Return the other app events so existing progress assertions still check all progress reports.
-func assertTransferStatusSequence(t *testing.T, events []event.Event, id TransferId, direction TransferDirection, expected ...TransferStatus) []event.Event {
+func assertTransferStatusSequence(t *testing.T, events []event.Event, id metadata.TransferId, direction TransferDirection, expected ...TransferStatus) []event.Event {
 	t.Helper()
 	var statuses []TransferStatus
 	var other []event.Event
@@ -124,7 +124,7 @@ func TestManagerRegister(t *testing.T) {
 
 			var transferUnderTest = &send{}
 
-			existing := make(map[TransferId]*transferEntry)
+			existing := make(map[metadata.TransferId]*transferEntry)
 
 			for _, id := range tt.existingIDs {
 				existing[id] = &transferEntry{}
@@ -186,7 +186,7 @@ func TestManagerRegister(t *testing.T) {
 	} {
 		t.Run("sets transfer id after registration", func(t *testing.T) {
 			manager := &Manager{
-				transfers: make(map[TransferId]*transferEntry),
+				transfers: make(map[metadata.TransferId]*transferEntry),
 				ctx:       context.Background(),
 				generateID: func() (string, error) {
 					return "test", nil
@@ -205,7 +205,7 @@ func TestManagerRegister(t *testing.T) {
 	}
 }
 
-func sendTestStream(m *Manager, ctx context.Context, stream TransferStream, filename string, complete func(error)) (TransferId, error) {
+func sendTestStream(m *Manager, ctx context.Context, stream TransferStream, filename string, complete func(error)) (metadata.TransferId, error) {
 	request := SendRequest{FilePath: filename, PeerAddr: testAddr().(*net.UDPAddr), PeerId: "test-peer"}
 	return m.Send(ctx, request, func(context.Context, SendRequest) (TransferStream, func(error), error) {
 		return stream, complete, nil
@@ -271,7 +271,7 @@ func TestManagerSend(t *testing.T) {
 		nodeEvents := make(chan event.Event, 2)
 		var progressEvents []event.Event
 		manager := &Manager{
-			transfers:  make(map[TransferId]*transferEntry),
+			transfers:  make(map[metadata.TransferId]*transferEntry),
 			ctx:        context.Background(),
 			addr:       testAddr(),
 			senderName: "Kitchen PC",
@@ -366,7 +366,7 @@ func TestManagerSend(t *testing.T) {
 		var generateIDCalls atomic.Int32
 
 		manager := &Manager{
-			transfers: make(map[TransferId]*transferEntry),
+			transfers: make(map[metadata.TransferId]*transferEntry),
 			ctx:       context.Background(),
 			openReader: func(string) (file.Reader, error) {
 				return nil, expectedErr
@@ -434,7 +434,7 @@ func TestManagerSend(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: make(map[TransferId]*transferEntry),
+			transfers: make(map[metadata.TransferId]*transferEntry),
 			ctx:       context.Background(),
 			openReader: func(string) (file.Reader, error) {
 				return reader, nil
@@ -483,7 +483,7 @@ func TestManagerSend(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: make(map[TransferId]*transferEntry),
+			transfers: make(map[metadata.TransferId]*transferEntry),
 			ctx:       context.Background(),
 			openReader: func(string) (file.Reader, error) {
 				cancel()
@@ -551,7 +551,7 @@ func TestManagerReceive(t *testing.T) {
 			}
 
 			manager := &Manager{
-				transfers:     make(map[TransferId]*transferEntry),
+				transfers:     make(map[metadata.TransferId]*transferEntry),
 				ctx:           context.Background(),
 				peerIsTrusted: untrusted,
 				settings:      testManagerSettings(t),
@@ -571,7 +571,7 @@ func TestManagerReceive(t *testing.T) {
 			gotID, err := manager.Receive(stream, nil)
 
 			require.NoError(t, err)
-			assert.Equal(t, TransferId(id), gotID)
+			assert.Equal(t, metadata.TransferId(id), gotID)
 
 			waitForManagerChannel(t, readStarted, "transfer read")
 			waitForManagerChannel(t, streamClosed, "stream")
@@ -627,7 +627,7 @@ func TestManagerReceive(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers:     make(map[TransferId]*transferEntry),
+			transfers:     make(map[metadata.TransferId]*transferEntry),
 			ctx:           context.Background(),
 			peerIsTrusted: untrusted,
 			settings:      testManagerSettings(t),
@@ -742,7 +742,7 @@ func TestManagerCancelSend(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			manager := &Manager{
-				transfers: make(map[TransferId]*transferEntry),
+				transfers: make(map[metadata.TransferId]*transferEntry),
 				ctx:       ctx,
 				addr:      testAddr(),
 				openReader: func(string) (file.Reader, error) {
@@ -1189,7 +1189,7 @@ func TestGetTransfer(t *testing.T) {
 
 	t.Run("transfer exists", func(t *testing.T) {
 		id := "test"
-		transfers := make(map[TransferId]*transferEntry)
+		transfers := make(map[metadata.TransferId]*transferEntry)
 
 		transfers[id] = &transferEntry{transfer: &send{id: id}}
 
@@ -1202,7 +1202,7 @@ func TestGetTransfer(t *testing.T) {
 
 	t.Run("transfer does not exist", func(t *testing.T) {
 		id := "test"
-		transfers := make(map[TransferId]*transferEntry)
+		transfers := make(map[metadata.TransferId]*transferEntry)
 
 		transfers[id] = &transferEntry{transfer: &send{id: id}}
 
@@ -1217,7 +1217,7 @@ func TestGetTransfer(t *testing.T) {
 func TestSubmitTransferAcceptDecision(t *testing.T) {
 	t.Parallel()
 
-	const id = TransferId("transfer-123")
+	const id = metadata.TransferId("transfer-123")
 
 	t.Run("submits acceptance decision", func(t *testing.T) {
 		t.Parallel()
@@ -1227,7 +1227,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[TransferId]*transferEntry{
+			transfers: map[metadata.TransferId]*transferEntry{
 				id: {transfer: receiveTransfer},
 			},
 		}
@@ -1253,7 +1253,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[TransferId]*transferEntry{
+			transfers: map[metadata.TransferId]*transferEntry{
 				id: {transfer: receiveTransfer},
 			},
 		}
@@ -1272,7 +1272,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		t.Parallel()
 
 		manager := &Manager{
-			transfers: make(map[TransferId]*transferEntry),
+			transfers: make(map[metadata.TransferId]*transferEntry),
 		}
 
 		err := manager.SubmitTransferAcceptDecision(id, TransferAccept)
@@ -1285,7 +1285,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		t.Parallel()
 
 		manager := &Manager{
-			transfers: map[TransferId]*transferEntry{
+			transfers: map[metadata.TransferId]*transferEntry{
 				id: {transfer: &send{}},
 			},
 		}
@@ -1304,7 +1304,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[TransferId]*transferEntry{
+			transfers: map[metadata.TransferId]*transferEntry{
 				id: {transfer: receiveTransfer},
 			},
 		}
@@ -1324,7 +1324,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 		receiveTransfer := &receive{
 			acceptTransferDecision: make(chan TransferAcceptDecision, 1),
 		}
-		manager := &Manager{transfers: map[TransferId]*transferEntry{id: {transfer: receiveTransfer}}}
+		manager := &Manager{transfers: map[metadata.TransferId]*transferEntry{id: {transfer: receiveTransfer}}}
 
 		for _, invalid := range []TransferAcceptDecision{-1, TransferAcceptAndTrust + 1} {
 			require.ErrorContains(t, manager.SubmitTransferAcceptDecision(id, invalid), "invalid transfer acceptance decision")
@@ -1343,7 +1343,7 @@ func TestSubmitTransferAcceptDecision(t *testing.T) {
 func TestSubmitDownloadDestination(t *testing.T) {
 	t.Parallel()
 
-	const id = TransferId("transfer-123")
+	const id = metadata.TransferId("transfer-123")
 
 	t.Run("submits absolute destination", func(t *testing.T) {
 		t.Parallel()
@@ -1353,7 +1353,7 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[TransferId]*transferEntry{
+			transfers: map[metadata.TransferId]*transferEntry{
 				id: {transfer: receiveTransfer},
 			},
 		}
@@ -1378,7 +1378,7 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[TransferId]*transferEntry{
+			transfers: map[metadata.TransferId]*transferEntry{
 				id: {transfer: receiveTransfer},
 			},
 		}
@@ -1398,7 +1398,7 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[TransferId]*transferEntry{
+			transfers: map[metadata.TransferId]*transferEntry{
 				id: {transfer: receiveTransfer},
 			},
 		}
@@ -1414,7 +1414,7 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		t.Parallel()
 
 		manager := &Manager{
-			transfers: make(map[TransferId]*transferEntry),
+			transfers: make(map[metadata.TransferId]*transferEntry),
 		}
 
 		err := manager.SubmitDownloadDestination(id, filepath.Join(t.TempDir(), "hello.txt"))
@@ -1427,7 +1427,7 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		t.Parallel()
 
 		manager := &Manager{
-			transfers: map[TransferId]*transferEntry{
+			transfers: map[metadata.TransferId]*transferEntry{
 				id: {transfer: &send{}},
 			},
 		}
@@ -1449,7 +1449,7 @@ func TestSubmitDownloadDestination(t *testing.T) {
 		}
 
 		manager := &Manager{
-			transfers: map[TransferId]*transferEntry{
+			transfers: map[metadata.TransferId]*transferEntry{
 				id: {transfer: receiveTransfer},
 			},
 		}
@@ -1488,7 +1488,7 @@ func TestManagerSendRequestsMissingInputs(t *testing.T) {
 			appEvents := make(chan event.Event, 8)
 			nodeEvents := make(chan event.Event, 1)
 			m := &Manager{
-				transfers: make(map[TransferId]*transferEntry), ctx: ctx, cancel: cancel,
+				transfers: make(map[metadata.TransferId]*transferEntry), ctx: ctx, cancel: cancel,
 				generateID: generateTransferId, addr: testAddr(), senderName: "Sender",
 				openReader:    func(string) (file.Reader, error) { return newMockReader("hello") },
 				emitAppEvent:  func(e event.Event) error { appEvents <- e; return nil },
@@ -1561,7 +1561,7 @@ func TestManagerCancelSendAwaitingInput(t *testing.T) {
 	appEvents := make(chan event.Event, 4)
 	nodeEvents := make(chan event.Event, 2)
 	m := &Manager{
-		transfers: make(map[TransferId]*transferEntry), ctx: ctx, cancel: cancel,
+		transfers: make(map[metadata.TransferId]*transferEntry), ctx: ctx, cancel: cancel,
 		generateID:    generateTransferId,
 		emitAppEvent:  func(e event.Event) error { appEvents <- e; return nil },
 		emitNodeEvent: func(e event.Event) error { nodeEvents <- e; return nil },
@@ -1619,7 +1619,7 @@ func TestManagerSendSetupFailure(t *testing.T) {
 			closed := make(chan struct{}, 1)
 			completed := make(chan error, 1)
 			m := &Manager{
-				transfers: make(map[TransferId]*transferEntry), ctx: ctx, cancel: cancel,
+				transfers: make(map[metadata.TransferId]*transferEntry), ctx: ctx, cancel: cancel,
 				generateID: generateTransferId, addr: testAddr(), senderName: testSenderName,
 				openReader: func(string) (file.Reader, error) { return nil, failure },
 				emitAppEvent: func(e event.Event) error {
@@ -1709,7 +1709,7 @@ func TestSendSubmitInput(t *testing.T) {
 	s, err := newSendTransfer(ctx, cancel, ctx, SendRequest{}, nil, nil, nil, nil, testAddr(), testSenderName)
 	require.NoError(t, err)
 	s.setId("test-send")
-	m := &Manager{transfers: map[TransferId]*transferEntry{s.id: {transfer: s}, "receive": {transfer: &receive{}}, "legacy": {transfer: &send{}}}}
+	m := &Manager{transfers: map[metadata.TransferId]*transferEntry{s.id: {transfer: s}, "receive": {transfer: &receive{}}, "legacy": {transfer: &send{}}}}
 	for _, id := range []string{"unknown", "receive", "legacy"} {
 		require.Error(t, m.SubmitSendFilePath(id, "file.txt"))
 	}
@@ -1757,7 +1757,7 @@ func TestManagerSelectPeerAndReselectFile(t *testing.T) {
 			requests := make(chan SendRequest, 1)
 			failure := errors.New("connection failed")
 			m := &Manager{
-				transfers: make(map[TransferId]*transferEntry), ctx: ctx, cancel: cancel,
+				transfers: make(map[metadata.TransferId]*transferEntry), ctx: ctx, cancel: cancel,
 				generateID:    generateTransferId,
 				emitAppEvent:  func(e event.Event) error { appEvents <- e; return nil },
 				emitNodeEvent: func(e event.Event) error { nodeEvents <- e; return nil },
@@ -1814,7 +1814,7 @@ func TestManagerSelectPeerAndReselectFile(t *testing.T) {
 func TestManagerUpdateTransferStatus(t *testing.T) {
 	const id = "send"
 	entry := &transferEntry{transfer: &send{}, direction: TransferSend, status: DraftStatus}
-	m := &Manager{transfers: map[TransferId]*transferEntry{
+	m := &Manager{transfers: map[metadata.TransferId]*transferEntry{
 		id: entry,
 	}}
 	var emitted []event.Event
@@ -1848,7 +1848,7 @@ func TestManagerSendContinuesWhenStatusDeliveryFails(t *testing.T) {
 	var events []event.Event
 	nodeEvents := make(chan event.Event, 1)
 	m := &Manager{
-		transfers: make(map[TransferId]*transferEntry), ctx: ctx, cancel: cancel,
+		transfers: make(map[metadata.TransferId]*transferEntry), ctx: ctx, cancel: cancel,
 		generateID: generateTransferId, addr: testAddr(), senderName: testSenderName,
 		openReader: func(string) (file.Reader, error) { return newMockReader("hello") },
 		emitAppEvent: func(e event.Event) error {

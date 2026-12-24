@@ -1516,7 +1516,7 @@ func TestNewSendTransfer(t *testing.T) {
 			require.Equal(t, ctx, gotCtx)
 			require.Equal(t, request, got)
 			return stream, func(err error) { completed = append(completed, err) }, nil
-		}, func(event.Event) error { t.Fatal("unexpected request event"); return nil }, func(TransferId, TransferStatus) {
+		}, func(event.Event) error { t.Fatal("unexpected request event"); return nil }, func(metadata.TransferId, TransferStatus) {
 			t.Fatal("send published a status before registration")
 		}, testAddr(), testSenderName)
 		require.NoError(t, err)
@@ -1621,7 +1621,7 @@ func TestSendCollectInputs(t *testing.T) {
 					t.Fatalf("unexpected event %s", e.Name())
 					return nil
 				}
-			}, func(id TransferId, status TransferStatus) {
+			}, func(id metadata.TransferId, status TransferStatus) {
 				require.Equal(t, "test-send", id)
 				statuses = append(statuses, status)
 			}, testAddr(), testSenderName)

@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"context"
 	"io"
@@ -8,8 +9,6 @@ import (
 
 	"github.com/google/uuid"
 )
-
-type TransferId = string
 
 type TransferStream interface {
 	io.ReadWriteCloser
@@ -23,17 +22,17 @@ type TransferResult interface {
 }
 
 type transfer interface {
-	getId() TransferId
-	setId(TransferId)
+	getId() metadata.TransferId
+	setId(metadata.TransferId)
 	run() TransferResult
 	abortStream()
 }
 
-type ReceiveFunc func(TransferStream, *security.PeerIdentity) (TransferId, error)
+type ReceiveFunc func(TransferStream, *security.PeerIdentity) (metadata.TransferId, error)
 
 type OpenSendStreamFunc func(context.Context, SendRequest) (TransferStream, func(error), error)
 
-type SendFunc func(context.Context, SendRequest, OpenSendStreamFunc) (TransferId, error)
+type SendFunc func(context.Context, SendRequest, OpenSendStreamFunc) (metadata.TransferId, error)
 
 type CheckPeerIsTrustedFunc func(*security.PeerIdentity) (bool, error)
 
@@ -45,9 +44,9 @@ const (
 	TransferAcceptAndTrust
 )
 
-type generateIdTransferFunc func() (TransferId, error)
+type generateIdTransferFunc func() (metadata.TransferId, error)
 
-func generateTransferId() (TransferId, error) {
+func generateTransferId() (metadata.TransferId, error) {
 	uuid, err := uuid.NewV7()
 	if err != nil {
 		return "", err

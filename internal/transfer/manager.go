@@ -35,7 +35,7 @@ const (
 	TimedOutStatus  TransferStatus = TransferStatus(TransferTimedOut)
 )
 
-type updateTransferStatusFunc func(TransferId, TransferStatus)
+type updateTransferStatusFunc func(metadata.TransferId, TransferStatus)
 
 type transferEntry struct {
 	transfer  transfer
@@ -45,7 +45,7 @@ type transferEntry struct {
 
 type Manager struct {
 	logger    *slog.Logger
-	transfers map[TransferId]*transferEntry
+	transfers map[metadata.TransferId]*transferEntry
 	mu        sync.Mutex
 	workers   sync.WaitGroup
 	closing   bool
@@ -62,7 +62,7 @@ type Manager struct {
 	generateID    generateIdTransferFunc
 }
 
-func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream OpenSendStreamFunc) (TransferId, error) {
+func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream OpenSendStreamFunc) (metadata.TransferId, error) {
 	ctx, cancel := context.WithCancel(m.ctx)
 	t, err := newSendTransfer(ctx, cancel, setupCtx, request, m.openReader, openStream, m.emitAppEvent, m.updateTransferStatus, m.addr, m.senderName)
 	if err != nil {
@@ -102,7 +102,7 @@ func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream
 	return id, nil
 }
 
-func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (TransferId, error) {
+func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (metadata.TransferId, error) {
 	m.mu.Lock()
 	closing := m.closing
 	m.mu.Unlock()
@@ -173,7 +173,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (T
 	return id, nil
 }
 
-func (m *Manager) register(ctx context.Context, entry *transferEntry) (TransferId, error) {
+func (m *Manager) register(ctx context.Context, entry *transferEntry) (metadata.TransferId, error) {
 	for range idGenRetryTimes {
 		id, err := m.generateID()
 		if err != nil {
@@ -215,7 +215,7 @@ func (m *Manager) register(ctx context.Context, entry *transferEntry) (TransferI
 	return "", fmt.Errorf("manager receive transfer id generation max retries reached - impossible!")
 }
 
-func (m *Manager) updateTransferStatus(id TransferId, status TransferStatus) {
+func (m *Manager) updateTransferStatus(id metadata.TransferId, status TransferStatus) {
 	m.mu.Lock()
 	entry, ok := m.transfers[id]
 	if !ok || entry.status == status {
@@ -228,7 +228,7 @@ func (m *Manager) updateTransferStatus(id TransferId, status TransferStatus) {
 	m.emitTransferStatusChanged(id, direction, status)
 }
 
-func (m *Manager) emitTransferStatusChanged(id TransferId, direction TransferDirection, status TransferStatus) {
+func (m *Manager) emitTransferStatusChanged(id metadata.TransferId, direction TransferDirection, status TransferStatus) {
 	if m.emitAppEvent == nil {
 		return
 	}
@@ -267,7 +267,7 @@ func classifyTransferOutcome(accepted bool, err error) (TransferOutcome, string)
 	}
 }
 
-func (m *Manager) getTransfer(id TransferId) (transfer, bool) {
+func (m *Manager) getTransfer(id metadata.TransferId) (transfer, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -278,14 +278,14 @@ func (m *Manager) getTransfer(id TransferId) (transfer, bool) {
 	return entry.transfer, true
 }
 
-func (m *Manager) unregister(id TransferId) {
+func (m *Manager) unregister(id metadata.TransferId) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	delete(m.transfers, id)
 }
 
-func (m *Manager) getReceiveTransfer(id TransferId, callsite string) (*receive, error) {
+func (m *Manager) getReceiveTransfer(id metadata.TransferId, callsite string) (*receive, error) {
 	receiveTransfer, exist := m.getTransfer(id)
 	if !exist {
 		return nil, fmt.Errorf("%s receive transfer does not exist - id: %s", callsite, id)
@@ -299,7 +299,7 @@ func (m *Manager) getReceiveTransfer(id TransferId, callsite string) (*receive, 
 	return transfer, nil
 }
 
-func (m *Manager) SubmitTransferAcceptDecision(id TransferId, decision TransferAcceptDecision) error {
+func (m *Manager) SubmitTransferAcceptDecision(id metadata.TransferId, decision TransferAcceptDecision) error {
 	switch decision {
 	case TransferDecline, TransferAccept, TransferAcceptAndTrust:
 	default:
@@ -315,7 +315,7 @@ func (m *Manager) SubmitTransferAcceptDecision(id TransferId, decision TransferA
 	return nil
 }
 
-func (m *Manager) SubmitDownloadDestination(id TransferId, destination string) error {
+func (m *Manager) SubmitDownloadDestination(id metadata.TransferId, destination string) error {
 	transfer, err := m.getReceiveTransfer(id, "SubmitDownloadDestination")
 	if err != nil {
 		return err
@@ -324,7 +324,7 @@ func (m *Manager) SubmitDownloadDestination(id TransferId, destination string) e
 	return transfer.userDownloadDestinationDecision(destination)
 }
 
-func (m *Manager) SubmitDuplicatedDestinationHandling(id TransferId, mode file.WriterCommitMode) error {
+func (m *Manager) SubmitDuplicatedDestinationHandling(id metadata.TransferId, mode file.WriterCommitMode) error {
 	transfer, err := m.getReceiveTransfer(id, "SubmitDuplicatedDestinationHandling")
 	if err != nil {
 		return err
@@ -334,7 +334,7 @@ func (m *Manager) SubmitDuplicatedDestinationHandling(id TransferId, mode file.W
 	return nil
 }
 
-func (m *Manager) CancelReceive(id TransferId) error {
+func (m *Manager) CancelReceive(id metadata.TransferId) error {
 	transfer, err := m.getReceiveTransfer(id, "CancelReceive")
 	if err != nil {
 		return err
@@ -345,7 +345,7 @@ func (m *Manager) CancelReceive(id TransferId) error {
 	return nil
 }
 
-func (m *Manager) getSendTransfer(id TransferId, callsite string) (*send, error) {
+func (m *Manager) getSendTransfer(id metadata.TransferId, callsite string) (*send, error) {
 	sendTransfer, exist := m.getTransfer(id)
 	if !exist {
 		return nil, fmt.Errorf("%s send transfer does not exist - id: %s", callsite, id)
@@ -358,7 +358,7 @@ func (m *Manager) getSendTransfer(id TransferId, callsite string) (*send, error)
 	return transfer, nil
 }
 
-func (m *Manager) submitSendInput(id TransferId, input SendRequest) error {
+func (m *Manager) submitSendInput(id metadata.TransferId, input SendRequest) error {
 	send, err := m.getSendTransfer(id, "SubmitSendInput")
 	if err != nil {
 		return err
@@ -369,28 +369,28 @@ func (m *Manager) submitSendInput(id TransferId, input SendRequest) error {
 	return send.submit(input)
 }
 
-func (m *Manager) SubmitSendFilePath(id TransferId, path string) error {
+func (m *Manager) SubmitSendFilePath(id metadata.TransferId, path string) error {
 	if err := validateSendFilePath(path); err != nil {
 		return err
 	}
 	return m.submitSendInput(id, SendRequest{FilePath: path})
 }
 
-func (m *Manager) SubmitSendPeerAddr(id TransferId, addr *net.UDPAddr) error {
+func (m *Manager) SubmitSendPeerAddr(id metadata.TransferId, addr *net.UDPAddr) error {
 	if err := validateSendPeerAddr(addr); err != nil {
 		return err
 	}
 	return m.submitSendInput(id, SendRequest{PeerAddr: clonePeerAddr(addr)})
 }
 
-func (m *Manager) SubmitSendPeerId(id TransferId, peerId metadata.PeerId) error {
+func (m *Manager) SubmitSendPeerId(id metadata.TransferId, peerId metadata.PeerId) error {
 	if err := validateSendPeerId(peerId); err != nil {
 		return err
 	}
 	return m.submitSendInput(id, SendRequest{PeerId: peerId})
 }
 
-func (m *Manager) SubmitSendPeer(id TransferId, peerId metadata.PeerId, addr *net.UDPAddr) error {
+func (m *Manager) SubmitSendPeer(id metadata.TransferId, peerId metadata.PeerId, addr *net.UDPAddr) error {
 	if err := validateSendPeerId(peerId); err != nil {
 		return err
 	}
@@ -400,7 +400,7 @@ func (m *Manager) SubmitSendPeer(id TransferId, peerId metadata.PeerId, addr *ne
 	return m.submitSendInput(id, SendRequest{PeerId: peerId, PeerAddr: clonePeerAddr(addr)})
 }
 
-func (m *Manager) UpdateSendFilePath(id TransferId, path string) error {
+func (m *Manager) UpdateSendFilePath(id metadata.TransferId, path string) error {
 	if err := validateSendFilePath(path); err != nil {
 		return err
 	}
@@ -414,7 +414,7 @@ func (m *Manager) UpdateSendFilePath(id TransferId, path string) error {
 	return t.updateFilePath(path)
 }
 
-func (m *Manager) CancelSend(id TransferId) error {
+func (m *Manager) CancelSend(id metadata.TransferId) error {
 	transfer, err := m.getSendTransfer(id, "CancelSend")
 	if err != nil {
 		return err
@@ -423,7 +423,7 @@ func (m *Manager) CancelSend(id TransferId) error {
 	return nil
 }
 
-func (m *Manager) emitTransferCompletedEvent(name string, id TransferId, direction string, payload any) {
+func (m *Manager) emitTransferCompletedEvent(name string, id metadata.TransferId, direction string, payload any) {
 	completed, err := event.NewEvent(name, payload)
 	if err == nil {
 		err = m.emitNodeEvent(completed)
@@ -470,7 +470,7 @@ func NewManager(
 ) *Manager {
 	return &Manager{
 		logger:        logging.Component(logger, "transfer"),
-		transfers:     make(map[TransferId]*transferEntry),
+		transfers:     make(map[metadata.TransferId]*transferEntry),
 		ctx:           ctx,
 		cancel:        cancel,
 		addr:          addr,

@@ -190,26 +190,26 @@ func TestTransferCommandDispatch(t *testing.T) {
 }
 
 type appTestSendNode struct {
-	send       func(metadata.PeerId, *net.UDPAddr, string) (engineTransfer.TransferId, error)
-	submitFile func(engineTransfer.TransferId, string) error
-	updateFile func(engineTransfer.TransferId, string) error
-	submitPeer func(engineTransfer.TransferId, metadata.PeerId, *net.UDPAddr) error
-	cancel     func(engineTransfer.TransferId) error
+	send       func(metadata.PeerId, *net.UDPAddr, string) (metadata.TransferId, error)
+	submitFile func(metadata.TransferId, string) error
+	updateFile func(metadata.TransferId, string) error
+	submitPeer func(metadata.TransferId, metadata.PeerId, *net.UDPAddr) error
+	cancel     func(metadata.TransferId) error
 }
 
-func (n *appTestSendNode) SendFile(id metadata.PeerId, addr *net.UDPAddr, file string) (engineTransfer.TransferId, error) {
+func (n *appTestSendNode) SendFile(id metadata.PeerId, addr *net.UDPAddr, file string) (metadata.TransferId, error) {
 	return n.send(id, addr, file)
 }
-func (n *appTestSendNode) SubmitSendFilePath(id engineTransfer.TransferId, path string) error {
+func (n *appTestSendNode) SubmitSendFilePath(id metadata.TransferId, path string) error {
 	return n.submitFile(id, path)
 }
-func (n *appTestSendNode) UpdateSendFilePath(id engineTransfer.TransferId, path string) error {
+func (n *appTestSendNode) UpdateSendFilePath(id metadata.TransferId, path string) error {
 	return n.updateFile(id, path)
 }
-func (n *appTestSendNode) SubmitSendPeer(id engineTransfer.TransferId, peer metadata.PeerId, addr *net.UDPAddr) error {
+func (n *appTestSendNode) SubmitSendPeer(id metadata.TransferId, peer metadata.PeerId, addr *net.UDPAddr) error {
 	return n.submitPeer(id, peer, addr)
 }
-func (n *appTestSendNode) CancelSend(id engineTransfer.TransferId) error { return n.cancel(id) }
+func (n *appTestSendNode) CancelSend(id metadata.TransferId) error { return n.cancel(id) }
 
 func TestIncompleteSendRequestsReachEngine(t *testing.T) {
 	m := newTestModel(80, 24, true)

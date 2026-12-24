@@ -296,7 +296,7 @@ func TestReceiveSetID(t *testing.T) {
 		t.Parallel()
 
 		transfer := newReceiveTestTransfer(nil)
-		id := TransferId("transfer-123")
+		id := metadata.TransferId("transfer-123")
 
 		transfer.setId(id)
 
@@ -311,7 +311,7 @@ func TestReceiveSetID(t *testing.T) {
 		transfer.setId("first-id")
 		transfer.setId("second-id")
 
-		assert.Equal(t, TransferId("first-id"), transfer.getId())
+		assert.Equal(t, metadata.TransferId("first-id"), transfer.getId())
 	})
 }
 
@@ -432,7 +432,7 @@ func TestReceiveRequestUserTransferAcceptance(t *testing.T) {
 			return nil
 		}
 
-		id := TransferId("transfer-123")
+		id := metadata.TransferId("transfer-123")
 
 		err := transfer.requestUserTransferAcceptance(id, nil)
 
@@ -526,7 +526,7 @@ func TestReceiveRequestDownloadDestination(t *testing.T) {
 			return nil
 		}
 
-		id := TransferId("transfer-123")
+		id := metadata.TransferId("transfer-123")
 
 		err := transfer.requestDownloadDestination(id, nil)
 
@@ -1922,7 +1922,7 @@ func TestReceiveRun(t *testing.T) {
 		t.Parallel()
 
 		const (
-			transferID = TransferId("transfer-123")
+			transferID = metadata.TransferId("transfer-123")
 			fileData   = "hello"
 		)
 

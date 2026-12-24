@@ -32,7 +32,7 @@ const (
 )
 
 type receive struct {
-	id        TransferId
+	id        metadata.TransferId
 	setIdOnce sync.Once
 
 	state    receiveState
@@ -74,11 +74,11 @@ type ReceiveResult struct {
 
 func (s *ReceiveResult) isTransferResult() {}
 
-func (r *receive) getId() TransferId {
+func (r *receive) getId() metadata.TransferId {
 	return r.id
 }
 
-func (r *receive) setId(id TransferId) {
+func (r *receive) setId(id metadata.TransferId) {
 	r.setIdOnce.Do(func() { r.id = id })
 }
 
@@ -225,7 +225,7 @@ func (r *receive) ingestRequst() error {
 	return nil
 }
 
-func (r *receive) requestUserTransferAcceptance(transferId TransferId, done <-chan struct{}) error {
+func (r *receive) requestUserTransferAcceptance(transferId metadata.TransferId, done <-chan struct{}) error {
 	payload := &RequestTransferAcceptancePayload{
 		TransferId: transferId,
 		Filename:   r.request.GetFilename(),
@@ -254,7 +254,7 @@ func (r *receive) userTransferAcceptanceDecision(decision TransferAcceptDecision
 	})
 }
 
-func (r *receive) requestDownloadDestination(transferId TransferId, done <-chan struct{}) error {
+func (r *receive) requestDownloadDestination(transferId metadata.TransferId, done <-chan struct{}) error {
 	payload := &RequestDownloadDestinationPayload{TransferId: transferId, Done: done}
 	event, err := event.NewEvent(RequestDownloadDestinationEvtName, payload)
 	if err != nil {

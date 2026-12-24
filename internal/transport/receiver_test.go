@@ -5,6 +5,7 @@ import (
 	"airlink/internal/security"
 	"airlink/internal/security/models"
 	"airlink/internal/transfer"
+
 	"airlink/internal/wire"
 	"bytes"
 	"context"
@@ -85,7 +86,7 @@ func TestNewReceiver(t *testing.T) {
 
 	transport := &quic.Transport{}
 
-	receive := func(transfer.TransferStream, *security.PeerIdentity) (transfer.TransferId, error) {
+	receive := func(transfer.TransferStream, *security.PeerIdentity) (metadata.TransferId, error) {
 		return "transfer-123", nil
 	}
 
@@ -113,7 +114,7 @@ func TestHandleStream(t *testing.T) {
 		received := make(chan transfer.TransferStream, 1)
 
 		receiver := &receiver{
-			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (transfer.TransferId, error) {
+			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (metadata.TransferId, error) {
 				received <- got
 				return "transfer-123", nil
 			},
@@ -139,7 +140,7 @@ func TestHandleStream(t *testing.T) {
 
 		receiver := &receiver{
 			logger: discardTransportTestLogger,
-			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (transfer.TransferId, error) {
+			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (metadata.TransferId, error) {
 				assert.Same(t, stream, got)
 				called = true
 				return "", expectedErr
@@ -262,7 +263,7 @@ func TestHandleConnection(t *testing.T) {
 		receiver := &receiver{
 			logger: discardTransportTestLogger,
 			conns:  make(map[Conn]struct{}),
-			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (transfer.TransferId, error) {
+			receive: func(got transfer.TransferStream, _ *security.PeerIdentity) (metadata.TransferId, error) {
 				received <- got
 				return "transfer-123", nil
 			},
@@ -737,7 +738,7 @@ func TestReceiverReceive(t *testing.T) {
 			id:             localID,
 			conns:          make(map[Conn]struct{}),
 			checkPeerTrust: allowTestPeer,
-			receive: func(stream transfer.TransferStream, peer *security.PeerIdentity) (transfer.TransferId, error) {
+			receive: func(stream transfer.TransferStream, peer *security.PeerIdentity) (metadata.TransferId, error) {
 				received <- receivedTransfer{stream: stream, peer: peer}
 				return "transfer-123", nil
 			},
@@ -938,7 +939,7 @@ func TestReceiverChecksPeerBeforeAcceptingFileStream(t *testing.T) {
 					assert.False(t, fileAccepted)
 					return tc.trustErr
 				},
-				receive: func(stream transfer.TransferStream, _ *security.PeerIdentity) (transfer.TransferId, error) {
+				receive: func(stream transfer.TransferStream, _ *security.PeerIdentity) (metadata.TransferId, error) {
 					sent <- stream
 					return "transfer-123", nil
 				},

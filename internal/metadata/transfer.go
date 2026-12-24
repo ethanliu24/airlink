@@ -10,3 +10,5 @@ const (
 	TransferSendBufferBytes    = 64 * 1024
 	TransferReceiveBufferBytes = 64 * 1024
 )
+
+type TransferId = string
