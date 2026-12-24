@@ -283,11 +283,11 @@ func TestShutdownDuringPendingFileCommit(t *testing.T) {
 			if stopSender {
 				outcome := nextTransferOutcome(t, received)
 				require.Equal(t, approval.TransferId, outcome.TransferId)
-				require.Equal(t, transfer.TransferCanceled, outcome.Outcome)
+				require.Equal(t, metadata.TransferCanceled, outcome.Outcome)
 			} else {
 				outcome := nextTransferOutcome(t, sent)
 				require.Equal(t, id, outcome.TransferId)
-				require.Equal(t, transfer.TransferCanceled, outcome.Outcome)
+				require.Equal(t, metadata.TransferCanceled, outcome.Outcome)
 			}
 			select {
 			case <-prompt.Done:

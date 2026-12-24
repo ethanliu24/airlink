@@ -34,7 +34,7 @@ func (n *P2PNode) nodeEventHandler() event.EventHandlerFunc {
 
 			cause = result.Err
 			finished.TransferId = payload.TransferId
-			finished.Direction = transfer.TransferSend
+			finished.Direction = metadata.TransferSend
 			finished.Outcome, finished.Code = payload.Outcome, payload.Code
 		case transfer.ReceiveTransferCompletedEvtName:
 			payload, ok := e.Payload().(*transfer.ReceiveTransferCompletedPayload)
@@ -50,11 +50,11 @@ func (n *P2PNode) nodeEventHandler() event.EventHandlerFunc {
 			cause = result.Err
 
 			finished.TransferId = payload.TransferId
-			finished.Direction = transfer.TransferReceive
+			finished.Direction = metadata.TransferReceive
 			finished.Outcome, finished.Code = payload.Outcome, payload.Code
-			if finished.Outcome == transfer.TransferSucceeded && result.AcceptDecision == transfer.TransferAcceptAndTrust {
+			if finished.Outcome == metadata.TransferSucceeded && result.AcceptDecision == transfer.TransferAcceptAndTrust {
 				if err := n.saveTransferTrust(payload.Peer); err != nil {
-					finished.WarningCode = transfer.TrustSaveFailedWarningCode
+					finished.WarningCode = metadata.TrustSaveFailedWarningCode
 					cause = err
 				}
 			}

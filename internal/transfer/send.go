@@ -601,7 +601,7 @@ func (s *send) sendData() error {
 	}
 
 	buf := make([]byte, metadata.TransferSendBufferBytes)
-	reporter := newProgressReporter(s.id, TransferSend, s.request.FileSize, s.emitAppEvent)
+	reporter := newProgressReporter(s.id, metadata.TransferSend, s.request.FileSize, s.emitAppEvent)
 	writer := newProgressWriter(s.stream, reporter)
 	reporter.emit()
 	defer reporter.emit()

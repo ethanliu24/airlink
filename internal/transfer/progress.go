@@ -11,7 +11,7 @@ const progressInterval = 100 * time.Millisecond
 
 type progressReporter struct {
 	transferId     metadata.TransferId
-	direction      TransferDirection
+	direction      metadata.TransferDirection
 	bytesProcessed uint64
 	totalBytes     uint64
 	lastEmittedAt  time.Time
@@ -52,7 +52,7 @@ func (pr *progressReporter) emit() {
 
 func newProgressReporter(
 	transferId metadata.TransferId,
-	direction TransferDirection,
+	direction metadata.TransferDirection,
 	totalBytes uint64,
 	emitAppEvent event.EmitEventFunc,
 ) *progressReporter {

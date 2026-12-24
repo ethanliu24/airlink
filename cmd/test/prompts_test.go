@@ -3,6 +3,7 @@ package main
 import (
 	"airlink/internal/documents"
 	"airlink/internal/event"
+	"airlink/internal/metadata"
 	"airlink/internal/node"
 	"airlink/internal/security"
 	"airlink/internal/transfer"
@@ -47,7 +48,7 @@ func TestConsoleShowsOnlyFinalTransferOutcome(t *testing.T) {
 	console := newPromptConsole(&terminal, &output)
 	handle := console.eventHandler(nil)
 	status, err := event.NewEvent(transfer.TransferStatusChangedEvtName, &transfer.TransferStatusChangedPayload{
-		TransferId: "test-send", Direction: transfer.TransferSend, Status: transfer.SucceededStatus,
+		TransferId: "test-send", Direction: metadata.TransferSend, Status: transfer.SucceededStatus,
 	})
 	require.NoError(t, err)
 	require.NoError(t, handle(status))
@@ -61,9 +62,9 @@ func TestConsoleShowsOnlyFinalTransferOutcome(t *testing.T) {
 	require.Empty(t, console.notices)
 
 	for _, result := range []*transfer.TransferFinishedPayload{
-		{TransferId: "test-timeout", Direction: transfer.TransferSend, Outcome: transfer.TransferTimedOut},
-		{TransferId: "test-send", Direction: transfer.TransferSend, Outcome: transfer.TransferSucceeded},
-		{TransferId: "test-trust", Direction: transfer.TransferReceive, Outcome: transfer.TransferSucceeded, WarningCode: transfer.TrustSaveFailedWarningCode},
+		{TransferId: "test-timeout", Direction: metadata.TransferSend, Outcome: metadata.TransferTimedOut},
+		{TransferId: "test-send", Direction: metadata.TransferSend, Outcome: metadata.TransferSucceeded},
+		{TransferId: "test-trust", Direction: metadata.TransferReceive, Outcome: metadata.TransferSucceeded, WarningCode: metadata.TrustSaveFailedWarningCode},
 	} {
 		finished, err := event.NewEvent(transfer.TransferFinishedEvtName, result)
 		require.NoError(t, err)
@@ -95,15 +96,15 @@ func TestConsoleShowsTransferProgress(t *testing.T) {
 		want    string
 	}{
 		{
-			payload: transfer.ProgressReportPayload{TransferId: "test-send", Direction: transfer.TransferSend, BytesProcessed: 25, TotalBytes: 100},
+			payload: transfer.ProgressReportPayload{TransferId: "test-send", Direction: metadata.TransferSend, BytesProcessed: 25, TotalBytes: 100},
 			want:    "Transfer test-send (send) 25/100 bytes (25.0%)",
 		},
 		{
-			payload: transfer.ProgressReportPayload{TransferId: "empty", Direction: transfer.TransferReceive},
+			payload: transfer.ProgressReportPayload{TransferId: "empty", Direction: metadata.TransferReceive},
 			want:    "Transfer empty (receive) 0/0 bytes (100.0%)",
 		},
 		{
-			payload: transfer.ProgressReportPayload{TransferId: "test-receive", Direction: transfer.TransferReceive, BytesProcessed: 101, TotalBytes: 100},
+			payload: transfer.ProgressReportPayload{TransferId: "test-receive", Direction: metadata.TransferReceive, BytesProcessed: 101, TotalBytes: 100},
 			want:    "Transfer test-receive (receive) 101/100 bytes (100.0%)",
 		},
 	} {

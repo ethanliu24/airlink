@@ -882,7 +882,7 @@ func TestSendData(t *testing.T) {
 		assert.Equal(t, data, written)
 		assert.Greater(t, writeCalls, 1)
 		assert.Equal(t, len(data), reader.pos)
-		assertProgressReports(t, reports, "send-data", TransferSend, uint64(len(data)), uint64(len(data)))
+		assertProgressReports(t, reports, "send-data", metadata.TransferSend, uint64(len(data)), uint64(len(data)))
 	})
 
 	t.Run("empty file sends no data", func(t *testing.T) {
@@ -913,7 +913,7 @@ func TestSendData(t *testing.T) {
 		assert.Zero(t, writeCalls)
 		assert.Empty(t, written)
 		require.Len(t, reports, 2)
-		assertProgressReports(t, reports, "empty-send", TransferSend, 0, 0)
+		assertProgressReports(t, reports, "empty-send", metadata.TransferSend, 0, 0)
 	})
 
 	t.Run("rejects invalid state", func(t *testing.T) {

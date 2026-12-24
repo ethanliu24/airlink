@@ -116,14 +116,14 @@ func TestNodeEventHandlerForwardsSendEvents(t *testing.T) {
 		{transfer.RequestSendFilePathEvtName, &transfer.RequestSendFilePathPayload{TransferId: "send"}},
 		{transfer.RequestSendPeerAddrEvtName, &transfer.RequestSendPeerAddrPayload{TransferId: "send"}},
 		{transfer.RequestSendPeerIdEvtName, &transfer.RequestSendPeerIdPayload{TransferId: "send"}},
-		{transfer.TransferFinishedEvtName, &transfer.TransferFinishedPayload{TransferId: "send", Direction: transfer.TransferSend}},
+		{transfer.TransferFinishedEvtName, &transfer.TransferFinishedPayload{TransferId: "send", Direction: metadata.TransferSend}},
 	} {
 		e, err := event.NewEvent(tc.name, tc.payload)
 		require.NoError(t, err)
 		require.NoError(t, handle(e))
 		require.Equal(t, tc.payload, messages[len(messages)-1])
 	}
-	e, err := event.NewEvent(transfer.TransferFinishedEvtName, &transfer.TransferFinishedPayload{Direction: transfer.TransferReceive})
+	e, err := event.NewEvent(transfer.TransferFinishedEvtName, &transfer.TransferFinishedPayload{Direction: metadata.TransferReceive})
 	require.NoError(t, err)
 	require.NoError(t, handle(e))
 	e, err = event.NewEvent(transfer.ProgressReportEvtName, &transfer.ProgressReportPayload{})

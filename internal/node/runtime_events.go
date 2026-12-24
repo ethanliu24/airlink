@@ -3,6 +3,7 @@ package node
 import (
 	"airlink/internal/event"
 	"airlink/internal/logging"
+	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"airlink/internal/transfer"
 	"context"
@@ -107,13 +108,13 @@ func (n *P2PNode) publishTransferFinished(finished *transfer.TransferFinishedPay
 	}
 
 	if finished.WarningCode != "" {
-		fields = append(fields, slog.String("warning_code", finished.WarningCode))
+		fields = append(fields, slog.String("warning_code", string(finished.WarningCode)))
 	}
 
-	if finished.Outcome == transfer.TransferFailed || finished.Outcome == transfer.TransferTimedOut || finished.WarningCode != "" {
-		logging.Failure(n.logger, slog.LevelWarn, "Transfer finished", "finish_transfer", finished.Code, cause, fields...)
+	if finished.Outcome == metadata.TransferFailed || finished.Outcome == metadata.TransferTimedOut || finished.WarningCode != "" {
+		logging.Failure(n.logger, slog.LevelWarn, "Transfer finished", "finish_transfer", string(finished.Code), cause, fields...)
 	} else {
-		fields = append(fields, slog.String("op", "finish_transfer"), slog.String("code", finished.Code))
+		fields = append(fields, slog.String("op", "finish_transfer"), slog.String("code", string(finished.Code)))
 		n.logger.LogAttrs(context.Background(), slog.LevelInfo, "Transfer finished", fields...)
 	}
 
@@ -130,7 +131,7 @@ func (n *P2PNode) publishTransferFinished(finished *transfer.TransferFinishedPay
 		return fmt.Errorf("publish transfer outcome: %w", err)
 	}
 
-	if finished.Outcome == transfer.TransferTimedOut {
+	if finished.Outcome == metadata.TransferTimedOut {
 		timeoutEvent, err := event.NewEvent(transfer.TransferTimedOutEvtName, &transfer.TransferTimedOutPayload{
 			TransferId: finished.TransferId,
 			Message:    string(finished.Direction) + " transfer timed out",

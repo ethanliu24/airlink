@@ -10,11 +10,11 @@ import (
 )
 
 type store struct {
-	Profile      *storage.Document[documents.ProfileDocument]
-	TrustedPeers *storage.Document[documents.TrustedPeersDocument]
-	Settings     *storage.Document[documents.SettingsDocument]
-	History      *storage.Document[documents.SettingsDocument]
-	privateKey   documents.PrivateKeyStore
+	Profile         *storage.Document[documents.ProfileDocument]
+	TrustedPeers    *storage.Document[documents.TrustedPeersDocument]
+	Settings        *storage.Document[documents.SettingsDocument]
+	TransferHistory *storage.Document[documents.TransferHistoryDocument]
+	privateKey      documents.PrivateKeyStore
 }
 
 func openDocuments(keyStore documents.KeyStore) (*store, error) {
@@ -22,6 +22,7 @@ func openDocuments(keyStore documents.KeyStore) (*store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve user config directory: %w", err)
 	}
+
 	return openDocumentsIn(filepath.Join(configDir, metadata.StorageDirectoryName), keyStore)
 }
 
@@ -41,16 +42,22 @@ func openDocumentsIn(dir string, keyStore documents.KeyStore) (*store, error) {
 		return nil, err
 	}
 
+	transferHistory, err := documents.OpenTransferHistoryDocument(dir)
+	if err != nil {
+		return nil, err
+	}
+
 	keys, err := documents.OpenPrivateKeyStore(dir, keyStore)
 	if err != nil {
 		return nil, fmt.Errorf("configure %s: %w", metadata.KeyStoreEnvVar, err)
 	}
 
 	return &store{
-		Profile:      profile,
-		TrustedPeers: trustedPeers,
-		Settings:     settings,
-		privateKey:   keys,
+		Profile:         profile,
+		TrustedPeers:    trustedPeers,
+		Settings:        settings,
+		TransferHistory: transferHistory,
+		privateKey:      keys,
 	}, nil
 }
 

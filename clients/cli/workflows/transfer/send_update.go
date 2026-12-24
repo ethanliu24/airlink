@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/clients/cli/commands"
 	"airlink/clients/cli/components"
+	"airlink/internal/metadata"
 	engineTransfer "airlink/internal/transfer"
 	"fmt"
 	"net"
@@ -125,7 +126,7 @@ func (c *Model) handlePeerSelected(page *PageState, msg components.DiscoveredPee
 }
 
 func handleTransferFinished(page *PageState, msg *engineTransfer.TransferFinishedPayload) UpdateResult {
-	if msg == nil || msg.TransferId == "" || msg.Direction != engineTransfer.TransferSend {
+	if msg == nil || msg.TransferId == "" || msg.Direction != metadata.TransferSend {
 		return UpdateResult{}
 	}
 	result := UpdateResult{}
@@ -136,7 +137,7 @@ func handleTransferFinished(page *PageState, msg *engineTransfer.TransferFinishe
 		*page = PageState{}
 		result.Focus = FocusCommand
 	}
-	if msg.Outcome == engineTransfer.TransferFailed || msg.Outcome == engineTransfer.TransferTimedOut {
+	if msg.Outcome == metadata.TransferFailed || msg.Outcome == metadata.TransferTimedOut {
 		result.Err = fmt.Errorf("send %s", msg.Outcome)
 	}
 	return result

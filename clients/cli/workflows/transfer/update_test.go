@@ -3,6 +3,7 @@ package transfer
 import (
 	"airlink/clients/cli/commands"
 	"airlink/clients/cli/components"
+	"airlink/internal/metadata"
 	engineTransfer "airlink/internal/transfer"
 	"testing"
 
@@ -26,7 +27,7 @@ func TestUpdateMessageRouting(t *testing.T) {
 		components.DiscoveredPeerSelectedMsg{Picker: components.NewPeerDiscovery("", ""), PeerID: "peer", PeerAddr: "127.0.0.1:9000"},
 		PeerDiscoveryRefreshMsg{Picker: components.NewPeerDiscovery("", "")},
 		SendResultMsg{ID: "transfer"},
-		&engineTransfer.TransferFinishedPayload{TransferId: "stale", Direction: engineTransfer.TransferSend},
+		&engineTransfer.TransferFinishedPayload{TransferId: "stale", Direction: metadata.TransferSend},
 	} {
 		if result, handled := model.Update(&page, msg); !handled || result.Command != nil || result.Focus != KeepFocus || result.Err != nil {
 			t.Errorf("stale message %T: result %+v, handled %v", msg, result, handled)

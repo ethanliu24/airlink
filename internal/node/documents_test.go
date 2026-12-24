@@ -93,11 +93,14 @@ func TestOpenDocumentsUsesConfigDir(t *testing.T) {
 	require.NoError(t, err)
 	_, err = docs.TrustedPeers.Read()
 	require.NoError(t, err)
+	_, err = docs.TransferHistory.Read()
+	require.NoError(t, err)
 
 	require.FileExists(t, filepath.Join(path, metadata.IdentityDocumentName))
 	require.FileExists(t, filepath.Join(path, metadata.PrivateKeyDocumentName))
 	require.FileExists(t, filepath.Join(path, metadata.SettingsDocumentName))
 	require.FileExists(t, filepath.Join(path, metadata.TrustedPeersDocumentName))
+	require.FileExists(t, filepath.Join(path, metadata.TransferHistoryDocumentName))
 }
 
 func TestOpenDocumentsWithoutConfigDir(t *testing.T) {

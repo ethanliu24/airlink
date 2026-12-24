@@ -3,6 +3,7 @@ package main
 import (
 	"airlink/internal/event"
 	"airlink/internal/file"
+	"airlink/internal/metadata"
 	"airlink/internal/node"
 	"airlink/internal/security"
 	"airlink/internal/transfer"
@@ -268,22 +269,22 @@ func (c *promptConsole) eventHandler(n *node.P2PNode) event.EventHandlerFunc {
 func (c *promptConsole) showTransferOutcome(payload *transfer.TransferFinishedPayload) error {
 	var status string
 	switch payload.Outcome {
-	case transfer.TransferSucceeded:
+	case metadata.TransferSucceeded:
 		status = "completed"
-	case transfer.TransferDeclined:
+	case metadata.TransferDeclined:
 		status = "was declined"
-	case transfer.TransferCanceled:
+	case metadata.TransferCanceled:
 		status = "was canceled"
-	case transfer.TransferTimedOut:
+	case metadata.TransferTimedOut:
 		status = "timed out"
-	case transfer.TransferFailed:
+	case metadata.TransferFailed:
 		status = "failed"
 	default:
 		return errors.New("unrecognized transfer outcome")
 	}
 
 	message := fmt.Sprintf("Transfer %s (%s) %s.", payload.TransferId, payload.Direction, status)
-	if payload.WarningCode == transfer.TrustSaveFailedWarningCode {
+	if payload.WarningCode == metadata.TrustSaveFailedWarningCode {
 		message += " Could not save peer trust. You may be asked again."
 	}
 

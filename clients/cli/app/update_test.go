@@ -391,7 +391,7 @@ func TestSendResultsPreserveNewerSelection(t *testing.T) {
 	m.Update(first())
 	require.Equal(t, failure.Error(), m.commandSecState.Error)
 	require.Equal(t, "engine-transfer-2", m.pageSecState.Transfers.TransferId)
-	m.Update(&engineTransfer.TransferFinishedPayload{TransferId: "other", Direction: engineTransfer.TransferSend, Outcome: engineTransfer.TransferCanceled})
+	m.Update(&engineTransfer.TransferFinishedPayload{TransferId: "other", Direction: metadata.TransferSend, Outcome: metadata.TransferCanceled})
 	require.Equal(t, "engine-transfer-2", m.pageSecState.Transfers.TransferId)
 }
 
