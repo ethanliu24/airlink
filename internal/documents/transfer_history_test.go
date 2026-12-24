@@ -34,6 +34,7 @@ func TestTransferHistoryDocumentRoundTrip(t *testing.T) {
 	require.FileExists(t, historyPath)
 
 	startedAt := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	finishedAt := startedAt.Add(time.Second)
 	zeroBytes := uint64(0)
 	want := &TransferHistoryDocument{Entries: []TransferHistoryEntry{
 		{
@@ -48,7 +49,7 @@ func TestTransferHistoryDocumentRoundTrip(t *testing.T) {
 			PeerName:        "Laptop",
 			DestinationPath: filepath.Join(dir, "empty.txt"),
 			StartedAt:       startedAt,
-			FinishedAt:      startedAt.Add(time.Second),
+			FinishedAt:      &finishedAt,
 		},
 		{
 			TransferId: "send-canceled",
@@ -56,7 +57,7 @@ func TestTransferHistoryDocumentRoundTrip(t *testing.T) {
 			Outcome:    metadata.TransferCanceled,
 			Code:       metadata.TransferCanceledCode,
 			StartedAt:  startedAt,
-			FinishedAt: startedAt.Add(time.Second),
+			FinishedAt: &finishedAt,
 		},
 	}}
 	require.NoError(t, history.Write(want))

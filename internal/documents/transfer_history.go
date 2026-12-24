@@ -24,7 +24,7 @@ type TransferHistoryEntry struct {
 	PeerName        string                       `json:"peer_name,omitempty"`
 	DestinationPath string                       `json:"destination_path,omitempty"`
 	StartedAt       time.Time                    `json:"started_at"`
-	FinishedAt      time.Time                    `json:"finished_at"`
+	FinishedAt      *time.Time                   `json:"finished_at,omitempty"`
 }
 
 func newTransferHistoryDocument() *TransferHistoryDocument {

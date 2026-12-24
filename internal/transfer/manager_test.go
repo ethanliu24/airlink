@@ -227,7 +227,7 @@ func TestManagerRegister(t *testing.T) {
 			assert.Equal(t, id, record.TransferId)
 			assert.Equal(t, metadata.TransferSend, record.Direction)
 			assert.False(t, record.StartedAt.IsZero())
-			assert.True(t, record.FinishedAt.IsZero())
+			assert.Nil(t, record.FinishedAt)
 			assert.Equal(t, PendingStatus, registeredTransfer.status)
 		})
 	}
@@ -928,6 +928,7 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 			assert.Equal(t, payload.Code, record.Code)
 			assert.Equal(t, "report.txt", record.Filename)
 			assert.False(t, record.StartedAt.IsZero())
+			require.NotNil(t, record.FinishedAt)
 			assert.False(t, record.FinishedAt.Before(record.StartedAt))
 			assert.Empty(t, nodeEvents)
 			assert.Empty(t, progressEvents)

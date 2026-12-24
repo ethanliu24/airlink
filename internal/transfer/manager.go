@@ -298,7 +298,8 @@ func (m *Manager) storeTransferHistory(id metadata.TransferId, direction metadat
 
 func (m *Manager) finishTransfer(record documents.TransferHistoryEntry, request *models.TransferRequest) {
 	if m.transferHistory != nil {
-		record.FinishedAt = time.Now().UTC()
+		finishedAt := time.Now().UTC()
+		record.FinishedAt = &finishedAt
 		if request != nil {
 			record.Filename = request.GetFilename()
 			size := request.GetFileSize()
