@@ -8,18 +8,25 @@ import (
 	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"airlink/internal/storage"
+	"airlink/internal/transfer/models"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
+	"slices"
 	"sync"
+	"time"
 
 	"github.com/quic-go/quic-go"
 )
 
 const idGenRetryTimes = 3
+const transferHistoryLimit = 1000
+
+var errTransferHistoryIDExists = errors.New("transfer history ID already exists")
 
 type TransferStatus string
 
@@ -52,14 +59,15 @@ type Manager struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 
-	addr          net.Addr
-	senderName    string
-	openReader    file.OpenReaderFunc
-	emitAppEvent  event.EmitEventFunc
-	emitNodeEvent event.EmitEventFunc
-	peerIsTrusted CheckPeerIsTrustedFunc
-	settings      *storage.Document[documents.SettingsDocument]
-	generateID    generateIdTransferFunc
+	addr            net.Addr
+	senderName      string
+	openReader      file.OpenReaderFunc
+	emitAppEvent    event.EmitEventFunc
+	emitNodeEvent   event.EmitEventFunc
+	peerIsTrusted   CheckPeerIsTrustedFunc
+	settings        *storage.Document[documents.SettingsDocument]
+	transferHistory *storage.Document[documents.TransferHistoryDocument]
+	generateID      generateIdTransferFunc
 }
 
 func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream OpenSendStreamFunc) (metadata.TransferId, error) {
@@ -87,7 +95,19 @@ func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream
 		m.emitTransferStatusChanged(id, metadata.TransferSend, initialStatus)
 		result := t.run().(*SendResult)
 		outcome, code := classifyTransferOutcome(result.Accepted, result.Err)
-		m.updateTransferStatus(id, TransferStatus(outcome))
+		t.setup.mu.Lock()
+		input := t.setup.request
+		t.setup.mu.Unlock()
+		record := documents.TransferHistoryEntry{
+			TransferId: id,
+			Outcome:    outcome,
+			Code:       code,
+			PeerId:     input.PeerId,
+		}
+		if input.FilePath != "" {
+			record.Filename = filepath.Base(input.FilePath)
+		}
+		m.finishTransfer(record, t.request)
 		m.unregister(id)
 		cancel()
 		t.complete(result.Err)
@@ -157,8 +177,24 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (m
 		if result.Err == nil && result.Response == nil {
 			result.Err = errors.New("missing transfer response")
 		}
+
 		outcome, code := classifyTransferOutcome(result.Response.GetAccepted(), result.Err)
-		m.updateTransferStatus(id, TransferStatus(outcome))
+		record := documents.TransferHistoryEntry{
+			TransferId: id,
+			Outcome:    outcome,
+			Code:       code,
+			PeerName:   result.Request.GetSenderName(),
+		}
+
+		if peer != nil {
+			record.PeerId = peer.PeerID()
+		}
+
+		if outcome == metadata.TransferSucceeded {
+			record.DestinationPath = result.DestinationPath
+		}
+
+		m.finishTransfer(record, result.Request)
 		m.unregister(id)
 		cancel()
 
@@ -202,6 +238,13 @@ func (m *Manager) register(ctx context.Context, entry *transferEntry) (metadata.
 
 		_, used := m.transfers[id]
 		if !used {
+			if err := m.storeTransferHistory(id, entry.direction); err != nil {
+				m.mu.Unlock()
+				if errors.Is(err, errTransferHistoryIDExists) {
+					continue
+				}
+				return "", fmt.Errorf("store transfer history: %w", err)
+			}
 			entry.transfer.setId(id)
 			m.transfers[id] = entry
 			m.workers.Add(1)
@@ -213,6 +256,74 @@ func (m *Manager) register(ctx context.Context, entry *transferEntry) (metadata.
 	}
 
 	return "", fmt.Errorf("manager receive transfer id generation max retries reached - impossible!")
+}
+
+func (m *Manager) storeTransferHistory(id metadata.TransferId, direction metadata.TransferDirection) error {
+	if m.transferHistory == nil {
+		return nil
+	}
+
+	record := documents.TransferHistoryEntry{
+		TransferId: id,
+		Direction:  direction,
+		StartedAt:  time.Now().UTC(),
+	}
+
+	return m.transferHistory.Update(func(history *documents.TransferHistoryDocument) error {
+		for _, entry := range history.Entries {
+			if entry.TransferId == id {
+				return errTransferHistoryIDExists
+			}
+		}
+
+		excess := len(history.Entries) + 1 - transferHistoryLimit
+		if excess > 0 {
+			history.Entries = slices.DeleteFunc(history.Entries, func(entry documents.TransferHistoryEntry) bool {
+				if excess <= 0 || m.transfers[entry.TransferId] != nil {
+					return false
+				}
+				excess--
+				return true
+			})
+
+			if excess > 0 {
+				return errors.New("transfer history is full of active transfers")
+			}
+		}
+
+		history.Entries = append(history.Entries, record)
+		return nil
+	})
+}
+
+func (m *Manager) finishTransfer(record documents.TransferHistoryEntry, request *models.TransferRequest) {
+	if m.transferHistory != nil {
+		finishedAt := time.Now().UTC()
+		record.FinishedAt = &finishedAt
+		if request != nil {
+			record.Filename = request.GetFilename()
+			size := request.GetFileSize()
+			record.SizeBytes = &size
+		}
+
+		err := m.transferHistory.Update(func(history *documents.TransferHistoryDocument) error {
+			for i, entry := range history.Entries {
+				if entry.TransferId == record.TransferId {
+					record.Direction = entry.Direction
+					record.StartedAt = entry.StartedAt
+					history.Entries[i] = record
+					return nil
+				}
+			}
+			return errors.New("transfer history record is missing")
+		})
+
+		if err != nil && m.logger != nil {
+			logging.Failure(m.logger, slog.LevelWarn, "Could not update transfer history", "finish_transfer_history", "transfer_history_update_failed", err, slog.String("transfer_id", record.TransferId))
+		}
+	}
+
+	m.updateTransferStatus(record.TransferId, TransferStatus(record.Outcome))
 }
 
 func (m *Manager) updateTransferStatus(id metadata.TransferId, status TransferStatus) {
@@ -464,22 +575,24 @@ func NewManager(
 	emitNodeEvent event.EmitEventFunc,
 	peerIsTrusted CheckPeerIsTrustedFunc,
 	settings *storage.Document[documents.SettingsDocument],
+	transferHistory *storage.Document[documents.TransferHistoryDocument],
 	ctx context.Context,
 	cancel context.CancelFunc,
 	logger *slog.Logger,
 ) *Manager {
 	return &Manager{
-		logger:        logging.Component(logger, "transfer"),
-		transfers:     make(map[metadata.TransferId]*transferEntry),
-		ctx:           ctx,
-		cancel:        cancel,
-		addr:          addr,
-		senderName:    senderName,
-		openReader:    openReader,
-		emitAppEvent:  emitAppEvent,
-		emitNodeEvent: emitNodeEvent,
-		peerIsTrusted: peerIsTrusted,
-		settings:      settings,
-		generateID:    generateTransferId,
+		logger:          logging.Component(logger, "transfer"),
+		transfers:       make(map[metadata.TransferId]*transferEntry),
+		ctx:             ctx,
+		cancel:          cancel,
+		addr:            addr,
+		senderName:      senderName,
+		openReader:      openReader,
+		emitAppEvent:    emitAppEvent,
+		emitNodeEvent:   emitNodeEvent,
+		peerIsTrusted:   peerIsTrusted,
+		settings:        settings,
+		transferHistory: transferHistory,
+		generateID:      generateTransferId,
 	}
 }
