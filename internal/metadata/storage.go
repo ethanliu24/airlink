@@ -17,4 +17,7 @@ const (
 
 	SettingsDocumentName    = "settings.json"
 	SettingsDocumentVersion = 1
+
+	TransferHistoryDocumentName = "transfer_history.json"
+	TransferHistoryVersion      = 1
 )
