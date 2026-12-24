@@ -12,7 +12,7 @@ const TransferStatusChangedEvtName = moduleEventPrefix + "." + "statusChanged"
 
 type TransferStatusChangedPayload struct {
 	TransferId metadata.TransferId
-	Direction  TransferDirection
+	Direction  metadata.TransferDirection
 	Status     TransferStatus
 }
 
@@ -76,29 +76,12 @@ type ReceiveDuplicateFileNamePayload struct {
 
 const TransferFinishedEvtName = moduleEventPrefix + "." + "finished"
 
-type TransferDirection string
-
-const (
-	TransferSend    TransferDirection = "send"
-	TransferReceive TransferDirection = "receive"
-)
-
-type TransferOutcome string
-
-const (
-	TransferSucceeded TransferOutcome = "succeeded"
-	TransferDeclined  TransferOutcome = "declined"
-	TransferCanceled  TransferOutcome = "canceled"
-	TransferTimedOut  TransferOutcome = "timed_out"
-	TransferFailed    TransferOutcome = "failed"
-)
-
 const TrustSaveFailedWarningCode = "trust_save_failed"
 
 type TransferFinishedPayload struct {
 	TransferId  metadata.TransferId
-	Direction   TransferDirection
-	Outcome     TransferOutcome
+	Direction   metadata.TransferDirection
+	Outcome     metadata.TransferOutcome
 	Code        string
 	WarningCode string
 }
@@ -108,7 +91,7 @@ const SendTransferCompletedEvtName = moduleEventPrefix + "." + "sendTransferComp
 type SendTransferCompletedPayload struct {
 	TransferId metadata.TransferId
 	Result     TransferResult
-	Outcome    TransferOutcome
+	Outcome    metadata.TransferOutcome
 	Code       string
 }
 
@@ -118,7 +101,7 @@ type ReceiveTransferCompletedPayload struct {
 	TransferId metadata.TransferId
 	Result     TransferResult
 	Peer       *security.PeerIdentity
-	Outcome    TransferOutcome
+	Outcome    metadata.TransferOutcome
 	Code       string
 }
 
@@ -126,7 +109,7 @@ const ProgressReportEvtName = moduleEventPrefix + "." + "progressReport"
 
 type ProgressReportPayload struct {
 	TransferId     metadata.TransferId
-	Direction      TransferDirection
+	Direction      metadata.TransferDirection
 	BytesProcessed uint64
 	TotalBytes     uint64
 }

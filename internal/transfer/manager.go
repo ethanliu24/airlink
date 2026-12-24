@@ -28,11 +28,11 @@ const (
 	PendingStatus   TransferStatus = "pending" // Preparing, connecting or awaiting remote acceptance.
 	BlockedStatus   TransferStatus = "blocked" // Receive awaiting local input.
 	ActiveStatus    TransferStatus = "active"  // Transferring data or finalizing.
-	SucceededStatus TransferStatus = TransferStatus(TransferSucceeded)
-	FailedStatus    TransferStatus = TransferStatus(TransferFailed)
-	CanceledStatus  TransferStatus = TransferStatus(TransferCanceled)
-	DeclinedStatus  TransferStatus = TransferStatus(TransferDeclined)
-	TimedOutStatus  TransferStatus = TransferStatus(TransferTimedOut)
+	SucceededStatus TransferStatus = TransferStatus(metadata.TransferSucceeded)
+	FailedStatus    TransferStatus = TransferStatus(metadata.TransferFailed)
+	CanceledStatus  TransferStatus = TransferStatus(metadata.TransferCanceled)
+	DeclinedStatus  TransferStatus = TransferStatus(metadata.TransferDeclined)
+	TimedOutStatus  TransferStatus = TransferStatus(metadata.TransferTimedOut)
 )
 
 type updateTransferStatusFunc func(metadata.TransferId, TransferStatus)
@@ -40,7 +40,7 @@ type updateTransferStatusFunc func(metadata.TransferId, TransferStatus)
 type transferEntry struct {
 	transfer  transfer
 	status    TransferStatus
-	direction TransferDirection
+	direction metadata.TransferDirection
 }
 
 type Manager struct {
@@ -75,7 +75,7 @@ func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream
 		initialStatus = PendingStatus
 	}
 
-	id, err := m.register(setupCtx, &transferEntry{transfer: t, status: initialStatus, direction: TransferSend})
+	id, err := m.register(setupCtx, &transferEntry{transfer: t, status: initialStatus, direction: metadata.TransferSend})
 	if err != nil {
 		cancel()
 		t.closeSetup(err)
@@ -84,7 +84,7 @@ func (m *Manager) Send(setupCtx context.Context, request SendRequest, openStream
 
 	go func() {
 		defer m.workers.Done()
-		m.emitTransferStatusChanged(id, TransferSend, initialStatus)
+		m.emitTransferStatusChanged(id, metadata.TransferSend, initialStatus)
 		result := t.run().(*SendResult)
 		outcome, code := classifyTransferOutcome(result.Accepted, result.Err)
 		m.updateTransferStatus(id, TransferStatus(outcome))
@@ -141,7 +141,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (m
 		settings.DuplicateFileAction,
 	)
 
-	id, err := m.register(ctx, &transferEntry{transfer: transfer, status: PendingStatus, direction: TransferReceive})
+	id, err := m.register(ctx, &transferEntry{transfer: transfer, status: PendingStatus, direction: metadata.TransferReceive})
 
 	if err != nil {
 		cancel()
@@ -152,7 +152,7 @@ func (m *Manager) Receive(stream TransferStream, peer *security.PeerIdentity) (m
 	go func() {
 		defer m.workers.Done()
 
-		m.emitTransferStatusChanged(id, TransferReceive, PendingStatus)
+		m.emitTransferStatusChanged(id, metadata.TransferReceive, PendingStatus)
 		result := transfer.run().(*ReceiveResult)
 		if result.Err == nil && result.Response == nil {
 			result.Err = errors.New("missing transfer response")
@@ -228,7 +228,7 @@ func (m *Manager) updateTransferStatus(id metadata.TransferId, status TransferSt
 	m.emitTransferStatusChanged(id, direction, status)
 }
 
-func (m *Manager) emitTransferStatusChanged(id metadata.TransferId, direction TransferDirection, status TransferStatus) {
+func (m *Manager) emitTransferStatusChanged(id metadata.TransferId, direction metadata.TransferDirection, status TransferStatus) {
 	if m.emitAppEvent == nil {
 		return
 	}
@@ -246,24 +246,24 @@ func (m *Manager) emitTransferStatusChanged(id metadata.TransferId, direction Tr
 	}
 }
 
-func classifyTransferOutcome(accepted bool, err error) (TransferOutcome, string) {
+func classifyTransferOutcome(accepted bool, err error) (metadata.TransferOutcome, string) {
 	_, idleTimeout := errors.AsType[*quic.IdleTimeoutError](err)
 	streamError, streamCanceled := errors.AsType[*quic.StreamError](err)
 	connectionError, connectionCanceled := errors.AsType[*quic.ApplicationError](err)
 
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded), idleTimeout:
-		return TransferTimedOut, "transfer_timed_out"
+		return metadata.TransferTimedOut, "transfer_timed_out"
 	case errors.Is(err, context.Canceled),
 		streamCanceled && streamError.Remote && streamError.ErrorCode == metadata.StreamCancelCode,
 		connectionCanceled && connectionError.Remote && connectionError.ErrorCode == metadata.ConnectionCancelCode:
-		return TransferCanceled, "transfer_canceled"
+		return metadata.TransferCanceled, "transfer_canceled"
 	case err != nil:
-		return TransferFailed, "transfer_failed"
+		return metadata.TransferFailed, "transfer_failed"
 	case accepted:
-		return TransferSucceeded, "transfer_succeeded"
+		return metadata.TransferSucceeded, "transfer_succeeded"
 	default:
-		return TransferDeclined, "transfer_declined"
+		return metadata.TransferDeclined, "transfer_declined"
 	}
 }
 

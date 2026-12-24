@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func assertProgressReports(t *testing.T, reports []event.Event, id metadata.TransferId, direction TransferDirection, total, processed uint64) {
+func assertProgressReports(t *testing.T, reports []event.Event, id metadata.TransferId, direction metadata.TransferDirection, total, processed uint64) {
 	t.Helper()
 	require.GreaterOrEqual(t, len(reports), 2)
 
@@ -38,7 +38,7 @@ func TestProgressReporter(t *testing.T) {
 		t.Parallel()
 
 		var reports []event.Event
-		reporter := newProgressReporter("transfer-123", TransferSend, 100, func(e event.Event) error {
+		reporter := newProgressReporter("transfer-123", metadata.TransferSend, 100, func(e event.Event) error {
 			reports = append(reports, e)
 			return nil
 		})
@@ -60,7 +60,7 @@ func TestProgressReporter(t *testing.T) {
 		require.Len(t, reports, 2)
 		reporter.emit()
 		require.Len(t, reports, 3)
-		assertProgressReports(t, reports, "transfer-123", TransferSend, 100, 110)
+		assertProgressReports(t, reports, "transfer-123", metadata.TransferSend, 100, 110)
 		assert.EqualValues(t, 60, reports[1].Payload().(*ProgressReportPayload).BytesProcessed)
 	})
 
@@ -68,7 +68,7 @@ func TestProgressReporter(t *testing.T) {
 		t.Parallel()
 
 		var reports []event.Event
-		reporter := newProgressReporter("empty", TransferReceive, 0, func(e event.Event) error {
+		reporter := newProgressReporter("empty", metadata.TransferReceive, 0, func(e event.Event) error {
 			reports = append(reports, e)
 			return nil
 		})
@@ -76,14 +76,14 @@ func TestProgressReporter(t *testing.T) {
 		reporter.emit()
 
 		require.Len(t, reports, 2)
-		assertProgressReports(t, reports, "empty", TransferReceive, 0, 0)
+		assertProgressReports(t, reports, "empty", metadata.TransferReceive, 0, 0)
 	})
 
 	t.Run("failed emissions preserve progress and are throttled", func(t *testing.T) {
 		t.Parallel()
 
 		var attempts []event.Event
-		reporter := newProgressReporter("transfer-123", TransferReceive, 10, func(e event.Event) error {
+		reporter := newProgressReporter("transfer-123", metadata.TransferReceive, 10, func(e event.Event) error {
 			attempts = append(attempts, e)
 			return errors.New("event delivery failed")
 		})
@@ -95,13 +95,13 @@ func TestProgressReporter(t *testing.T) {
 		reporter.report(4)
 		require.Len(t, attempts, 1)
 		reporter.emit()
-		assertProgressReports(t, attempts, "transfer-123", TransferReceive, 10, 7)
+		assertProgressReports(t, attempts, "transfer-123", metadata.TransferReceive, 10, 7)
 	})
 
 	t.Run("missing emitter does not prevent accounting", func(t *testing.T) {
 		t.Parallel()
 
-		reporter := newProgressReporter("transfer-123", TransferSend, 5, nil)
+		reporter := newProgressReporter("transfer-123", metadata.TransferSend, 5, nil)
 		reporter.emit()
 		reporter.report(5)
 		reporter.emit()
@@ -128,7 +128,7 @@ func TestProgressWriter(t *testing.T) {
 			t.Parallel()
 
 			var reports []event.Event
-			reporter := newProgressReporter("transfer-123", TransferSend, 5, func(e event.Event) error {
+			reporter := newProgressReporter("transfer-123", metadata.TransferSend, 5, func(e event.Event) error {
 				reports = append(reports, e)
 				return errors.New("progress delivery failed")
 			})

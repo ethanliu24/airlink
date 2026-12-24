@@ -1330,7 +1330,7 @@ func TestReceiveData(t *testing.T) {
 				assert.Equal(t, string(data), writer.data)
 				assert.Equal(t, []string{"close", "commit"}, writer.calls)
 				assert.Equal(t, []file.WriterCommitMode{file.WriteCommitRaise}, writer.commitModes)
-				assertProgressReports(t, reports, "receive-data", TransferReceive, uint64(len(data)), uint64(len(data)))
+				assertProgressReports(t, reports, "receive-data", metadata.TransferReceive, uint64(len(data)), uint64(len(data)))
 			})
 		}
 	})
@@ -1404,7 +1404,7 @@ func TestReceiveData(t *testing.T) {
 
 		require.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, 5, n)
-		assertProgressReports(t, reports, "interrupted-receive", TransferReceive, 10, 5)
+		assertProgressReports(t, reports, "interrupted-receive", metadata.TransferReceive, 10, 5)
 	})
 
 	t.Run("commits writer after receiving data", func(t *testing.T) {
@@ -1815,7 +1815,7 @@ func TestReceiveData(t *testing.T) {
 		assert.Equal(t, len(data)-1, n)
 		assert.Equal(t, data[:len(data)-1], writer.data)
 		assert.Equal(t, []string{"abort"}, writer.calls)
-		assertProgressReports(t, reports, "short-write", TransferReceive, uint64(len(data)), uint64(len(data)-1))
+		assertProgressReports(t, reports, "short-write", metadata.TransferReceive, uint64(len(data)), uint64(len(data)-1))
 	})
 }
 

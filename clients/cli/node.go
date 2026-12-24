@@ -20,7 +20,7 @@ func nodeEventHandler(send func(tea.Msg)) event.EventHandlerFunc {
 		case *transfer.RequestSendFilePathPayload, *transfer.RequestSendPeerAddrPayload, *transfer.RequestSendPeerIdPayload:
 			send(payload)
 		case *transfer.TransferFinishedPayload:
-			if payload != nil && payload.Direction == transfer.TransferSend {
+			if payload != nil && payload.Direction == metadata.TransferSend {
 				send(payload)
 			}
 		}

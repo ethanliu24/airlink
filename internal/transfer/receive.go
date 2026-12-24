@@ -498,7 +498,7 @@ func (r *receive) receiveData() (totalBytes int, receiveErr error) {
 	totalBytesWrote := 0
 	buf := make([]byte, metadata.TransferReceiveBufferBytes)
 	hash := sha256.New()
-	reporter := newProgressReporter(r.id, TransferReceive, r.request.FileSize, r.emitAppEvent)
+	reporter := newProgressReporter(r.id, metadata.TransferReceive, r.request.FileSize, r.emitAppEvent)
 	reporter.emit()
 
 	for {

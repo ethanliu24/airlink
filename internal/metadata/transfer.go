@@ -12,3 +12,20 @@ const (
 )
 
 type TransferId = string
+
+type TransferDirection string
+
+const (
+	TransferSend    TransferDirection = "send"
+	TransferReceive TransferDirection = "receive"
+)
+
+type TransferOutcome string
+
+const (
+	TransferSucceeded TransferOutcome = "succeeded"
+	TransferDeclined  TransferOutcome = "declined"
+	TransferCanceled  TransferOutcome = "canceled"
+	TransferTimedOut  TransferOutcome = "timed_out"
+	TransferFailed    TransferOutcome = "failed"
+)

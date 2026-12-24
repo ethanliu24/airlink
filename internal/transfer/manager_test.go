@@ -50,11 +50,11 @@ func waitForManagerChannel(
 func assertSendStatus(t *testing.T, e event.Event, id metadata.TransferId, status TransferStatus) {
 	t.Helper()
 	require.Equal(t, TransferStatusChangedEvtName, e.Name())
-	require.Equal(t, &TransferStatusChangedPayload{TransferId: id, Direction: TransferSend, Status: status}, e.Payload())
+	require.Equal(t, &TransferStatusChangedPayload{TransferId: id, Direction: metadata.TransferSend, Status: status}, e.Payload())
 }
 
 // Return the other app events so existing progress assertions still check all progress reports.
-func assertTransferStatusSequence(t *testing.T, events []event.Event, id metadata.TransferId, direction TransferDirection, expected ...TransferStatus) []event.Event {
+func assertTransferStatusSequence(t *testing.T, events []event.Event, id metadata.TransferId, direction metadata.TransferDirection, expected ...TransferStatus) []event.Event {
 	t.Helper()
 	var statuses []TransferStatus
 	var other []event.Event
@@ -150,7 +150,7 @@ func TestManagerRegister(t *testing.T) {
 				},
 			}
 
-			id, err := manager.register(context.Background(), &transferEntry{transfer: transferUnderTest, status: PendingStatus, direction: TransferSend})
+			id, err := manager.register(context.Background(), &transferEntry{transfer: transferUnderTest, status: PendingStatus, direction: metadata.TransferSend})
 
 			assert.Equal(t, tt.expectedCalls, calls)
 
@@ -193,7 +193,7 @@ func TestManagerRegister(t *testing.T) {
 				},
 			}
 
-			id, err := manager.register(context.Background(), &transferEntry{transfer: transferUnderTest, status: PendingStatus, direction: TransferSend})
+			id, err := manager.register(context.Background(), &transferEntry{transfer: transferUnderTest, status: PendingStatus, direction: metadata.TransferSend})
 			transferId := transferUnderTest.getId()
 
 			require.NoError(t, err)
@@ -309,14 +309,14 @@ func TestManagerSend(t *testing.T) {
 		assert.Equal(t, &SendTransferCompletedPayload{
 			TransferId: gotID,
 			Result:     &SendResult{Accepted: true},
-			Outcome:    TransferSucceeded,
+			Outcome:    metadata.TransferSucceeded,
 			Code:       "transfer_succeeded",
 		}, completed.Payload())
 		assertSendStatus(t, progressEvents[0], gotID, PendingStatus)
 		assertSendStatus(t, progressEvents[1], gotID, ActiveStatus)
 		assertSendStatus(t, progressEvents[len(progressEvents)-1], gotID, SucceededStatus)
-		progressEvents = assertTransferStatusSequence(t, progressEvents, gotID, TransferSend, PendingStatus, ActiveStatus, SucceededStatus)
-		assertProgressReports(t, progressEvents, gotID, TransferSend, uint64(len(data)), uint64(len(data)))
+		progressEvents = assertTransferStatusSequence(t, progressEvents, gotID, metadata.TransferSend, PendingStatus, ActiveStatus, SucceededStatus)
+		assertProgressReports(t, progressEvents, gotID, metadata.TransferSend, uint64(len(data)), uint64(len(data)))
 		assert.Empty(t, nodeEvents)
 		_, registered := manager.getTransfer(id)
 		require.False(t, registered)
@@ -586,9 +586,9 @@ func TestManagerReceive(t *testing.T) {
 			result, ok := payload.Result.(*ReceiveResult)
 			require.True(t, ok)
 			assert.ErrorIs(t, result.Err, tc.readErr)
-			assert.Equal(t, TransferOutcome(tc.status), payload.Outcome)
+			assert.Equal(t, metadata.TransferOutcome(tc.status), payload.Outcome)
 			assert.Equal(t, tc.code, payload.Code)
-			require.Empty(t, assertTransferStatusSequence(t, statusEvents, gotID, TransferReceive, PendingStatus, tc.status))
+			require.Empty(t, assertTransferStatusSequence(t, statusEvents, gotID, metadata.TransferReceive, PendingStatus, tc.status))
 			assert.Nil(t, result.Response)
 			assert.Empty(t, nodeEvents)
 			_, registered := manager.getTransfer(id)
@@ -780,10 +780,10 @@ func TestManagerCancelSend(t *testing.T) {
 			require.Error(t, manager.CancelSend(id))
 			require.Empty(t, nodeEvents)
 			if sending {
-				progressEvents = assertTransferStatusSequence(t, progressEvents, id, TransferSend, PendingStatus, ActiveStatus, CanceledStatus)
-				assertProgressReports(t, progressEvents, id, TransferSend, uint64(len(data)), uint64(metadata.TransferSendBufferBytes))
+				progressEvents = assertTransferStatusSequence(t, progressEvents, id, metadata.TransferSend, PendingStatus, ActiveStatus, CanceledStatus)
+				assertProgressReports(t, progressEvents, id, metadata.TransferSend, uint64(len(data)), uint64(metadata.TransferSendBufferBytes))
 			} else {
-				progressEvents = assertTransferStatusSequence(t, progressEvents, id, TransferSend, PendingStatus, CanceledStatus)
+				progressEvents = assertTransferStatusSequence(t, progressEvents, id, metadata.TransferSend, PendingStatus, CanceledStatus)
 				assert.Empty(t, progressEvents)
 			}
 
@@ -854,14 +854,14 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 			if tc.response == nil {
 				assert.ErrorIs(t, result.Err, io.EOF)
 				assert.Nil(t, result.RejectReason)
-				progressEvents = assertTransferStatusSequence(t, progressEvents, id, TransferSend, PendingStatus, FailedStatus)
-				require.Equal(t, TransferFailed, payload.Outcome)
+				progressEvents = assertTransferStatusSequence(t, progressEvents, id, metadata.TransferSend, PendingStatus, FailedStatus)
+				require.Equal(t, metadata.TransferFailed, payload.Outcome)
 			} else {
 				assert.NoError(t, result.Err)
 				require.NotNil(t, result.RejectReason)
 				assert.Equal(t, rejectReason, *result.RejectReason)
-				progressEvents = assertTransferStatusSequence(t, progressEvents, id, TransferSend, PendingStatus, DeclinedStatus)
-				require.Equal(t, TransferDeclined, payload.Outcome)
+				progressEvents = assertTransferStatusSequence(t, progressEvents, id, metadata.TransferSend, PendingStatus, DeclinedStatus)
+				require.Equal(t, metadata.TransferDeclined, payload.Outcome)
 			}
 			assert.Empty(t, nodeEvents)
 			assert.Empty(t, progressEvents)
@@ -1019,7 +1019,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			if tc.duplicate != "" {
 				duplicateEvent := waitForReceiveEvent(t, appEvents)
 				require.Equal(t, ReceiveDuplicateFileNameEvtName, duplicateEvent.Name())
-				assertProgressReports(t, progressEvents, id, TransferReceive, request.FileSize, uint64(len(tc.data)))
+				assertProgressReports(t, progressEvents, id, metadata.TransferReceive, request.FileSize, uint64(len(tc.data)))
 				assert.Equal(t, &ReceiveDuplicateFileNamePayload{
 					TransferId: id, DestinationPath: destination, Done: started.(*receive).ctx.Done(),
 				}, duplicateEvent.Payload())
@@ -1112,10 +1112,10 @@ func TestManagerReceiveCompletion(t *testing.T) {
 				terminal = DeclinedStatus
 			}
 			wantStatuses = append(wantStatuses, terminal)
-			require.Empty(t, assertTransferStatusSequence(t, statusEvents, id, TransferReceive, wantStatuses...))
-			require.Equal(t, TransferOutcome(terminal), payload.Outcome)
+			require.Empty(t, assertTransferStatusSequence(t, statusEvents, id, metadata.TransferReceive, wantStatuses...))
+			require.Equal(t, metadata.TransferOutcome(terminal), payload.Outcome)
 			if tc.accepted && !tc.invalidDefaultDir {
-				assertProgressReports(t, progressEvents, id, TransferReceive, request.FileSize, uint64(len(tc.data)))
+				assertProgressReports(t, progressEvents, id, metadata.TransferReceive, request.FileSize, uint64(len(tc.data)))
 			} else {
 				assert.Empty(t, progressEvents)
 			}
@@ -1539,7 +1539,7 @@ func TestManagerSendRequestsMissingInputs(t *testing.T) {
 
 			e := waitForReceiveEvent(t, nodeEvents)
 			require.Equal(t, SendTransferCompletedEvtName, e.Name())
-			require.Equal(t, &SendTransferCompletedPayload{TransferId: id, Result: &SendResult{Accepted: true}, Outcome: TransferSucceeded, Code: "transfer_succeeded"}, e.Payload())
+			require.Equal(t, &SendTransferCompletedPayload{TransferId: id, Result: &SendResult{Accepted: true}, Outcome: metadata.TransferSucceeded, Code: "transfer_succeeded"}, e.Payload())
 			require.Equal(t, SendRequest{FilePath: path, PeerAddr: addr, PeerId: peerID}, <-requests)
 			assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, PendingStatus)
 			assertSendStatus(t, waitForReceiveEvent(t, appEvents), id, ActiveStatus)
@@ -1549,8 +1549,8 @@ func TestManagerSendRequestsMissingInputs(t *testing.T) {
 			}
 			require.NotEmpty(t, progressEvents)
 			assertSendStatus(t, progressEvents[len(progressEvents)-1], id, SucceededStatus)
-			progressEvents = assertTransferStatusSequence(t, progressEvents, id, TransferSend, SucceededStatus)
-			assertProgressReports(t, progressEvents, id, TransferSend, 5, 5)
+			progressEvents = assertTransferStatusSequence(t, progressEvents, id, metadata.TransferSend, SucceededStatus)
+			assertProgressReports(t, progressEvents, id, metadata.TransferSend, 5, 5)
 			require.Error(t, m.CancelSend(id))
 		})
 	}
@@ -1813,7 +1813,7 @@ func TestManagerSelectPeerAndReselectFile(t *testing.T) {
 
 func TestManagerUpdateTransferStatus(t *testing.T) {
 	const id = "send"
-	entry := &transferEntry{transfer: &send{}, direction: TransferSend, status: DraftStatus}
+	entry := &transferEntry{transfer: &send{}, direction: metadata.TransferSend, status: DraftStatus}
 	m := &Manager{transfers: map[metadata.TransferId]*transferEntry{
 		id: entry,
 	}}
@@ -1836,7 +1836,7 @@ func TestManagerUpdateTransferStatus(t *testing.T) {
 	m.updateTransferStatus(id, ActiveStatus)
 	require.Same(t, entry, m.transfers[id])
 	require.Equal(t, ActiveStatus, m.transfers[id].status)
-	require.Empty(t, assertTransferStatusSequence(t, emitted, id, TransferSend, PendingStatus, ActiveStatus))
+	require.Empty(t, assertTransferStatusSequence(t, emitted, id, metadata.TransferSend, PendingStatus, ActiveStatus))
 }
 
 func TestManagerSendContinuesWhenStatusDeliveryFails(t *testing.T) {
@@ -1864,9 +1864,9 @@ func TestManagerSendContinuesWhenStatusDeliveryFails(t *testing.T) {
 	id, err := sendTestStream(m, ctx, &mockStream{readFunc: response.Read}, "test.txt", nil)
 	require.NoError(t, err)
 	completed := waitForReceiveEvent(t, nodeEvents).Payload().(*SendTransferCompletedPayload)
-	require.Equal(t, TransferSucceeded, completed.Outcome)
+	require.Equal(t, metadata.TransferSucceeded, completed.Outcome)
 	require.NoError(t, completed.Result.(*SendResult).Err)
-	assertProgressReports(t, assertTransferStatusSequence(t, events, id, TransferSend, PendingStatus, ActiveStatus, SucceededStatus), id, TransferSend, 5, 5)
+	assertProgressReports(t, assertTransferStatusSequence(t, events, id, metadata.TransferSend, PendingStatus, ActiveStatus, SucceededStatus), id, metadata.TransferSend, 5, 5)
 }
 
 func TestClassifyTransferOutcome(t *testing.T) {
@@ -1874,19 +1874,19 @@ func TestClassifyTransferOutcome(t *testing.T) {
 		name     string
 		accepted bool
 		err      error
-		want     TransferOutcome
+		want     metadata.TransferOutcome
 	}{
-		{"success", true, nil, TransferSucceeded},
-		{"declined", false, nil, TransferDeclined},
-		{"failure after acceptance", true, io.ErrUnexpectedEOF, TransferFailed},
-		{"local cancellation", false, context.Canceled, TransferCanceled},
-		{"remote stream cancellation", true, &quic.StreamError{Remote: true, ErrorCode: metadata.StreamCancelCode}, TransferCanceled},
-		{"remote connection cancellation", false, &quic.ApplicationError{Remote: true, ErrorCode: metadata.ConnectionCancelCode}, TransferCanceled},
-		{"unrelated remote connection error", true, &quic.ApplicationError{Remote: true, ErrorCode: 99}, TransferFailed},
-		{"local stream error", true, &quic.StreamError{Remote: false, ErrorCode: metadata.StreamCancelCode}, TransferFailed},
-		{"deadline", false, errors.Join(io.EOF, context.DeadlineExceeded), TransferTimedOut},
-		{"OS deadline", false, os.ErrDeadlineExceeded, TransferTimedOut},
-		{"QUIC idle timeout", false, &quic.IdleTimeoutError{}, TransferTimedOut},
+		{"success", true, nil, metadata.TransferSucceeded},
+		{"declined", false, nil, metadata.TransferDeclined},
+		{"failure after acceptance", true, io.ErrUnexpectedEOF, metadata.TransferFailed},
+		{"local cancellation", false, context.Canceled, metadata.TransferCanceled},
+		{"remote stream cancellation", true, &quic.StreamError{Remote: true, ErrorCode: metadata.StreamCancelCode}, metadata.TransferCanceled},
+		{"remote connection cancellation", false, &quic.ApplicationError{Remote: true, ErrorCode: metadata.ConnectionCancelCode}, metadata.TransferCanceled},
+		{"unrelated remote connection error", true, &quic.ApplicationError{Remote: true, ErrorCode: 99}, metadata.TransferFailed},
+		{"local stream error", true, &quic.StreamError{Remote: false, ErrorCode: metadata.StreamCancelCode}, metadata.TransferFailed},
+		{"deadline", false, errors.Join(io.EOF, context.DeadlineExceeded), metadata.TransferTimedOut},
+		{"OS deadline", false, os.ErrDeadlineExceeded, metadata.TransferTimedOut},
+		{"QUIC idle timeout", false, &quic.IdleTimeoutError{}, metadata.TransferTimedOut},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			outcome, code := classifyTransferOutcome(tc.accepted, tc.err)

@@ -115,8 +115,8 @@ func TestSendFinishedBeforeInitialResult(t *testing.T) {
 	result, _ := model.Update(&page, &commands.TransferSendMsg{AbsPath: "/file.txt", PeerId: "peer", PeerAddr: "127.0.0.1:9000"})
 	cmd := result.Command
 	require.NotNil(t, page.Starting)
-	model.Update(&page, &engineTransfer.TransferFinishedPayload{TransferId: "finished", Direction: engineTransfer.TransferSend, Outcome: engineTransfer.TransferSucceeded})
-	model.Update(&page, &engineTransfer.TransferFinishedPayload{TransferId: "other", Direction: engineTransfer.TransferSend, Outcome: engineTransfer.TransferSucceeded})
+	model.Update(&page, &engineTransfer.TransferFinishedPayload{TransferId: "finished", Direction: metadata.TransferSend, Outcome: metadata.TransferSucceeded})
+	model.Update(&page, &engineTransfer.TransferFinishedPayload{TransferId: "other", Direction: metadata.TransferSend, Outcome: metadata.TransferSucceeded})
 	model.Update(&page, cmd())
 	require.False(t, page.HasSend(), "a finished transfer must not reopen the cancelable page")
 }
