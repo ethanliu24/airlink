@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"airlink/clients/cli/commands"
+	"airlink/internal/metadata"
 	engineTransfer "airlink/internal/transfer"
 	"errors"
 	"net"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestCancelFocusedTransfer(t *testing.T) {
-	var canceled engineTransfer.TransferId
+	var canceled metadata.TransferId
 	model := Model{Node: &testSendNode{cancel: func(id string) error { canceled = id; return nil }}}
 	var page PageState
 	model.Update(&page, &engineTransfer.RequestSendFilePathPayload{TransferId: "pending", Done: make(chan struct{})})

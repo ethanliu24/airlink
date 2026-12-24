@@ -13,6 +13,7 @@ type store struct {
 	Profile      *storage.Document[documents.ProfileDocument]
 	TrustedPeers *storage.Document[documents.TrustedPeersDocument]
 	Settings     *storage.Document[documents.SettingsDocument]
+	History      *storage.Document[documents.SettingsDocument]
 	privateKey   documents.PrivateKeyStore
 }
 

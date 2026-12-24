@@ -5,6 +5,7 @@ import (
 	"airlink/internal/metadata"
 	"airlink/internal/security"
 	"airlink/internal/transfer"
+
 	"context"
 	"crypto/tls"
 	"errors"
@@ -20,7 +21,7 @@ import (
 var ErrUnexpectedPeerID = errors.New("unexpected peer ID")
 
 type Sender interface {
-	Send(expectedPeerID metadata.PeerId, addr *net.UDPAddr, filename string, tlsConfig *tls.Config, quicConfig *quic.Config) (transfer.TransferId, error)
+	Send(expectedPeerID metadata.PeerId, addr *net.UDPAddr, filename string, tlsConfig *tls.Config, quicConfig *quic.Config) (metadata.TransferId, error)
 	CleanUp()
 }
 
@@ -113,7 +114,7 @@ func (s *sender) Send(
 	filename string,
 	tlsConfig *tls.Config,
 	quicConfig *quic.Config,
-) (transfer.TransferId, error) {
+) (metadata.TransferId, error) {
 	if err := s.ctx.Err(); err != nil {
 		return "", fmt.Errorf("sender closed: %w", err)
 	}

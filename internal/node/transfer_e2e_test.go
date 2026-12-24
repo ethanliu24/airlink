@@ -5,6 +5,7 @@ import (
 	"airlink/internal/metadata"
 	"airlink/internal/security/models"
 	"airlink/internal/transfer"
+
 	transferModels "airlink/internal/transfer/models"
 	"airlink/internal/wire"
 	"bytes"
@@ -40,7 +41,7 @@ func collectTransferOutcome(t *testing.T, events <-chan event.Event) (*transfer.
 	}
 }
 
-func assertNodeTransferStatuses(t *testing.T, statuses []*transfer.TransferStatusChangedPayload, id transfer.TransferId, direction transfer.TransferDirection, want ...transfer.TransferStatus) {
+func assertNodeTransferStatuses(t *testing.T, statuses []*transfer.TransferStatusChangedPayload, id metadata.TransferId, direction transfer.TransferDirection, want ...transfer.TransferStatus) {
 	t.Helper()
 	require.Len(t, statuses, len(want))
 	for i, status := range statuses {
@@ -277,7 +278,7 @@ func TestSendFailsWhenPeerDisconnectsMidTransfer(t *testing.T) {
 	defer cancel()
 
 	type sendRegistration struct {
-		id  transfer.TransferId
+		id  metadata.TransferId
 		err error
 	}
 	registered := make(chan sendRegistration, 1)

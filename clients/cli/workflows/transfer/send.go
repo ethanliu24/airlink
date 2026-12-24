@@ -2,14 +2,15 @@ package transfer
 
 import (
 	"airlink/clients/cli/commands"
-	"airlink/internal/transfer"
+	"airlink/internal/metadata"
+
 	"fmt"
 	"net"
 )
 
 type SendResultMsg struct {
 	start *sendStart
-	ID    transfer.TransferId
+	ID    metadata.TransferId
 	Err   error
 }
 
@@ -22,7 +23,7 @@ const (
 	MissingPeerAddr MissingSendField = "peer address"
 )
 
-func Send(n SendNode, msg commands.TransferSendMsg) (transfer.TransferId, error) {
+func Send(n SendNode, msg commands.TransferSendMsg) (metadata.TransferId, error) {
 	var addr *net.UDPAddr
 	if msg.PeerAddr != "" {
 		var err error

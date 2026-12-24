@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"airlink/internal/event"
+	"airlink/internal/metadata"
 	"io"
 	"time"
 )
@@ -9,7 +10,7 @@ import (
 const progressInterval = 100 * time.Millisecond
 
 type progressReporter struct {
-	transferId     TransferId
+	transferId     metadata.TransferId
 	direction      TransferDirection
 	bytesProcessed uint64
 	totalBytes     uint64
@@ -50,7 +51,7 @@ func (pr *progressReporter) emit() {
 }
 
 func newProgressReporter(
-	transferId TransferId,
+	transferId metadata.TransferId,
 	direction TransferDirection,
 	totalBytes uint64,
 	emitAppEvent event.EmitEventFunc,

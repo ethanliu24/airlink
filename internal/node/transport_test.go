@@ -8,6 +8,7 @@ import (
 	"airlink/internal/security"
 	"airlink/internal/security/models"
 	"airlink/internal/transfer"
+
 	transferModels "airlink/internal/transfer/models"
 	"airlink/internal/transport"
 	"airlink/internal/wire"
@@ -90,7 +91,7 @@ func newLoopbackTestNode(t *testing.T, handler event.EventHandlerFunc) *P2PNode 
 	return node
 }
 
-func assertNodeProgress(t *testing.T, reports []*transfer.ProgressReportPayload, id transfer.TransferId, direction transfer.TransferDirection, total uint64) {
+func assertNodeProgress(t *testing.T, reports []*transfer.ProgressReportPayload, id metadata.TransferId, direction transfer.TransferDirection, total uint64) {
 	t.Helper()
 	require.GreaterOrEqual(t, len(reports), 2)
 	var previous uint64
@@ -302,7 +303,7 @@ func TestSendFileReturnsStreamAndRegistrationErrors(t *testing.T) {
 			sender.sender = transport.NewSender(
 				sender.nodeId,
 				sender.transport,
-				func(ctx context.Context, request transfer.SendRequest, open transfer.OpenSendStreamFunc) (transfer.TransferId, error) {
+				func(ctx context.Context, request transfer.SendRequest, open transfer.OpenSendStreamFunc) (metadata.TransferId, error) {
 					stream, complete, err := open(ctx, request)
 					if err != nil {
 						return "", err
@@ -343,8 +344,8 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 
 	requests := make(chan event.Event, 4)
 	received := make(chan event.Event, 2)
-	receiveProgress := make(map[transfer.TransferId][]*transfer.ProgressReportPayload)
-	receiveStatuses := make(map[transfer.TransferId][]*transfer.TransferStatusChangedPayload)
+	receiveProgress := make(map[metadata.TransferId][]*transfer.ProgressReportPayload)
+	receiveStatuses := make(map[metadata.TransferId][]*transfer.TransferStatusChangedPayload)
 	receiver := newLoopbackTestNode(t, func(e event.Event) error {
 		switch e.Name() {
 		case transfer.ProgressReportEvtName:
@@ -361,8 +362,8 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 		return nil
 	})
 	sent := make(chan event.Event, 2)
-	sendProgress := make(map[transfer.TransferId][]*transfer.ProgressReportPayload)
-	sendStatuses := make(map[transfer.TransferId][]*transfer.TransferStatusChangedPayload)
+	sendProgress := make(map[metadata.TransferId][]*transfer.ProgressReportPayload)
+	sendStatuses := make(map[metadata.TransferId][]*transfer.TransferStatusChangedPayload)
 	sender := newLoopbackTestNode(t, func(e event.Event) error {
 		switch e.Name() {
 		case transfer.ProgressReportEvtName:
@@ -381,7 +382,7 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("hello"), 0600))
 
 	type result struct {
-		id  transfer.TransferId
+		id  metadata.TransferId
 		err error
 	}
 
@@ -393,7 +394,7 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 		}()
 	}
 
-	ids := make(map[transfer.TransferId]struct{}, 2)
+	ids := make(map[metadata.TransferId]struct{}, 2)
 	for range 2 {
 		select {
 		case result := <-results:
@@ -406,7 +407,7 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 	}
 	require.Len(t, ids, 2)
 
-	approvals := make([]transfer.TransferId, 0, 2)
+	approvals := make([]metadata.TransferId, 0, 2)
 	for range 2 {
 		select {
 		case e := <-requests:
@@ -436,8 +437,8 @@ func TestConcurrentSendFileReturnsDistinctIDsBeforeApproval(t *testing.T) {
 		}
 	}
 
-	finishedSendIDs := make([]transfer.TransferId, 0, 2)
-	finishedReceiveIDs := make([]transfer.TransferId, 0, 2)
+	finishedSendIDs := make([]metadata.TransferId, 0, 2)
+	finishedReceiveIDs := make([]metadata.TransferId, 0, 2)
 	for range 2 {
 		finished := nextTransferOutcome(t, sent)
 		require.Equal(t, transfer.TransferSucceeded, finished.Outcome)

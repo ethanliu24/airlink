@@ -16,26 +16,26 @@ import (
 )
 
 type testSendNode struct {
-	send       func(metadata.PeerId, *net.UDPAddr, string) (engineTransfer.TransferId, error)
-	submitFile func(engineTransfer.TransferId, string) error
-	updateFile func(engineTransfer.TransferId, string) error
-	submitPeer func(engineTransfer.TransferId, metadata.PeerId, *net.UDPAddr) error
-	cancel     func(engineTransfer.TransferId) error
+	send       func(metadata.PeerId, *net.UDPAddr, string) (metadata.TransferId, error)
+	submitFile func(metadata.TransferId, string) error
+	updateFile func(metadata.TransferId, string) error
+	submitPeer func(metadata.TransferId, metadata.PeerId, *net.UDPAddr) error
+	cancel     func(metadata.TransferId) error
 }
 
-func (n *testSendNode) SendFile(id metadata.PeerId, addr *net.UDPAddr, file string) (engineTransfer.TransferId, error) {
+func (n *testSendNode) SendFile(id metadata.PeerId, addr *net.UDPAddr, file string) (metadata.TransferId, error) {
 	return n.send(id, addr, file)
 }
-func (n *testSendNode) SubmitSendFilePath(id engineTransfer.TransferId, path string) error {
+func (n *testSendNode) SubmitSendFilePath(id metadata.TransferId, path string) error {
 	return n.submitFile(id, path)
 }
-func (n *testSendNode) UpdateSendFilePath(id engineTransfer.TransferId, path string) error {
+func (n *testSendNode) UpdateSendFilePath(id metadata.TransferId, path string) error {
 	return n.updateFile(id, path)
 }
-func (n *testSendNode) SubmitSendPeer(id engineTransfer.TransferId, peer metadata.PeerId, addr *net.UDPAddr) error {
+func (n *testSendNode) SubmitSendPeer(id metadata.TransferId, peer metadata.PeerId, addr *net.UDPAddr) error {
 	return n.submitPeer(id, peer, addr)
 }
-func (n *testSendNode) CancelSend(id engineTransfer.TransferId) error { return n.cancel(id) }
+func (n *testSendNode) CancelSend(id metadata.TransferId) error { return n.cancel(id) }
 
 func TestSendWorkflowSelection(t *testing.T) {
 	const id = "engine-transfer"

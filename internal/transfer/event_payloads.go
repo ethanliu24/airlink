@@ -11,7 +11,7 @@ const moduleEventPrefix = "transfer"
 const TransferStatusChangedEvtName = moduleEventPrefix + "." + "statusChanged"
 
 type TransferStatusChangedPayload struct {
-	TransferId TransferId
+	TransferId metadata.TransferId
 	Direction  TransferDirection
 	Status     TransferStatus
 }
@@ -19,14 +19,14 @@ type TransferStatusChangedPayload struct {
 const RequestSendFilePathEvtName = moduleEventPrefix + "." + "requestSendFilePath"
 
 type RequestSendFilePathPayload struct {
-	TransferId TransferId
+	TransferId metadata.TransferId
 	Done       <-chan struct{}
 }
 
 const RequestSendPeerAddrEvtName = moduleEventPrefix + "." + "requestSendPeerAddr"
 
 type RequestSendPeerAddrPayload struct {
-	TransferId TransferId
+	TransferId metadata.TransferId
 	FilePath   string
 	PeerId     metadata.PeerId
 	Done       <-chan struct{}
@@ -35,7 +35,7 @@ type RequestSendPeerAddrPayload struct {
 const RequestSendPeerIdEvtName = moduleEventPrefix + "." + "requestSendPeerId"
 
 type RequestSendPeerIdPayload struct {
-	TransferId TransferId
+	TransferId metadata.TransferId
 	FilePath   string
 	PeerAddr   *net.UDPAddr
 	Done       <-chan struct{}
@@ -44,7 +44,7 @@ type RequestSendPeerIdPayload struct {
 const RequestTransferAcceptanceEvtName = moduleEventPrefix + "." + "requestTransferAcceptance"
 
 type RequestTransferAcceptancePayload struct {
-	TransferId TransferId
+	TransferId metadata.TransferId
 	Filename   string
 	FileSize   uint64
 	Mime       string
@@ -55,21 +55,21 @@ type RequestTransferAcceptancePayload struct {
 const RequestDownloadDestinationEvtName = moduleEventPrefix + "." + "requestDownloadDestination"
 
 type RequestDownloadDestinationPayload struct {
-	TransferId TransferId
+	TransferId metadata.TransferId
 	Done       <-chan struct{}
 }
 
 const TransferTimedOutEvtName = moduleEventPrefix + "." + "timedOut"
 
 type TransferTimedOutPayload struct {
-	TransferId TransferId
+	TransferId metadata.TransferId
 	Message    string
 }
 
 const ReceiveDuplicateFileNameEvtName = moduleEventPrefix + "." + "duplicateFileName"
 
 type ReceiveDuplicateFileNamePayload struct {
-	TransferId      TransferId
+	TransferId      metadata.TransferId
 	DestinationPath string
 	Done            <-chan struct{}
 }
@@ -96,7 +96,7 @@ const (
 const TrustSaveFailedWarningCode = "trust_save_failed"
 
 type TransferFinishedPayload struct {
-	TransferId  TransferId
+	TransferId  metadata.TransferId
 	Direction   TransferDirection
 	Outcome     TransferOutcome
 	Code        string
@@ -106,7 +106,7 @@ type TransferFinishedPayload struct {
 const SendTransferCompletedEvtName = moduleEventPrefix + "." + "sendTransferCompleted"
 
 type SendTransferCompletedPayload struct {
-	TransferId TransferId
+	TransferId metadata.TransferId
 	Result     TransferResult
 	Outcome    TransferOutcome
 	Code       string
@@ -115,7 +115,7 @@ type SendTransferCompletedPayload struct {
 const ReceiveTransferCompletedEvtName = moduleEventPrefix + "." + "receiveTransferCompleted"
 
 type ReceiveTransferCompletedPayload struct {
-	TransferId TransferId
+	TransferId metadata.TransferId
 	Result     TransferResult
 	Peer       *security.PeerIdentity
 	Outcome    TransferOutcome
@@ -125,7 +125,7 @@ type ReceiveTransferCompletedPayload struct {
 const ProgressReportEvtName = moduleEventPrefix + "." + "progressReport"
 
 type ProgressReportPayload struct {
-	TransferId     TransferId
+	TransferId     metadata.TransferId
 	Direction      TransferDirection
 	BytesProcessed uint64
 	TotalBytes     uint64

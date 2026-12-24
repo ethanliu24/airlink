@@ -4,16 +4,16 @@ import (
 	"airlink/clients/cli/components"
 	"airlink/internal/discovery"
 	"airlink/internal/metadata"
-	engineTransfer "airlink/internal/transfer"
+
 	"net"
 )
 
 type SendNode interface {
-	SendFile(metadata.PeerId, *net.UDPAddr, string) (engineTransfer.TransferId, error)
-	SubmitSendFilePath(engineTransfer.TransferId, string) error
-	UpdateSendFilePath(engineTransfer.TransferId, string) error
-	SubmitSendPeer(engineTransfer.TransferId, metadata.PeerId, *net.UDPAddr) error
-	CancelSend(engineTransfer.TransferId) error
+	SendFile(metadata.PeerId, *net.UDPAddr, string) (metadata.TransferId, error)
+	SubmitSendFilePath(metadata.TransferId, string) error
+	UpdateSendFilePath(metadata.TransferId, string) error
+	SubmitSendPeer(metadata.TransferId, metadata.PeerId, *net.UDPAddr) error
+	CancelSend(metadata.TransferId) error
 }
 
 type Model struct {
@@ -25,11 +25,11 @@ type Model struct {
 // specified command has returned its engine transfer ID.
 type sendStart struct {
 	canceled bool
-	finished []engineTransfer.TransferId
+	finished []metadata.TransferId
 }
 
 type PageState struct {
-	TransferId    engineTransfer.TransferId
+	TransferId    metadata.TransferId
 	Starting      *sendStart
 	Missing       MissingSendField
 	Done          <-chan struct{}

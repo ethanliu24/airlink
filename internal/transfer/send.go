@@ -62,7 +62,7 @@ const (
 const mimeDetectionBufferSizeBytes = 512
 
 type send struct {
-	id        TransferId
+	id        metadata.TransferId
 	setIdOnce sync.Once
 
 	setup    *sendSetup
@@ -92,11 +92,11 @@ type SendResult struct {
 
 func (s *SendResult) isTransferResult() {}
 
-func (s *send) getId() TransferId {
+func (s *send) getId() metadata.TransferId {
 	return s.id
 }
 
-func (s *send) setId(id TransferId) {
+func (s *send) setId(id metadata.TransferId) {
 	s.setIdOnce.Do(func() { s.id = id })
 }
 

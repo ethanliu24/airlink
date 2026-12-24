@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"airlink/internal/event"
+	"airlink/internal/metadata"
 	"errors"
 	"testing"
 	"time"
@@ -10,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func assertProgressReports(t *testing.T, reports []event.Event, id TransferId, direction TransferDirection, total, processed uint64) {
+func assertProgressReports(t *testing.T, reports []event.Event, id metadata.TransferId, direction TransferDirection, total, processed uint64) {
 	t.Helper()
 	require.GreaterOrEqual(t, len(reports), 2)
 
