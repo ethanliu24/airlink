@@ -87,7 +87,7 @@ func TestManagerRegisterCapsTransferHistory(t *testing.T) {
 	ctx := context.Background()
 	manager := &Manager{
 		ctx:             ctx,
-		transfers:       make(map[metadata.TransferId]*transferEntry),
+		transfers:       map[metadata.TransferId]*transferEntry{existing[0].TransferId: {}},
 		transferHistory: history,
 		generateID:      func() (metadata.TransferId, error) { return "new-transfer", nil },
 	}
@@ -97,7 +97,8 @@ func TestManagerRegisterCapsTransferHistory(t *testing.T) {
 	stored, err := history.Read()
 	require.NoError(t, err)
 	require.Len(t, stored.Entries, transferHistoryLimit)
-	require.Equal(t, existing[1:], stored.Entries[:transferHistoryLimit-1])
+	require.Equal(t, existing[0], stored.Entries[0])
+	require.Equal(t, existing[2:], stored.Entries[1:transferHistoryLimit-1])
 	require.Equal(t, id, stored.Entries[transferHistoryLimit-1].TransferId)
 }
 
@@ -869,6 +870,8 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 			var progressEvents []event.Event
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			history, err := documents.OpenTransferHistoryDocument(t.TempDir())
+			require.NoError(t, err)
 			manager := NewManager(
 				testAddr(),
 				testSenderName,
@@ -883,7 +886,7 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 				},
 				nil,
 				testManagerSettings(t),
-				nil,
+				history,
 				ctx,
 				cancel,
 				nil,
@@ -915,6 +918,17 @@ func TestManagerSendReportsUnsuccessfulCompletion(t *testing.T) {
 				progressEvents = assertTransferStatusSequence(t, progressEvents, id, metadata.TransferSend, PendingStatus, DeclinedStatus)
 				require.Equal(t, metadata.TransferDeclined, payload.Outcome)
 			}
+			stored, err := history.Read()
+			require.NoError(t, err)
+			require.Len(t, stored.Entries, 1)
+			record := stored.Entries[0]
+			assert.Equal(t, id, record.TransferId)
+			assert.Equal(t, metadata.TransferSend, record.Direction)
+			assert.Equal(t, payload.Outcome, record.Outcome)
+			assert.Equal(t, payload.Code, record.Code)
+			assert.Equal(t, "report.txt", record.Filename)
+			assert.False(t, record.StartedAt.IsZero())
+			assert.False(t, record.FinishedAt.Before(record.StartedAt))
 			assert.Empty(t, nodeEvents)
 			assert.Empty(t, progressEvents)
 		})
@@ -980,6 +994,8 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			defer cancel()
 
 			settings := testManagerSettings(t)
+			history, err := documents.OpenTransferHistoryDocument(t.TempDir())
+			require.NoError(t, err)
 			manager := NewManager(
 				testAddr(),
 				testSenderName,
@@ -1008,7 +1024,7 @@ func TestManagerReceiveCompletion(t *testing.T) {
 					return tc.trusted, nil
 				},
 				settings,
-				nil,
+				history,
 				ctx,
 				cancel,
 				nil,
@@ -1099,6 +1115,23 @@ func TestManagerReceiveCompletion(t *testing.T) {
 			assert.Equal(t, request.GetId(), result.Request.GetId())
 			require.NotNil(t, result.Response)
 			assert.Equal(t, tc.accepted, result.Response.GetAccepted())
+			stored, err := history.Read()
+			require.NoError(t, err)
+			require.Len(t, stored.Entries, 1)
+			record := stored.Entries[0]
+			assert.Equal(t, id, record.TransferId)
+			assert.Equal(t, metadata.TransferReceive, record.Direction)
+			assert.Equal(t, payload.Outcome, record.Outcome)
+			assert.Equal(t, payload.Code, record.Code)
+			assert.Equal(t, request.GetFilename(), record.Filename)
+			assert.Equal(t, &request.FileSize, record.SizeBytes)
+			assert.Equal(t, peer.PeerID(), record.PeerId)
+			assert.Equal(t, request.GetSenderName(), record.PeerName)
+			if payload.Outcome == metadata.TransferSucceeded {
+				assert.Equal(t, destination, record.DestinationPath)
+			} else {
+				assert.Empty(t, record.DestinationPath)
+			}
 			if tc.accepted {
 				assert.Equal(t, destination, result.DestinationPath)
 			} else {
