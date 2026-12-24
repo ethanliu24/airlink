@@ -45,7 +45,7 @@ func newReceiveCompletedEvent(t *testing.T, peer *security.PeerIdentity, result 
 		Result:     result,
 		Peer:       peer,
 		Outcome:    outcome,
-		Code:       "transfer_" + string(outcome),
+		Code:       metadata.TransferCode("transfer_" + string(outcome)),
 	})
 	require.NoError(t, err)
 	return completed
@@ -145,7 +145,7 @@ func TestNodeEventSavesTrustedPeer(t *testing.T) {
 	require.NoError(t, handler(newReceiveCompletedEvent(t, changedPeer, result, metadata.TransferSucceeded)))
 	finished = nextTransferOutcome(t, appEvents)
 	require.Equal(t, metadata.TransferSucceeded, finished.Outcome)
-	require.Equal(t, transfer.TrustSaveFailedWarningCode, finished.WarningCode)
+	require.Equal(t, metadata.TrustSaveFailedWarningCode, finished.WarningCode)
 
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -203,7 +203,7 @@ func TestNodeEventTrustErrors(t *testing.T) {
 		AcceptDecision: transfer.TransferAcceptAndTrust,
 	}
 	require.NoError(t, handler(newReceiveCompletedEvent(t, nil, result, metadata.TransferSucceeded)))
-	require.Equal(t, transfer.TrustSaveFailedWarningCode, nextTransferOutcome(t, appEvents).WarningCode)
+	require.Equal(t, metadata.TrustSaveFailedWarningCode, nextTransferOutcome(t, appEvents).WarningCode)
 
 	require.ErrorContains(t, handler(newReceiveCompletedEvent(t, nil, &transfer.SendResult{}, metadata.TransferFailed)), "invalid receive completion result")
 	require.Empty(t, appEvents)
@@ -216,7 +216,7 @@ func TestNodeEventTrustErrors(t *testing.T) {
 	require.NoError(t, handler(newReceiveCompletedEvent(t, peer, result, metadata.TransferSucceeded)))
 	finished := nextTransferOutcome(t, appEvents)
 	require.Equal(t, metadata.TransferSucceeded, finished.Outcome)
-	require.Equal(t, transfer.TrustSaveFailedWarningCode, finished.WarningCode)
+	require.Equal(t, metadata.TrustSaveFailedWarningCode, finished.WarningCode)
 
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -235,7 +235,7 @@ func TestNodeTransferOutcomes(t *testing.T) {
 		name    string
 		result  transfer.TransferResult
 		outcome metadata.TransferOutcome
-		code    string
+		code    metadata.TransferCode
 		level   string
 	}{
 		{"send success", &transfer.SendResult{Accepted: true}, metadata.TransferSucceeded, "transfer_succeeded", "INFO"},
@@ -296,7 +296,7 @@ func TestNodeTransferOutcomes(t *testing.T) {
 			assert.Equal(t, tc.level, summary["level"])
 			assert.Equal(t, "node", summary["component"])
 			assert.Equal(t, "finish_transfer", summary["op"])
-			assert.Equal(t, tc.code, summary["code"])
+			assert.Equal(t, string(tc.code), summary["code"])
 			assert.Equal(t, string(tc.outcome), summary["outcome"])
 			assert.Equal(t, string(direction), summary["direction"])
 			assert.Equal(t, finished.TransferId, summary["transfer_id"])

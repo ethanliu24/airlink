@@ -108,13 +108,13 @@ func (n *P2PNode) publishTransferFinished(finished *transfer.TransferFinishedPay
 	}
 
 	if finished.WarningCode != "" {
-		fields = append(fields, slog.String("warning_code", finished.WarningCode))
+		fields = append(fields, slog.String("warning_code", string(finished.WarningCode)))
 	}
 
 	if finished.Outcome == metadata.TransferFailed || finished.Outcome == metadata.TransferTimedOut || finished.WarningCode != "" {
-		logging.Failure(n.logger, slog.LevelWarn, "Transfer finished", "finish_transfer", finished.Code, cause, fields...)
+		logging.Failure(n.logger, slog.LevelWarn, "Transfer finished", "finish_transfer", string(finished.Code), cause, fields...)
 	} else {
-		fields = append(fields, slog.String("op", "finish_transfer"), slog.String("code", finished.Code))
+		fields = append(fields, slog.String("op", "finish_transfer"), slog.String("code", string(finished.Code)))
 		n.logger.LogAttrs(context.Background(), slog.LevelInfo, "Transfer finished", fields...)
 	}
 

@@ -246,24 +246,24 @@ func (m *Manager) emitTransferStatusChanged(id metadata.TransferId, direction me
 	}
 }
 
-func classifyTransferOutcome(accepted bool, err error) (metadata.TransferOutcome, string) {
+func classifyTransferOutcome(accepted bool, err error) (metadata.TransferOutcome, metadata.TransferCode) {
 	_, idleTimeout := errors.AsType[*quic.IdleTimeoutError](err)
 	streamError, streamCanceled := errors.AsType[*quic.StreamError](err)
 	connectionError, connectionCanceled := errors.AsType[*quic.ApplicationError](err)
 
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded), idleTimeout:
-		return metadata.TransferTimedOut, "transfer_timed_out"
+		return metadata.TransferTimedOut, metadata.TransferTimedOutCode
 	case errors.Is(err, context.Canceled),
 		streamCanceled && streamError.Remote && streamError.ErrorCode == metadata.StreamCancelCode,
 		connectionCanceled && connectionError.Remote && connectionError.ErrorCode == metadata.ConnectionCancelCode:
-		return metadata.TransferCanceled, "transfer_canceled"
+		return metadata.TransferCanceled, metadata.TransferCanceledCode
 	case err != nil:
-		return metadata.TransferFailed, "transfer_failed"
+		return metadata.TransferFailed, metadata.TransferFailedCode
 	case accepted:
-		return metadata.TransferSucceeded, "transfer_succeeded"
+		return metadata.TransferSucceeded, metadata.TransferSucceededCode
 	default:
-		return metadata.TransferDeclined, "transfer_declined"
+		return metadata.TransferDeclined, metadata.TransferDeclinedCode
 	}
 }
 

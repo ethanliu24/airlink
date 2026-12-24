@@ -510,7 +510,7 @@ func TestManagerReceive(t *testing.T) {
 		name    string
 		readErr error
 		status  TransferStatus
-		code    string
+		code    metadata.TransferCode
 	}{
 		{"read failure", errors.New("mock stream read failed"), FailedStatus, "transfer_failed"},
 		{"read timeout", context.DeadlineExceeded, TimedOutStatus, "transfer_timed_out"},
@@ -1891,7 +1891,7 @@ func TestClassifyTransferOutcome(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			outcome, code := classifyTransferOutcome(tc.accepted, tc.err)
 			require.Equal(t, tc.want, outcome)
-			require.Equal(t, "transfer_"+string(tc.want), code)
+			require.Equal(t, "transfer_"+string(tc.want), string(code))
 		})
 	}
 }

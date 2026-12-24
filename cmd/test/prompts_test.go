@@ -64,7 +64,7 @@ func TestConsoleShowsOnlyFinalTransferOutcome(t *testing.T) {
 	for _, result := range []*transfer.TransferFinishedPayload{
 		{TransferId: "test-timeout", Direction: metadata.TransferSend, Outcome: metadata.TransferTimedOut},
 		{TransferId: "test-send", Direction: metadata.TransferSend, Outcome: metadata.TransferSucceeded},
-		{TransferId: "test-trust", Direction: metadata.TransferReceive, Outcome: metadata.TransferSucceeded, WarningCode: transfer.TrustSaveFailedWarningCode},
+		{TransferId: "test-trust", Direction: metadata.TransferReceive, Outcome: metadata.TransferSucceeded, WarningCode: metadata.TrustSaveFailedWarningCode},
 	} {
 		finished, err := event.NewEvent(transfer.TransferFinishedEvtName, result)
 		require.NoError(t, err)

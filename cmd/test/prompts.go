@@ -284,7 +284,7 @@ func (c *promptConsole) showTransferOutcome(payload *transfer.TransferFinishedPa
 	}
 
 	message := fmt.Sprintf("Transfer %s (%s) %s.", payload.TransferId, payload.Direction, status)
-	if payload.WarningCode == transfer.TrustSaveFailedWarningCode {
+	if payload.WarningCode == metadata.TrustSaveFailedWarningCode {
 		message += " Could not save peer trust. You may be asked again."
 	}
 

@@ -76,14 +76,12 @@ type ReceiveDuplicateFileNamePayload struct {
 
 const TransferFinishedEvtName = moduleEventPrefix + "." + "finished"
 
-const TrustSaveFailedWarningCode = "trust_save_failed"
-
 type TransferFinishedPayload struct {
 	TransferId  metadata.TransferId
 	Direction   metadata.TransferDirection
 	Outcome     metadata.TransferOutcome
-	Code        string
-	WarningCode string
+	Code        metadata.TransferCode
+	WarningCode metadata.TransferWarningCode
 }
 
 const SendTransferCompletedEvtName = moduleEventPrefix + "." + "sendTransferCompleted"
@@ -92,7 +90,7 @@ type SendTransferCompletedPayload struct {
 	TransferId metadata.TransferId
 	Result     TransferResult
 	Outcome    metadata.TransferOutcome
-	Code       string
+	Code       metadata.TransferCode
 }
 
 const ReceiveTransferCompletedEvtName = moduleEventPrefix + "." + "receiveTransferCompleted"
@@ -102,7 +100,7 @@ type ReceiveTransferCompletedPayload struct {
 	Result     TransferResult
 	Peer       *security.PeerIdentity
 	Outcome    metadata.TransferOutcome
-	Code       string
+	Code       metadata.TransferCode
 }
 
 const ProgressReportEvtName = moduleEventPrefix + "." + "progressReport"

@@ -54,7 +54,7 @@ func (n *P2PNode) nodeEventHandler() event.EventHandlerFunc {
 			finished.Outcome, finished.Code = payload.Outcome, payload.Code
 			if finished.Outcome == metadata.TransferSucceeded && result.AcceptDecision == transfer.TransferAcceptAndTrust {
 				if err := n.saveTransferTrust(payload.Peer); err != nil {
-					finished.WarningCode = transfer.TrustSaveFailedWarningCode
+					finished.WarningCode = metadata.TrustSaveFailedWarningCode
 					cause = err
 				}
 			}
